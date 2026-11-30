@@ -2,6 +2,8 @@ package builder
 
 import (
 	"context"
+	"io"
+	"log"
 	"os"
 	"sync"
 	"time"
@@ -35,6 +37,17 @@ var (
 	serverLogsDirectoryComponent = path.MustNewComponent("server_logs")
 	temporaryDirectoryComponent  = path.MustNewComponent("tmp")
 	checkReadinessComponent      = path.MustNewComponent("check_readiness")
+)
+
+const (
+	// liveOutputPollInterval is the interval at which the stdout and
+	// stderr files of a running command are checked for new data,
+	// in case a LiveOutputWriter is attached to the Context.
+	liveOutputPollInterval = 200 * time.Millisecond
+	// liveOutputReadBufferSizeBytes is the maximum amount of data
+	// that is read from an output file and passed to a
+	// LiveOutputWriter at once.
+	liveOutputReadBufferSizeBytes = 64 * 1024
 )
 
 // capturingErrorLogger is an error logger that stores up to a single
@@ -126,6 +139,60 @@ func (be *localBuildExecutor) CheckReadiness(ctx context.Context) error {
 		Path: buildDirectoryPath.Append(checkReadinessComponent).GetUNIXString(),
 	})
 	return err
+}
+
+// tailOutputFile forwards data that a running command appends to one of
+// its output files to a LiveOutputWriter. The file is polled until the
+// stop channel is closed, after which one final pass is made, so that
+// data written right before the command terminated is not lost.
+//
+// Tailing is best effort. The file does not exist until the runner has
+// created it, and read errors merely cause tailing to stop. They never
+// affect the outcome of the build action.
+func (be *localBuildExecutor) tailOutputFile(buildDirectory BuildDirectory, name path.Component, stop <-chan struct{}, write func([]byte)) {
+	var file filesystem.FileReader
+	defer func() {
+		if file != nil {
+			file.Close()
+		}
+	}()
+
+	buffer := make([]byte, liveOutputReadBufferSizeBytes)
+	offset := int64(0)
+	stopped := false
+	for {
+		if file == nil {
+			if f, err := buildDirectory.OpenRead(name); err == nil {
+				file = f
+			}
+		}
+		for file != nil {
+			n, err := file.ReadAt(buffer, offset)
+			if n > 0 {
+				// Make a copy, as the writer may retain the data.
+				write(append([]byte(nil), buffer[:n]...))
+				offset += int64(n)
+			}
+			if err == io.EOF || n == 0 {
+				// Caught up with the writer.
+				break
+			} else if err != nil {
+				log.Printf("Failed to read %#v while streaming live output: %s", name.String(), err)
+				return
+			}
+		}
+		if stopped {
+			return
+		}
+
+		timer, timerChannel := be.clock.NewTimer(liveOutputPollInterval)
+		select {
+		case <-stop:
+			timer.Stop()
+			stopped = true
+		case <-timerChannel:
+		}
+	}
 }
 
 func (be *localBuildExecutor) Execute(ctx context.Context, filePool pool.FilePool, monitor access.UnreadDirectoryMonitor, digestFunction digest.Function, request *remoteworker.DesiredState_Executing, executionStateUpdates chan<- *remoteworker.CurrentState_Executing) *remoteexecution.ExecuteResponse {
@@ -283,6 +350,26 @@ func (be *localBuildExecutor) Execute(ctx context.Context, filePool pool.FilePoo
 		environmentVariables[environmentVariable.Name] = environmentVariable.Value
 	}
 
+	// If the caller is interested in the output of the command while
+	// it runs, tail the output files for the duration of the command.
+	var liveOutputTailers sync.WaitGroup
+	stopTailing := make(chan struct{})
+	if liveOutputWriter := LiveOutputWriterFromContext(ctx); liveOutputWriter != nil {
+		for _, outputFile := range []struct {
+			name  path.Component
+			write func([]byte)
+		}{
+			{name: stdoutComponent, write: liveOutputWriter.WriteStdout},
+			{name: stderrComponent, write: liveOutputWriter.WriteStderr},
+		} {
+			liveOutputTailers.Add(1)
+			go func() {
+				defer liveOutputTailers.Done()
+				be.tailOutputFile(buildDirectory, outputFile.name, stopTailing, outputFile.write)
+			}()
+		}
+	}
+
 	// Invoke the command.
 	ctxWithTimeout, cancelTimeout := be.clock.NewContextWithTimeout(ctxWithIOError, executionTimeout)
 	runResponse, runErr := be.runner.Run(ctxWithTimeout, &runner_pb.RunRequest{
@@ -297,6 +384,8 @@ func (be *localBuildExecutor) Execute(ctx context.Context, filePool pool.FilePoo
 	})
 	cancelTimeout()
 	<-ctxWithTimeout.Done()
+	close(stopTailing)
+	liveOutputTailers.Wait()
 
 	// If an I/O error occurred during execution, attach any errors
 	// related to it to the response first. These errors should be

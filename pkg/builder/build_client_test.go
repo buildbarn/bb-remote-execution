@@ -8,6 +8,8 @@ import (
 	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"github.com/buildbarn/bb-remote-execution/internal/mock"
 	"github.com/buildbarn/bb-remote-execution/pkg/builder"
+	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/access"
+	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/pool"
 	"github.com/buildbarn/bb-remote-execution/pkg/proto/remoteworker"
 	"github.com/buildbarn/bb-storage/pkg/digest"
 	"github.com/buildbarn/bb-storage/pkg/testutil"
@@ -374,6 +376,230 @@ func TestBuildClient(t *testing.T) {
 	// scheduler thinks the worker is executing.
 	clock.EXPECT().Now().Return(time.Unix(1200, 0))
 	mayTerminate, err = bc.Run(canceledCtx)
+	require.Equal(t, true, mayTerminate)
+	require.NoError(t, err)
+}
+
+func TestBuildClientLiveOutput(t *testing.T) {
+	ctrl := gomock.NewController(t)
+
+	operationQueueClient := mock.NewMockOperationQueueClient(ctrl)
+	buildExecutor := mock.NewMockBuildExecutor(ctrl)
+	filePool := mock.NewMockFilePool(ctrl)
+	clock := mock.NewMockClock(ctrl)
+	clock.EXPECT().Now().Return(time.Unix(1000, 0))
+	workerID := map[string]string{"hostname": "example.com"}
+	digestFunction := digest.MustNewFunction("prefix/suffix", remoteexecution.DigestFunction_SHA1)
+	platform := &remoteexecution.Platform{
+		Properties: []*remoteexecution.Platform_Property{
+			{Name: "os", Value: "linux"},
+		},
+	}
+	bc := builder.NewBuildClient(operationQueueClient, buildExecutor, filePool, clock, workerID, util.Must(digest.NewInstanceName("prefix")), platform, 4)
+
+	idleRequest := &remoteworker.SynchronizeRequest{
+		WorkerId:           workerID,
+		InstanceNamePrefix: "prefix",
+		Platform:           platform,
+		SizeClass:          4,
+		CurrentState: &remoteworker.CurrentState{
+			WorkerState: &remoteworker.CurrentState_Idle{
+				Idle: &emptypb.Empty{},
+			},
+		},
+	}
+
+	// Let the scheduler return an action for which it wants to
+	// receive the output while it runs. The build client should
+	// open a stream to the scheduler, identify itself and forward
+	// all output written by the build executor.
+	buildExecutor.EXPECT().CheckReadiness(context.Background())
+	desiredStateExecuting1 := &remoteworker.DesiredState_Executing{
+		ActionDigest: &remoteexecution.Digest{
+			Hash:      "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+			SizeBytes: 123,
+		},
+		Action: &remoteexecution.Action{
+			CommandDigest: &remoteexecution.Digest{
+				Hash:      "61c585c297d00409bd477b6b80759c94ec545ab4",
+				SizeBytes: 456,
+			},
+		},
+		QueuedTimestamp:    &timestamppb.Timestamp{Seconds: 1007},
+		InstanceNameSuffix: "suffix",
+		DigestFunction:     remoteexecution.DigestFunction_SHA1,
+		StreamLiveOutput:   true,
+	}
+	operationQueueClient.EXPECT().Synchronize(context.Background(), testutil.EqProto(t, idleRequest)).Return(&remoteworker.SynchronizeResponse{
+		NextSynchronizationAt: &timestamppb.Timestamp{Seconds: 1020},
+		DesiredState: &remoteworker.DesiredState{
+			WorkerState: &remoteworker.DesiredState_Executing_{
+				Executing: desiredStateExecuting1,
+			},
+		},
+	}, nil)
+	streamOutputClient := mock.NewMockOperationQueue_StreamOutputClient(ctrl)
+	operationQueueClient.EXPECT().StreamOutput(gomock.Any()).Return(streamOutputClient, nil)
+	gomock.InOrder(
+		streamOutputClient.EXPECT().Send(testutil.EqProto(t, &remoteworker.StreamOutputRequest{
+			Message: &remoteworker.StreamOutputRequest_Start_{
+				Start: &remoteworker.StreamOutputRequest_Start{
+					WorkerId:           workerID,
+					InstanceNamePrefix: "prefix",
+					Platform:           platform,
+					SizeClass:          4,
+					ActionDigest: &remoteexecution.Digest{
+						Hash:      "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+						SizeBytes: 123,
+					},
+				},
+			},
+		})),
+		streamOutputClient.EXPECT().Send(testutil.EqProto(t, &remoteworker.StreamOutputRequest{
+			Message: &remoteworker.StreamOutputRequest_Stdout{
+				Stdout: []byte("Hello"),
+			},
+		})),
+		streamOutputClient.EXPECT().Send(testutil.EqProto(t, &remoteworker.StreamOutputRequest{
+			Message: &remoteworker.StreamOutputRequest_Stderr{
+				Stderr: []byte("Oops"),
+			},
+		})),
+		streamOutputClient.EXPECT().CloseAndRecv().Return(&emptypb.Empty{}, nil),
+	)
+	buildExecutor.EXPECT().Execute(
+		gomock.Any(),
+		filePool,
+		nil,
+		digestFunction,
+		desiredStateExecuting1,
+		gomock.Any(),
+	).DoAndReturn(func(ctx context.Context, filePool pool.FilePool, monitor access.UnreadDirectoryMonitor, digestFunction digest.Function, request *remoteworker.DesiredState_Executing, executionStateUpdates chan<- *remoteworker.CurrentState_Executing) *remoteexecution.ExecuteResponse {
+		liveOutputWriter := builder.LiveOutputWriterFromContext(ctx)
+		require.NotNil(t, liveOutputWriter)
+		liveOutputWriter.WriteStdout([]byte("Hello"))
+		liveOutputWriter.WriteStderr([]byte("Oops"))
+		return &remoteexecution.ExecuteResponse{
+			Result: &remoteexecution.ActionResult{},
+		}
+	})
+	// Closing the stream is bounded in time, so that an
+	// unresponsive scheduler cannot delay the completion of the
+	// action indefinitely.
+	closeTimer1 := mock.NewMockTimer(ctrl)
+	clock.EXPECT().NewTimer(10*time.Second).Return(closeTimer1, nil)
+	closeTimer1.EXPECT().Stop().Return(true)
+	mayTerminate, err := bc.Run(context.Background())
+	require.Equal(t, false, mayTerminate)
+	require.NoError(t, err)
+
+	// Completion should only be reported after the stream has
+	// been closed. Let the scheduler return another action, for
+	// which the stream cannot be opened. This should not affect
+	// the execution of the action in any way.
+	desiredStateExecuting2 := &remoteworker.DesiredState_Executing{
+		ActionDigest: &remoteexecution.Digest{
+			Hash:      "8c7bdf20235417b8e3bfa695407e1ff0b43e8223",
+			SizeBytes: 123,
+		},
+		Action: &remoteexecution.Action{
+			CommandDigest: &remoteexecution.Digest{
+				Hash:      "11483c42a98269d01673aa3157836d2882aad5de",
+				SizeBytes: 456,
+			},
+		},
+		QueuedTimestamp:    &timestamppb.Timestamp{Seconds: 1008},
+		InstanceNameSuffix: "suffix",
+		DigestFunction:     remoteexecution.DigestFunction_SHA1,
+		StreamLiveOutput:   true,
+	}
+	clock.EXPECT().Now().Return(time.Unix(1015, 0)).Times(2)
+	timer1 := mock.NewMockTimer(ctrl)
+	clock.EXPECT().NewTimer(5*time.Second).Return(timer1, nil)
+	timer1.EXPECT().Stop().Return(true)
+	operationQueueClient.EXPECT().Synchronize(context.Background(), testutil.EqProto(t, &remoteworker.SynchronizeRequest{
+		WorkerId:           workerID,
+		InstanceNamePrefix: "prefix",
+		Platform:           platform,
+		SizeClass:          4,
+		CurrentState: &remoteworker.CurrentState{
+			WorkerState: &remoteworker.CurrentState_Executing_{
+				Executing: &remoteworker.CurrentState_Executing{
+					ActionDigest: &remoteexecution.Digest{
+						Hash:      "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+						SizeBytes: 123,
+					},
+					ExecutionState: &remoteworker.CurrentState_Executing_Completed{
+						Completed: &remoteexecution.ExecuteResponse{
+							Result: &remoteexecution.ActionResult{},
+						},
+					},
+				},
+			},
+		},
+	})).Return(&remoteworker.SynchronizeResponse{
+		NextSynchronizationAt: &timestamppb.Timestamp{Seconds: 1025},
+		DesiredState: &remoteworker.DesiredState{
+			WorkerState: &remoteworker.DesiredState_Executing_{
+				Executing: desiredStateExecuting2,
+			},
+		},
+	}, nil)
+	operationQueueClient.EXPECT().StreamOutput(gomock.Any()).Return(nil, status.Error(codes.Unavailable, "Connection refused"))
+	buildExecutor.EXPECT().Execute(
+		gomock.Any(),
+		filePool,
+		nil,
+		digestFunction,
+		desiredStateExecuting2,
+		gomock.Any(),
+	).DoAndReturn(func(ctx context.Context, filePool pool.FilePool, monitor access.UnreadDirectoryMonitor, digestFunction digest.Function, request *remoteworker.DesiredState_Executing, executionStateUpdates chan<- *remoteworker.CurrentState_Executing) *remoteexecution.ExecuteResponse {
+		builder.LiveOutputWriterFromContext(ctx).WriteStdout([]byte("Discarded"))
+		return &remoteexecution.ExecuteResponse{
+			Result: &remoteexecution.ActionResult{},
+		}
+	})
+	closeTimer2 := mock.NewMockTimer(ctrl)
+	clock.EXPECT().NewTimer(10*time.Second).Return(closeTimer2, nil)
+	closeTimer2.EXPECT().Stop().Return(true)
+	mayTerminate, err = bc.Run(context.Background())
+	require.Equal(t, false, mayTerminate)
+	require.NoError(t, err)
+
+	// Completion of the second action should be reported as usual.
+	clock.EXPECT().Now().Return(time.Unix(1020, 0)).Times(2)
+	timer2 := mock.NewMockTimer(ctrl)
+	clock.EXPECT().NewTimer(5*time.Second).Return(timer2, nil)
+	timer2.EXPECT().Stop().Return(true)
+	operationQueueClient.EXPECT().Synchronize(context.Background(), testutil.EqProto(t, &remoteworker.SynchronizeRequest{
+		WorkerId:           workerID,
+		InstanceNamePrefix: "prefix",
+		Platform:           platform,
+		SizeClass:          4,
+		CurrentState: &remoteworker.CurrentState{
+			WorkerState: &remoteworker.CurrentState_Executing_{
+				Executing: &remoteworker.CurrentState_Executing{
+					ActionDigest: &remoteexecution.Digest{
+						Hash:      "8c7bdf20235417b8e3bfa695407e1ff0b43e8223",
+						SizeBytes: 123,
+					},
+					ExecutionState: &remoteworker.CurrentState_Executing_Completed{
+						Completed: &remoteexecution.ExecuteResponse{
+							Result: &remoteexecution.ActionResult{},
+						},
+					},
+				},
+			},
+		},
+	})).Return(&remoteworker.SynchronizeResponse{
+		NextSynchronizationAt: &timestamppb.Timestamp{Seconds: 1055},
+		DesiredState: &remoteworker.DesiredState{
+			WorkerState: &remoteworker.DesiredState_Idle{
+				Idle: &emptypb.Empty{},
+			},
+		},
+	}, nil)
+	mayTerminate, err = bc.Run(context.Background())
 	require.Equal(t, true, mayTerminate)
 	require.NoError(t, err)
 }

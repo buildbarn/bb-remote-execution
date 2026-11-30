@@ -90,6 +90,25 @@ func (bc *BuildClient) startExecution(executionRequest *remoteworker.DesiredStat
 			executionRequest.W3CTraceContext,
 		),
 	)
+	// If requested by the scheduler, forward the output of the
+	// command to the scheduler while it runs.
+	var liveOutputStreamer *liveOutputStreamer
+	if executionRequest.StreamLiveOutput {
+		liveOutputStreamer = newLiveOutputStreamer(
+			ctx,
+			bc.scheduler,
+			bc.clock,
+			&remoteworker.StreamOutputRequest_Start{
+				WorkerId:           bc.request.WorkerId,
+				InstanceNamePrefix: bc.request.InstanceNamePrefix,
+				Platform:           bc.request.Platform,
+				SizeClass:          bc.request.SizeClass,
+				ActionDigest:       executionRequest.ActionDigest,
+			},
+		)
+		ctx = NewContextWithLiveOutputWriter(ctx, liveOutputStreamer)
+	}
+
 	updates := make(chan *remoteworker.CurrentState_Executing, 10)
 	bc.executionUpdates = updates
 	go func() {
@@ -101,6 +120,11 @@ func (bc *BuildClient) startExecution(executionRequest *remoteworker.DesiredStat
 			executionRequest,
 			updates,
 		)
+		if liveOutputStreamer != nil {
+			// Let the scheduler observe the end of the
+			// output before it receives the results.
+			liveOutputStreamer.close()
+		}
 		updates <- &remoteworker.CurrentState_Executing{
 			ActionDigest: executionRequest.ActionDigest,
 			ExecutionState: &remoteworker.CurrentState_Executing_Completed{
