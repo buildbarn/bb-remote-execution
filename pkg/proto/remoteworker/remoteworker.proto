@@ -20,8 +20,8 @@ option go_package = "github.com/buildbarn/bb-remote-execution/pkg/proto/remotewo
 // - It allows for centralized management/insight in the functioning of
 //   the build cluster.
 //
-// All of this exchange of information takes place through a single type
-// of RPC named Synchronize(), called by the worker against the
+// Most of this exchange of information takes place through a single
+// type of RPC named Synchronize(), called by the worker against the
 // scheduler. The worker provides information about its identity and its
 // current state. The scheduler responds with instructions on whether to
 // do something different or to continue.
@@ -32,8 +32,26 @@ option go_package = "github.com/buildbarn/bb-remote-execution/pkg/proto/remotewo
 // blocking in case the worker is idle or reporting the completion of a
 // build action.  In that case the scheduler may decide to let the call
 // hang until more work is available.
+//
+// In addition to that, workers may be requested to call StreamOutput()
+// while a build action is running, so that the scheduler can serve the
+// standard output and standard error of the running command to clients
+// through ExecuteOperationMetadata's stdout_stream_name and
+// stderr_stream_name.
 service OperationQueue {
   rpc Synchronize(SynchronizeRequest) returns (SynchronizeResponse);
+
+  // Stream the standard output and standard error of the command that
+  // is currently being run by the worker to the scheduler. Workers
+  // should only call this method when the scheduler requested it
+  // through DesiredState.Executing.stream_live_output.
+  //
+  // The scheduler only retains a bounded amount of data per stream,
+  // and the data is only used to give clients an early view of the
+  // output. Workers must still upload the full output into the Content
+  // Addressable Storage upon completion. Failures of this call must
+  // therefore not cause execution of the build action to fail.
+  rpc StreamOutput(stream StreamOutputRequest) returns (google.protobuf.Empty);
 }
 
 message SynchronizeRequest {
@@ -188,6 +206,13 @@ message DesiredState {
 
     // The digest function that was used to compute the action digest.
     build.bazel.remote.execution.v2.DigestFunction.Value digest_function = 9;
+
+    // When set, the scheduler requests that the worker streams the
+    // standard output and standard error of the command to the
+    // scheduler while it is running, by calling
+    // OperationQueue.StreamOutput(). Workers that do not support this
+    // may ignore this field.
+    bool stream_live_output = 10;
   }
 
   oneof worker_state {
@@ -206,5 +231,37 @@ message DesiredState {
     // or is running a build action that should be cancelled. The
     // scheduler desires it to execute another build action instead.
     Executing executing = 2;
+  }
+}
+
+message StreamOutputRequest {
+  message Start {
+    // Properties that identify the worker that is executing the build
+    // action. These must be identical to the ones provided through
+    // SynchronizeRequest, so that the scheduler can associate the
+    // stream with the task that it assigned to the worker.
+    map<string, string> worker_id = 1;
+    string instance_name_prefix = 2;
+    build.bazel.remote.execution.v2.Platform platform = 3;
+    uint32 size_class = 4;
+
+    // The digest of the action whose output is being streamed. This
+    // digest must be set to the value obtained through
+    // DesiredState.Executing.action_digest.
+    build.bazel.remote.execution.v2.Digest action_digest = 5;
+  }
+
+  oneof message {
+    // Identifies the worker and the build action. This must be the
+    // first message sent on the stream, and may not be repeated.
+    Start start = 1;
+
+    // Data that the command wrote to standard output since the
+    // previous message.
+    bytes stdout = 2;
+
+    // Data that the command wrote to standard error since the previous
+    // message.
+    bytes stderr = 3;
   }
 }

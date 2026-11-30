@@ -24,6 +24,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"google.golang.org/genproto/googleapis/bytestream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -59,17 +60,16 @@ var platformForTesting = &remoteexecution.Platform{
 
 var allowAllAuthorizer = auth.NewStaticAuthorizer(func(digest.InstanceName) bool { return true })
 
-// getExecutionClient creates a GRPC client for calling Execute() and
-// WaitExecution() operations against a build queue. These operations
-// use streaming RPCs, which prevents us from invoking these operations
-// directly.
+// getClientConn creates a GRPC client connection to a server on which
+// the provided services are registered. Streaming RPCs cannot be
+// invoked directly, which is why some tests need to go through GRPC.
 //
 // By using the bufconn package, we can create a GRPC client and server
 // that communicate with each other entirely in memory.
-func getExecutionClient(t *testing.T, buildQueue builder.BuildQueue) remoteexecution.ExecutionClient {
+func getClientConn(t *testing.T, register func(grpc.ServiceRegistrar)) *grpc.ClientConn {
 	conn := bufconn.Listen(1)
 	server := grpc.NewServer()
-	remoteexecution.RegisterExecutionServer(server, buildQueue)
+	register(server)
 	go func() {
 		require.NoError(t, server.Serve(conn))
 	}()
@@ -81,7 +81,15 @@ func getExecutionClient(t *testing.T, buildQueue builder.BuildQueue) remoteexecu
 		grpc.WithInsecure(),
 	)
 	require.NoError(t, err)
-	return remoteexecution.NewExecutionClient(client)
+	return client
+}
+
+// getExecutionClient creates a GRPC client for calling Execute() and
+// WaitExecution() operations against a build queue.
+func getExecutionClient(t *testing.T, buildQueue builder.BuildQueue) remoteexecution.ExecutionClient {
+	return remoteexecution.NewExecutionClient(getClientConn(t, func(s grpc.ServiceRegistrar) {
+		remoteexecution.RegisterExecutionServer(s, buildQueue)
+	}))
 }
 
 func TestInMemoryBuildQueueExecuteBadRequest(t *testing.T) {
@@ -4523,4 +4531,564 @@ func TestInMemoryBuildQueueNestedInvocationsSynchronization(t *testing.T) {
 		wakeups[i] <- time.Unix(1100+int64(i), 0)
 		<-allWorkersWait
 	}
+}
+
+// newLiveOutputBuildQueue creates a build queue with live output
+// streaming enabled, together with GRPC clients for all of the services
+// that are involved. A clock that stands still is used, as calls to it
+// are made by RPC handlers that run concurrently.
+func newLiveOutputBuildQueue(t *testing.T, ctrl *gomock.Controller, maximumSizeBytes int) (*scheduler.InMemoryBuildQueue, *mock.MockReader[*remoteexecution.Action], *mock.MockUUIDGenerator, *mock.MockActionRouter, remoteexecution.ExecutionClient, remoteworker.OperationQueueClient, bytestream.ByteStreamClient) {
+	actionReader := mock.NewMockReader[*remoteexecution.Action](ctrl)
+	mockClock := mock.NewMockClock(ctrl)
+	mockClock.EXPECT().Now().Return(time.Unix(1000, 0)).AnyTimes()
+	mockClock.EXPECT().NewTimer(gomock.Any()).DoAndReturn(func(d time.Duration) (clock.Timer, <-chan time.Time) {
+		timer := time.NewTimer(d)
+		return timer, timer.C
+	}).AnyTimes()
+	uuidGenerator := mock.NewMockUUIDGenerator(ctrl)
+	actionRouter := mock.NewMockActionRouter(ctrl)
+	configuration := buildQueueConfigurationForTesting
+	configuration.LiveOutputStreamMaximumSizeBytes = maximumSizeBytes
+	buildQueue := scheduler.NewInMemoryBuildQueue(actionReader, mockClock, uuidGenerator.Call, &configuration, actionRouter, allowAllAuthorizer, allowAllAuthorizer, allowAllAuthorizer, allowAllAuthorizer)
+	conn := getClientConn(t, func(s grpc.ServiceRegistrar) {
+		remoteexecution.RegisterExecutionServer(s, buildQueue)
+		remoteworker.RegisterOperationQueueServer(s, buildQueue)
+		bytestream.RegisterByteStreamServer(s, scheduler.NewLiveOutputByteStreamServer(buildQueue))
+	})
+	return buildQueue, actionReader, uuidGenerator, actionRouter, remoteexecution.NewExecutionClient(conn), remoteworker.NewOperationQueueClient(conn), bytestream.NewByteStreamClient(conn)
+}
+
+// readLiveOutput reads a live output stream until the end, returning
+// all of the data that was received.
+func readLiveOutput(ctx context.Context, byteStreamClient bytestream.ByteStreamClient, request *bytestream.ReadRequest) ([]byte, error) {
+	stream, err := byteStreamClient.Read(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	var data []byte
+	for {
+		chunk, err := stream.Recv()
+		if err == io.EOF {
+			return data, nil
+		} else if err != nil {
+			return data, err
+		}
+		data = append(data, chunk.Data...)
+	}
+}
+
+func TestInMemoryBuildQueueLiveOutputStreams(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+	buildQueue, actionReader, uuidGenerator, actionRouter, executionClient, operationQueueClient, byteStreamClient := newLiveOutputBuildQueue(t, ctrl, 16)
+
+	action := &remoteexecution.Action{
+		CommandDigest: &remoteexecution.Digest{
+			Hash:      "61c585c297d00409bd477b6b80759c94ec545ab4",
+			SizeBytes: 456,
+		},
+	}
+	actionReader.EXPECT().Read(
+		gomock.Any(),
+		digest.MustNewDigest("main", remoteexecution.DigestFunction_SHA1, "da39a3ee5e6b4b0d3255bfef95601890afd80709", 123),
+	).Return(action, nil)
+	actionDigest := &remoteexecution.Digest{
+		Hash:      "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+		SizeBytes: 123,
+	}
+	workerID := map[string]string{
+		"hostname": "worker123",
+		"thread":   "42",
+	}
+
+	// Announce a new worker, which creates a queue for operations.
+	response, err := buildQueue.Synchronize(ctx, &remoteworker.SynchronizeRequest{
+		WorkerId:           workerID,
+		InstanceNamePrefix: "main",
+		Platform:           platformForTesting,
+		CurrentState: &remoteworker.CurrentState{
+			WorkerState: &remoteworker.CurrentState_Idle{
+				Idle: &emptypb.Empty{},
+			},
+		},
+		PreferBeingIdle: true,
+	})
+	require.NoError(t, err)
+	testutil.RequireEqualProto(t, &remoteworker.SynchronizeResponse{
+		NextSynchronizationAt: &timestamppb.Timestamp{Seconds: 1000},
+		DesiredState: &remoteworker.DesiredState{
+			WorkerState: &remoteworker.DesiredState_Idle{
+				Idle: &emptypb.Empty{},
+			},
+		},
+	}, response)
+
+	// Enqueue an operation. As long as it is queued, no stream
+	// names should be announced to the client.
+	initialSizeClassSelector := mock.NewMockSelector(ctrl)
+	actionRouter.EXPECT().RouteAction(gomock.Any(), gomock.Any(), testutil.EqProto(t, action), nil).
+		Return(action, platform.MustNewKey("main", platformForTesting), nil, initialSizeClassSelector, nil)
+	initialSizeClassLearner := mock.NewMockLearner(ctrl)
+	initialSizeClassSelector.EXPECT().Select([]uint32{0}).
+		Return(0, 15*time.Minute, 30*time.Minute, initialSizeClassLearner)
+	uuidGenerator.EXPECT().Call().Return(uuid.Parse("36ebab65-3c4f-4faf-818b-2eabb4cd1b02"))
+	stream, err := executionClient.Execute(ctx, &remoteexecution.ExecuteRequest{
+		InstanceName: "main",
+		ActionDigest: actionDigest,
+	})
+	require.NoError(t, err)
+	update, err := stream.Recv()
+	require.NoError(t, err)
+	metadata, err := anypb.New(&remoteexecution.ExecuteOperationMetadata{
+		Stage:          remoteexecution.ExecutionStage_QUEUED,
+		ActionDigest:   actionDigest,
+		DigestFunction: remoteexecution.DigestFunction_SHA1,
+	})
+	require.NoError(t, err)
+	testutil.RequireEqualProto(t, &longrunningpb.Operation{
+		Name:     "36ebab65-3c4f-4faf-818b-2eabb4cd1b02",
+		Metadata: metadata,
+	}, update)
+
+	// Let the worker pick up the operation. The scheduler should
+	// request that the worker streams the output of the command.
+	response, err = buildQueue.Synchronize(ctx, &remoteworker.SynchronizeRequest{
+		WorkerId:           workerID,
+		InstanceNamePrefix: "main",
+		Platform:           platformForTesting,
+		CurrentState: &remoteworker.CurrentState{
+			WorkerState: &remoteworker.CurrentState_Idle{
+				Idle: &emptypb.Empty{},
+			},
+		},
+	})
+	require.NoError(t, err)
+	testutil.RequireEqualProto(t, &remoteworker.SynchronizeResponse{
+		NextSynchronizationAt: &timestamppb.Timestamp{Seconds: 1010},
+		DesiredState: &remoteworker.DesiredState{
+			WorkerState: &remoteworker.DesiredState_Executing_{
+				Executing: &remoteworker.DesiredState_Executing{
+					ActionDigest: actionDigest,
+					Action: &remoteexecution.Action{
+						CommandDigest: &remoteexecution.Digest{
+							Hash:      "61c585c297d00409bd477b6b80759c94ec545ab4",
+							SizeBytes: 456,
+						},
+						Timeout: &durationpb.Duration{Seconds: 1800},
+					},
+					QueuedTimestamp:  &timestamppb.Timestamp{Seconds: 1000},
+					DigestFunction:   remoteexecution.DigestFunction_SHA1,
+					StreamLiveOutput: true,
+				},
+			},
+		},
+	}, response)
+
+	// The client should be informed of the names of the streams.
+	update, err = stream.Recv()
+	require.NoError(t, err)
+	metadata, err = anypb.New(&remoteexecution.ExecuteOperationMetadata{
+		Stage:            remoteexecution.ExecutionStage_EXECUTING,
+		ActionDigest:     actionDigest,
+		DigestFunction:   remoteexecution.DigestFunction_SHA1,
+		StdoutStreamName: "main/operations/36ebab65-3c4f-4faf-818b-2eabb4cd1b02/streams/0/stdout",
+		StderrStreamName: "main/operations/36ebab65-3c4f-4faf-818b-2eabb4cd1b02/streams/0/stderr",
+	})
+	require.NoError(t, err)
+	testutil.RequireEqualProto(t, &longrunningpb.Operation{
+		Name:     "36ebab65-3c4f-4faf-818b-2eabb4cd1b02",
+		Metadata: metadata,
+	}, update)
+
+	// Let the worker stream some output to the scheduler.
+	outputStream, err := operationQueueClient.StreamOutput(ctx)
+	require.NoError(t, err)
+	require.NoError(t, outputStream.Send(&remoteworker.StreamOutputRequest{
+		Message: &remoteworker.StreamOutputRequest_Start_{
+			Start: &remoteworker.StreamOutputRequest_Start{
+				WorkerId:           workerID,
+				InstanceNamePrefix: "main",
+				Platform:           platformForTesting,
+				ActionDigest:       actionDigest,
+			},
+		},
+	}))
+	require.NoError(t, outputStream.Send(&remoteworker.StreamOutputRequest{
+		Message: &remoteworker.StreamOutputRequest_Stdout{
+			Stdout: []byte("Hello "),
+		},
+	}))
+
+	// A client should be able to read the output that has been
+	// received so far, and remain attached to receive more.
+	stdoutReader, err := byteStreamClient.Read(ctx, &bytestream.ReadRequest{
+		ResourceName: "main/operations/36ebab65-3c4f-4faf-818b-2eabb4cd1b02/streams/0/stdout",
+	})
+	require.NoError(t, err)
+	chunk, err := stdoutReader.Recv()
+	require.NoError(t, err)
+	require.Equal(t, []byte("Hello "), chunk.Data)
+
+	require.NoError(t, outputStream.Send(&remoteworker.StreamOutputRequest{
+		Message: &remoteworker.StreamOutputRequest_Stdout{
+			Stdout: []byte("world"),
+		},
+	}))
+	chunk, err = stdoutReader.Recv()
+	require.NoError(t, err)
+	require.Equal(t, []byte("world"), chunk.Data)
+
+	// Output that exceeds the maximum size is discarded. Readers
+	// that reach the end of the retained data should be finished,
+	// instead of waiting for the task to complete.
+	require.NoError(t, outputStream.Send(&remoteworker.StreamOutputRequest{
+		Message: &remoteworker.StreamOutputRequest_Stdout{
+			Stdout: []byte("! This is a long message"),
+		},
+	}))
+	chunk, err = stdoutReader.Recv()
+	require.NoError(t, err)
+	require.Equal(t, []byte("! Thi"), chunk.Data)
+	_, err = stdoutReader.Recv()
+	require.Equal(t, io.EOF, err)
+
+	// Reads may start at an offset and be limited in size.
+	data, err := readLiveOutput(ctx, byteStreamClient, &bytestream.ReadRequest{
+		ResourceName: "main/operations/36ebab65-3c4f-4faf-818b-2eabb4cd1b02/streams/0/stdout",
+		ReadOffset:   6,
+		ReadLimit:    5,
+	})
+	require.NoError(t, err)
+	require.Equal(t, []byte("world"), data)
+
+	// Reads past the end of a finished stream should fail.
+	_, err = readLiveOutput(ctx, byteStreamClient, &bytestream.ReadRequest{
+		ResourceName: "main/operations/36ebab65-3c4f-4faf-818b-2eabb4cd1b02/streams/0/stdout",
+		ReadOffset:   17,
+	})
+	testutil.RequireEqualStatus(t, status.Error(codes.OutOfRange, "Read offset 17 exceeds stream size 16"), err)
+
+	// Let the worker write to stderr, close the stream and report
+	// completion of the task.
+	require.NoError(t, outputStream.Send(&remoteworker.StreamOutputRequest{
+		Message: &remoteworker.StreamOutputRequest_Stderr{
+			Stderr: []byte("Oops"),
+		},
+	}))
+	_, err = outputStream.CloseAndRecv()
+	require.NoError(t, err)
+
+	initialSizeClassLearner.EXPECT().Succeeded(time.Duration(0), []uint32{0})
+	response, err = buildQueue.Synchronize(ctx, &remoteworker.SynchronizeRequest{
+		WorkerId:           workerID,
+		InstanceNamePrefix: "main",
+		Platform:           platformForTesting,
+		CurrentState: &remoteworker.CurrentState{
+			WorkerState: &remoteworker.CurrentState_Executing_{
+				Executing: &remoteworker.CurrentState_Executing{
+					ActionDigest: actionDigest,
+					ExecutionState: &remoteworker.CurrentState_Executing_Completed{
+						Completed: &remoteexecution.ExecuteResponse{
+							Result: &remoteexecution.ActionResult{},
+						},
+					},
+				},
+			},
+		},
+		PreferBeingIdle: true,
+	})
+	require.NoError(t, err)
+	testutil.RequireEqualProto(t, &remoteworker.SynchronizeResponse{
+		NextSynchronizationAt: &timestamppb.Timestamp{Seconds: 1000},
+		DesiredState: &remoteworker.DesiredState{
+			WorkerState: &remoteworker.DesiredState_Idle{
+				Idle: &emptypb.Empty{},
+			},
+		},
+	}, response)
+
+	// The client should observe completion. Stream names are no
+	// longer announced at this point.
+	update, err = stream.Recv()
+	require.NoError(t, err)
+	metadata, err = anypb.New(&remoteexecution.ExecuteOperationMetadata{
+		Stage:          remoteexecution.ExecutionStage_COMPLETED,
+		ActionDigest:   actionDigest,
+		DigestFunction: remoteexecution.DigestFunction_SHA1,
+	})
+	require.NoError(t, err)
+	executeResponse, err := anypb.New(&remoteexecution.ExecuteResponse{
+		Result: &remoteexecution.ActionResult{},
+	})
+	require.NoError(t, err)
+	testutil.RequireEqualProto(t, &longrunningpb.Operation{
+		Name:     "36ebab65-3c4f-4faf-818b-2eabb4cd1b02",
+		Metadata: metadata,
+		Done:     true,
+		Result:   &longrunningpb.Operation_Response{Response: executeResponse},
+	}, update)
+	_, err = stream.Recv()
+	require.Equal(t, io.EOF, err)
+
+	// Output remains available for a while after completion, so
+	// that clients that are slightly behind can still read it.
+	// Reads at the end should complete immediately.
+	data, err = readLiveOutput(ctx, byteStreamClient, &bytestream.ReadRequest{
+		ResourceName: "main/operations/36ebab65-3c4f-4faf-818b-2eabb4cd1b02/streams/0/stderr",
+	})
+	require.NoError(t, err)
+	require.Equal(t, []byte("Oops"), data)
+	data, err = readLiveOutput(ctx, byteStreamClient, &bytestream.ReadRequest{
+		ResourceName: "main/operations/36ebab65-3c4f-4faf-818b-2eabb4cd1b02/streams/0/stderr",
+		ReadOffset:   4,
+	})
+	require.NoError(t, err)
+	require.Empty(t, data)
+	_, err = readLiveOutput(ctx, byteStreamClient, &bytestream.ReadRequest{
+		ResourceName: "main/operations/36ebab65-3c4f-4faf-818b-2eabb4cd1b02/streams/0/stderr",
+		ReadOffset:   5,
+	})
+	testutil.RequireEqualStatus(t, status.Error(codes.OutOfRange, "Read offset 5 exceeds stream size 4"), err)
+
+	// Malformed and unknown resource names should be rejected.
+	_, err = readLiveOutput(ctx, byteStreamClient, &bytestream.ReadRequest{
+		ResourceName: "main/blobs/da39a3ee5e6b4b0d3255bfef95601890afd80709/123",
+	})
+	testutil.RequireEqualStatus(t, status.Error(codes.InvalidArgument, "Resource name \"main/blobs/da39a3ee5e6b4b0d3255bfef95601890afd80709/123\" does not refer to a live output stream"), err)
+	_, err = readLiveOutput(ctx, byteStreamClient, &bytestream.ReadRequest{
+		ResourceName: "main/operations/d9ec8c9c-0d2a-4d0e-9e27-3d0a1f5e0f2b/streams/0/stdout",
+	})
+	testutil.RequireEqualStatus(t, status.Error(codes.NotFound, "Operation with name \"d9ec8c9c-0d2a-4d0e-9e27-3d0a1f5e0f2b\" not found"), err)
+
+	// Writing is not supported.
+	writer, err := byteStreamClient.Write(ctx)
+	require.NoError(t, err)
+	_, err = writer.CloseAndRecv()
+	testutil.RequireEqualStatus(t, status.Error(codes.Unimplemented, "This service only serves live output streams, which cannot be written"), err)
+}
+
+func TestInMemoryBuildQueueLiveOutputStreamsRestart(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+	buildQueue, actionReader, uuidGenerator, actionRouter, executionClient, operationQueueClient, byteStreamClient := newLiveOutputBuildQueue(t, ctrl, 1024)
+
+	action := &remoteexecution.Action{
+		CommandDigest: &remoteexecution.Digest{
+			Hash:      "61c585c297d00409bd477b6b80759c94ec545ab4",
+			SizeBytes: 456,
+		},
+	}
+	actionReader.EXPECT().Read(
+		gomock.Any(),
+		digest.MustNewDigest("main", remoteexecution.DigestFunction_SHA1, "da39a3ee5e6b4b0d3255bfef95601890afd80709", 123),
+	).Return(action, nil)
+	actionDigest := &remoteexecution.Digest{
+		Hash:      "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+		SizeBytes: 123,
+	}
+	workerID := map[string]string{
+		"hostname": "worker123",
+		"thread":   "42",
+	}
+	idleRequest := &remoteworker.SynchronizeRequest{
+		WorkerId:           workerID,
+		InstanceNamePrefix: "main",
+		Platform:           platformForTesting,
+		CurrentState: &remoteworker.CurrentState{
+			WorkerState: &remoteworker.CurrentState_Idle{
+				Idle: &emptypb.Empty{},
+			},
+		},
+	}
+	executingResponse := &remoteworker.SynchronizeResponse{
+		NextSynchronizationAt: &timestamppb.Timestamp{Seconds: 1010},
+		DesiredState: &remoteworker.DesiredState{
+			WorkerState: &remoteworker.DesiredState_Executing_{
+				Executing: &remoteworker.DesiredState_Executing{
+					ActionDigest: actionDigest,
+					Action: &remoteexecution.Action{
+						CommandDigest: &remoteexecution.Digest{
+							Hash:      "61c585c297d00409bd477b6b80759c94ec545ab4",
+							SizeBytes: 456,
+						},
+						Timeout: &durationpb.Duration{Seconds: 1800},
+					},
+					QueuedTimestamp:  &timestamppb.Timestamp{Seconds: 1000},
+					DigestFunction:   remoteexecution.DigestFunction_SHA1,
+					StreamLiveOutput: true,
+				},
+			},
+		},
+	}
+	getExpectedOperation := func(t *testing.T, generation string) *longrunningpb.Operation {
+		metadata, err := anypb.New(&remoteexecution.ExecuteOperationMetadata{
+			Stage:            remoteexecution.ExecutionStage_EXECUTING,
+			ActionDigest:     actionDigest,
+			DigestFunction:   remoteexecution.DigestFunction_SHA1,
+			StdoutStreamName: "main/operations/36ebab65-3c4f-4faf-818b-2eabb4cd1b02/streams/" + generation + "/stdout",
+			StderrStreamName: "main/operations/36ebab65-3c4f-4faf-818b-2eabb4cd1b02/streams/" + generation + "/stderr",
+		})
+		require.NoError(t, err)
+		return &longrunningpb.Operation{
+			Name:     "36ebab65-3c4f-4faf-818b-2eabb4cd1b02",
+			Metadata: metadata,
+		}
+	}
+	startRequest := &remoteworker.StreamOutputRequest{
+		Message: &remoteworker.StreamOutputRequest_Start_{
+			Start: &remoteworker.StreamOutputRequest_Start{
+				WorkerId:           workerID,
+				InstanceNamePrefix: "main",
+				Platform:           platformForTesting,
+				ActionDigest:       actionDigest,
+			},
+		},
+	}
+
+	// Announce a worker and let a client enqueue an operation.
+	response, err := buildQueue.Synchronize(ctx, &remoteworker.SynchronizeRequest{
+		WorkerId:           workerID,
+		InstanceNamePrefix: "main",
+		Platform:           platformForTesting,
+		CurrentState: &remoteworker.CurrentState{
+			WorkerState: &remoteworker.CurrentState_Idle{
+				Idle: &emptypb.Empty{},
+			},
+		},
+		PreferBeingIdle: true,
+	})
+	require.NoError(t, err)
+	testutil.RequireEqualProto(t, &remoteworker.SynchronizeResponse{
+		NextSynchronizationAt: &timestamppb.Timestamp{Seconds: 1000},
+		DesiredState: &remoteworker.DesiredState{
+			WorkerState: &remoteworker.DesiredState_Idle{
+				Idle: &emptypb.Empty{},
+			},
+		},
+	}, response)
+
+	initialSizeClassSelector := mock.NewMockSelector(ctrl)
+	actionRouter.EXPECT().RouteAction(gomock.Any(), gomock.Any(), testutil.EqProto(t, action), nil).
+		Return(action, platform.MustNewKey("main", platformForTesting), nil, initialSizeClassSelector, nil)
+	initialSizeClassLearner := mock.NewMockLearner(ctrl)
+	initialSizeClassSelector.EXPECT().Select([]uint32{0}).
+		Return(0, 15*time.Minute, 30*time.Minute, initialSizeClassLearner)
+	uuidGenerator.EXPECT().Call().Return(uuid.Parse("36ebab65-3c4f-4faf-818b-2eabb4cd1b02"))
+	stream, err := executionClient.Execute(ctx, &remoteexecution.ExecuteRequest{
+		InstanceName: "main",
+		ActionDigest: actionDigest,
+	})
+	require.NoError(t, err)
+	_, err = stream.Recv()
+	require.NoError(t, err)
+
+	// Let the worker pick up the operation and stream some output.
+	response, err = buildQueue.Synchronize(ctx, idleRequest)
+	require.NoError(t, err)
+	testutil.RequireEqualProto(t, executingResponse, response)
+	update, err := stream.Recv()
+	require.NoError(t, err)
+	testutil.RequireEqualProto(t, getExpectedOperation(t, "0"), update)
+
+	outputStream1, err := operationQueueClient.StreamOutput(ctx)
+	require.NoError(t, err)
+	require.NoError(t, outputStream1.Send(startRequest))
+	require.NoError(t, outputStream1.Send(&remoteworker.StreamOutputRequest{
+		Message: &remoteworker.StreamOutputRequest_Stdout{
+			Stdout: []byte("Hello"),
+		},
+	}))
+	stdoutReader1, err := byteStreamClient.Read(ctx, &bytestream.ReadRequest{
+		ResourceName: "main/operations/36ebab65-3c4f-4faf-818b-2eabb4cd1b02/streams/0/stdout",
+	})
+	require.NoError(t, err)
+	chunk, err := stdoutReader1.Recv()
+	require.NoError(t, err)
+	require.Equal(t, []byte("Hello"), chunk.Data)
+
+	// Simulate a crash of the worker, causing it to report that it
+	// is idle. The scheduler should hand out the same task again.
+	// Because the command starts from scratch, the output received
+	// so far should be discarded, and the client should be given
+	// new stream names right away.
+	_, err = outputStream1.CloseAndRecv()
+	require.NoError(t, err)
+	response, err = buildQueue.Synchronize(ctx, idleRequest)
+	require.NoError(t, err)
+	testutil.RequireEqualProto(t, executingResponse, response)
+	update, err = stream.Recv()
+	require.NoError(t, err)
+	testutil.RequireEqualProto(t, getExpectedOperation(t, "1"), update)
+
+	// Readers of the previous attempt should be terminated.
+	_, err = stdoutReader1.Recv()
+	require.Equal(t, io.EOF, err)
+	data, err := readLiveOutput(ctx, byteStreamClient, &bytestream.ReadRequest{
+		ResourceName: "main/operations/36ebab65-3c4f-4faf-818b-2eabb4cd1b02/streams/0/stdout",
+	})
+	require.NoError(t, err)
+	require.Empty(t, data)
+
+	// Output of the new attempt should be served under the new names.
+	outputStream2, err := operationQueueClient.StreamOutput(ctx)
+	require.NoError(t, err)
+	require.NoError(t, outputStream2.Send(startRequest))
+	require.NoError(t, outputStream2.Send(&remoteworker.StreamOutputRequest{
+		Message: &remoteworker.StreamOutputRequest_Stdout{
+			Stdout: []byte("Hi"),
+		},
+	}))
+	stdoutReader2, err := byteStreamClient.Read(ctx, &bytestream.ReadRequest{
+		ResourceName: "main/operations/36ebab65-3c4f-4faf-818b-2eabb4cd1b02/streams/1/stdout",
+	})
+	require.NoError(t, err)
+	chunk, err = stdoutReader2.Recv()
+	require.NoError(t, err)
+	require.Equal(t, []byte("Hi"), chunk.Data)
+
+	// Completion of the task should terminate readers that are
+	// still waiting for more output.
+	_, err = outputStream2.CloseAndRecv()
+	require.NoError(t, err)
+	initialSizeClassLearner.EXPECT().Succeeded(time.Duration(0), []uint32{0})
+	response, err = buildQueue.Synchronize(ctx, &remoteworker.SynchronizeRequest{
+		WorkerId:           workerID,
+		InstanceNamePrefix: "main",
+		Platform:           platformForTesting,
+		CurrentState: &remoteworker.CurrentState{
+			WorkerState: &remoteworker.CurrentState_Executing_{
+				Executing: &remoteworker.CurrentState_Executing{
+					ActionDigest: actionDigest,
+					ExecutionState: &remoteworker.CurrentState_Executing_Completed{
+						Completed: &remoteexecution.ExecuteResponse{
+							Result: &remoteexecution.ActionResult{},
+						},
+					},
+				},
+			},
+		},
+		PreferBeingIdle: true,
+	})
+	require.NoError(t, err)
+	testutil.RequireEqualProto(t, &remoteworker.SynchronizeResponse{
+		NextSynchronizationAt: &timestamppb.Timestamp{Seconds: 1000},
+		DesiredState: &remoteworker.DesiredState{
+			WorkerState: &remoteworker.DesiredState_Idle{
+				Idle: &emptypb.Empty{},
+			},
+		},
+	}, response)
+	_, err = stdoutReader2.Recv()
+	require.Equal(t, io.EOF, err)
+
+	// Output of a worker that is not executing the task should be
+	// rejected, so that it cannot get attributed to the wrong task.
+	outputStream3, err := operationQueueClient.StreamOutput(ctx)
+	require.NoError(t, err)
+	require.NoError(t, outputStream3.Send(startRequest))
+	outputStream3.Send(&remoteworker.StreamOutputRequest{
+		Message: &remoteworker.StreamOutputRequest_Stdout{
+			Stdout: []byte("Stale"),
+		},
+	})
+	_, err = outputStream3.CloseAndRecv()
+	testutil.RequireEqualStatus(t, status.Error(codes.FailedPrecondition, "Worker is not executing the provided action"), err)
 }
