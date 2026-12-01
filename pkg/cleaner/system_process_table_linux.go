@@ -25,7 +25,7 @@ import (
 func getClockTicksPerSecond() uint64 {
 	if auxv, err := unix.Auxv(); err == nil {
 		for _, entry := range auxv {
-			if entry[0] == unix.AT_CLKTCK && entry[1] > 0 {
+			if entry[0] == unix.AT_CLKTCK {
 				return uint64(entry[1])
 			}
 		}
