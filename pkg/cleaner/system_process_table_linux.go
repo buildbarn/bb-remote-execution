@@ -18,12 +18,6 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// atClkTck is the key of the auxiliary vector entry that holds the
-// number of clock ticks per second (AT_CLKTCK in <linux/auxvec.h>).
-// It is declared here, as golang.org/x/sys/unix does not provide
-// constants for the keys of the auxiliary vector.
-const atClkTck = 17
-
 // getClockTicksPerSecond returns the unit in which the kernel reports
 // process start times. This is what sysconf(_SC_CLK_TCK) returns. Like
 // the C library, obtain it from the auxiliary vector, falling back to
@@ -31,7 +25,7 @@ const atClkTck = 17
 func getClockTicksPerSecond() uint64 {
 	if auxv, err := unix.Auxv(); err == nil {
 		for _, entry := range auxv {
-			if entry[0] == atClkTck && entry[1] > 0 {
+			if entry[0] == unix.AT_CLKTCK && entry[1] > 0 {
 				return uint64(entry[1])
 			}
 		}
