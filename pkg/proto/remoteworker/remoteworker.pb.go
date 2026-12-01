@@ -325,6 +325,104 @@ func (*DesiredState_Idle) isDesiredState_WorkerState() {}
 
 func (*DesiredState_Executing_) isDesiredState_WorkerState() {}
 
+type StreamOutputRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Message:
+	//
+	//	*StreamOutputRequest_Start_
+	//	*StreamOutputRequest_Stdout
+	//	*StreamOutputRequest_Stderr
+	Message       isStreamOutputRequest_Message `protobuf_oneof:"message"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StreamOutputRequest) Reset() {
+	*x = StreamOutputRequest{}
+	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StreamOutputRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StreamOutputRequest) ProtoMessage() {}
+
+func (x *StreamOutputRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StreamOutputRequest.ProtoReflect.Descriptor instead.
+func (*StreamOutputRequest) Descriptor() ([]byte, []int) {
+	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *StreamOutputRequest) GetMessage() isStreamOutputRequest_Message {
+	if x != nil {
+		return x.Message
+	}
+	return nil
+}
+
+func (x *StreamOutputRequest) GetStart() *StreamOutputRequest_Start {
+	if x != nil {
+		if x, ok := x.Message.(*StreamOutputRequest_Start_); ok {
+			return x.Start
+		}
+	}
+	return nil
+}
+
+func (x *StreamOutputRequest) GetStdout() []byte {
+	if x != nil {
+		if x, ok := x.Message.(*StreamOutputRequest_Stdout); ok {
+			return x.Stdout
+		}
+	}
+	return nil
+}
+
+func (x *StreamOutputRequest) GetStderr() []byte {
+	if x != nil {
+		if x, ok := x.Message.(*StreamOutputRequest_Stderr); ok {
+			return x.Stderr
+		}
+	}
+	return nil
+}
+
+type isStreamOutputRequest_Message interface {
+	isStreamOutputRequest_Message()
+}
+
+type StreamOutputRequest_Start_ struct {
+	Start *StreamOutputRequest_Start `protobuf:"bytes,1,opt,name=start,proto3,oneof"`
+}
+
+type StreamOutputRequest_Stdout struct {
+	Stdout []byte `protobuf:"bytes,2,opt,name=stdout,proto3,oneof"`
+}
+
+type StreamOutputRequest_Stderr struct {
+	Stderr []byte `protobuf:"bytes,3,opt,name=stderr,proto3,oneof"`
+}
+
+func (*StreamOutputRequest_Start_) isStreamOutputRequest_Message() {}
+
+func (*StreamOutputRequest_Stdout) isStreamOutputRequest_Message() {}
+
+func (*StreamOutputRequest_Stderr) isStreamOutputRequest_Message() {}
+
 type CurrentState_Executing struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	ActionDigest *v2.Digest             `protobuf:"bytes,1,opt,name=action_digest,json=actionDigest,proto3" json:"action_digest,omitempty"`
@@ -342,7 +440,7 @@ type CurrentState_Executing struct {
 
 func (x *CurrentState_Executing) Reset() {
 	*x = CurrentState_Executing{}
-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_msgTypes[5]
+	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -354,7 +452,7 @@ func (x *CurrentState_Executing) String() string {
 func (*CurrentState_Executing) ProtoMessage() {}
 
 func (x *CurrentState_Executing) ProtoReflect() protoreflect.Message {
-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_msgTypes[5]
+	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -472,13 +570,14 @@ type DesiredState_Executing struct {
 	InstanceNameSuffix string                  `protobuf:"bytes,7,opt,name=instance_name_suffix,json=instanceNameSuffix,proto3" json:"instance_name_suffix,omitempty"`
 	W3CTraceContext    map[string]string       `protobuf:"bytes,8,rep,name=w3c_trace_context,json=w3cTraceContext,proto3" json:"w3c_trace_context,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	DigestFunction     v2.DigestFunction_Value `protobuf:"varint,9,opt,name=digest_function,json=digestFunction,proto3,enum=build.bazel.remote.execution.v2.DigestFunction_Value" json:"digest_function,omitempty"`
+	StreamLiveOutput   bool                    `protobuf:"varint,10,opt,name=stream_live_output,json=streamLiveOutput,proto3" json:"stream_live_output,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
 
 func (x *DesiredState_Executing) Reset() {
 	*x = DesiredState_Executing{}
-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_msgTypes[6]
+	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -490,7 +589,7 @@ func (x *DesiredState_Executing) String() string {
 func (*DesiredState_Executing) ProtoMessage() {}
 
 func (x *DesiredState_Executing) ProtoReflect() protoreflect.Message {
-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_msgTypes[6]
+	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -555,6 +654,89 @@ func (x *DesiredState_Executing) GetDigestFunction() v2.DigestFunction_Value {
 	return v2.DigestFunction_Value(0)
 }
 
+func (x *DesiredState_Executing) GetStreamLiveOutput() bool {
+	if x != nil {
+		return x.StreamLiveOutput
+	}
+	return false
+}
+
+type StreamOutputRequest_Start struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	WorkerId           map[string]string      `protobuf:"bytes,1,rep,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	InstanceNamePrefix string                 `protobuf:"bytes,2,opt,name=instance_name_prefix,json=instanceNamePrefix,proto3" json:"instance_name_prefix,omitempty"`
+	Platform           *v2.Platform           `protobuf:"bytes,3,opt,name=platform,proto3" json:"platform,omitempty"`
+	SizeClass          uint32                 `protobuf:"varint,4,opt,name=size_class,json=sizeClass,proto3" json:"size_class,omitempty"`
+	ActionDigest       *v2.Digest             `protobuf:"bytes,5,opt,name=action_digest,json=actionDigest,proto3" json:"action_digest,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *StreamOutputRequest_Start) Reset() {
+	*x = StreamOutputRequest_Start{}
+	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StreamOutputRequest_Start) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StreamOutputRequest_Start) ProtoMessage() {}
+
+func (x *StreamOutputRequest_Start) ProtoReflect() protoreflect.Message {
+	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StreamOutputRequest_Start.ProtoReflect.Descriptor instead.
+func (*StreamOutputRequest_Start) Descriptor() ([]byte, []int) {
+	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_rawDescGZIP(), []int{4, 0}
+}
+
+func (x *StreamOutputRequest_Start) GetWorkerId() map[string]string {
+	if x != nil {
+		return x.WorkerId
+	}
+	return nil
+}
+
+func (x *StreamOutputRequest_Start) GetInstanceNamePrefix() string {
+	if x != nil {
+		return x.InstanceNamePrefix
+	}
+	return ""
+}
+
+func (x *StreamOutputRequest_Start) GetPlatform() *v2.Platform {
+	if x != nil {
+		return x.Platform
+	}
+	return nil
+}
+
+func (x *StreamOutputRequest_Start) GetSizeClass() uint32 {
+	if x != nil {
+		return x.SizeClass
+	}
+	return 0
+}
+
+func (x *StreamOutputRequest_Start) GetActionDigest() *v2.Digest {
+	if x != nil {
+		return x.ActionDigest
+	}
+	return nil
+}
+
 var File_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto protoreflect.FileDescriptor
 
 const file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_rawDesc = "" +
@@ -585,10 +767,10 @@ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remot
 	"\fworker_state\"\xb4\x01\n" +
 	"\x13SynchronizeResponse\x12R\n" +
 	"\x17next_synchronization_at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x15nextSynchronizationAt\x12I\n" +
-	"\rdesired_state\x18\x02 \x01(\v2$.buildbarn.remoteworker.DesiredStateR\fdesiredState\"\x98\x06\n" +
+	"\rdesired_state\x18\x02 \x01(\v2$.buildbarn.remoteworker.DesiredStateR\fdesiredState\"\xc6\x06\n" +
 	"\fDesiredState\x12,\n" +
 	"\x04idle\x18\x01 \x01(\v2\x16.google.protobuf.EmptyH\x00R\x04idle\x12N\n" +
-	"\texecuting\x18\x02 \x01(\v2..buildbarn.remoteworker.DesiredState.ExecutingH\x00R\texecuting\x1a\xf9\x04\n" +
+	"\texecuting\x18\x02 \x01(\v2..buildbarn.remoteworker.DesiredState.ExecutingH\x00R\texecuting\x1a\xa7\x05\n" +
 	"\tExecuting\x12L\n" +
 	"\raction_digest\x18\x01 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\factionDigest\x12?\n" +
 	"\x06action\x18\x02 \x01(\v2'.build.bazel.remote.execution.v2.ActionR\x06action\x12E\n" +
@@ -596,13 +778,31 @@ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remot
 	"\x12auxiliary_metadata\x18\x06 \x03(\v2\x14.google.protobuf.AnyR\x11auxiliaryMetadata\x120\n" +
 	"\x14instance_name_suffix\x18\a \x01(\tR\x12instanceNameSuffix\x12o\n" +
 	"\x11w3c_trace_context\x18\b \x03(\v2C.buildbarn.remoteworker.DesiredState.Executing.W3cTraceContextEntryR\x0fw3cTraceContext\x12^\n" +
-	"\x0fdigest_function\x18\t \x01(\x0e25.build.bazel.remote.execution.v2.DigestFunction.ValueR\x0edigestFunction\x1aB\n" +
+	"\x0fdigest_function\x18\t \x01(\x0e25.build.bazel.remote.execution.v2.DigestFunction.ValueR\x0edigestFunction\x12,\n" +
+	"\x12stream_live_output\x18\n" +
+	" \x01(\bR\x10streamLiveOutput\x1aB\n" +
 	"\x14W3cTraceContextEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\x03\x10\x04J\x04\b\x05\x10\x06B\x0e\n" +
-	"\fworker_state2x\n" +
+	"\fworker_state\"\xaa\x04\n" +
+	"\x13StreamOutputRequest\x12I\n" +
+	"\x05start\x18\x01 \x01(\v21.buildbarn.remoteworker.StreamOutputRequest.StartH\x00R\x05start\x12\x18\n" +
+	"\x06stdout\x18\x02 \x01(\fH\x00R\x06stdout\x12\x18\n" +
+	"\x06stderr\x18\x03 \x01(\fH\x00R\x06stderr\x1a\x88\x03\n" +
+	"\x05Start\x12\\\n" +
+	"\tworker_id\x18\x01 \x03(\v2?.buildbarn.remoteworker.StreamOutputRequest.Start.WorkerIdEntryR\bworkerId\x120\n" +
+	"\x14instance_name_prefix\x18\x02 \x01(\tR\x12instanceNamePrefix\x12E\n" +
+	"\bplatform\x18\x03 \x01(\v2).build.bazel.remote.execution.v2.PlatformR\bplatform\x12\x1d\n" +
+	"\n" +
+	"size_class\x18\x04 \x01(\rR\tsizeClass\x12L\n" +
+	"\raction_digest\x18\x05 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\factionDigest\x1a;\n" +
+	"\rWorkerIdEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\t\n" +
+	"\amessage2\xcf\x01\n" +
 	"\x0eOperationQueue\x12f\n" +
-	"\vSynchronize\x12*.buildbarn.remoteworker.SynchronizeRequest\x1a+.buildbarn.remoteworker.SynchronizeResponseBAZ?github.com/buildbarn/bb-remote-execution/pkg/proto/remoteworkerb\x06proto3"
+	"\vSynchronize\x12*.buildbarn.remoteworker.SynchronizeRequest\x1a+.buildbarn.remoteworker.SynchronizeResponse\x12U\n" +
+	"\fStreamOutput\x12+.buildbarn.remoteworker.StreamOutputRequest\x1a\x16.google.protobuf.Empty(\x01BAZ?github.com/buildbarn/bb-remote-execution/pkg/proto/remoteworkerb\x06proto3"
 
 var (
 	file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_rawDescOnce sync.Once
@@ -616,54 +816,63 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remote
 	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_rawDescData
 }
 
-var file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_goTypes = []any{
-	(*SynchronizeRequest)(nil),     // 0: buildbarn.remoteworker.SynchronizeRequest
-	(*CurrentState)(nil),           // 1: buildbarn.remoteworker.CurrentState
-	(*SynchronizeResponse)(nil),    // 2: buildbarn.remoteworker.SynchronizeResponse
-	(*DesiredState)(nil),           // 3: buildbarn.remoteworker.DesiredState
-	nil,                            // 4: buildbarn.remoteworker.SynchronizeRequest.WorkerIdEntry
-	(*CurrentState_Executing)(nil), // 5: buildbarn.remoteworker.CurrentState.Executing
-	(*DesiredState_Executing)(nil), // 6: buildbarn.remoteworker.DesiredState.Executing
-	nil,                            // 7: buildbarn.remoteworker.DesiredState.Executing.W3cTraceContextEntry
-	(*v2.Platform)(nil),            // 8: build.bazel.remote.execution.v2.Platform
-	(*emptypb.Empty)(nil),          // 9: google.protobuf.Empty
-	(*timestamppb.Timestamp)(nil),  // 10: google.protobuf.Timestamp
-	(*v2.Digest)(nil),              // 11: build.bazel.remote.execution.v2.Digest
-	(*v2.ExecuteResponse)(nil),     // 12: build.bazel.remote.execution.v2.ExecuteResponse
-	(*v2.Action)(nil),              // 13: build.bazel.remote.execution.v2.Action
-	(*anypb.Any)(nil),              // 14: google.protobuf.Any
-	(v2.DigestFunction_Value)(0),   // 15: build.bazel.remote.execution.v2.DigestFunction.Value
+	(*SynchronizeRequest)(nil),        // 0: buildbarn.remoteworker.SynchronizeRequest
+	(*CurrentState)(nil),              // 1: buildbarn.remoteworker.CurrentState
+	(*SynchronizeResponse)(nil),       // 2: buildbarn.remoteworker.SynchronizeResponse
+	(*DesiredState)(nil),              // 3: buildbarn.remoteworker.DesiredState
+	(*StreamOutputRequest)(nil),       // 4: buildbarn.remoteworker.StreamOutputRequest
+	nil,                               // 5: buildbarn.remoteworker.SynchronizeRequest.WorkerIdEntry
+	(*CurrentState_Executing)(nil),    // 6: buildbarn.remoteworker.CurrentState.Executing
+	(*DesiredState_Executing)(nil),    // 7: buildbarn.remoteworker.DesiredState.Executing
+	nil,                               // 8: buildbarn.remoteworker.DesiredState.Executing.W3cTraceContextEntry
+	(*StreamOutputRequest_Start)(nil), // 9: buildbarn.remoteworker.StreamOutputRequest.Start
+	nil,                               // 10: buildbarn.remoteworker.StreamOutputRequest.Start.WorkerIdEntry
+	(*v2.Platform)(nil),               // 11: build.bazel.remote.execution.v2.Platform
+	(*emptypb.Empty)(nil),             // 12: google.protobuf.Empty
+	(*timestamppb.Timestamp)(nil),     // 13: google.protobuf.Timestamp
+	(*v2.Digest)(nil),                 // 14: build.bazel.remote.execution.v2.Digest
+	(*v2.ExecuteResponse)(nil),        // 15: build.bazel.remote.execution.v2.ExecuteResponse
+	(*v2.Action)(nil),                 // 16: build.bazel.remote.execution.v2.Action
+	(*anypb.Any)(nil),                 // 17: google.protobuf.Any
+	(v2.DigestFunction_Value)(0),      // 18: build.bazel.remote.execution.v2.DigestFunction.Value
 }
 var file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_depIdxs = []int32{
-	4,  // 0: buildbarn.remoteworker.SynchronizeRequest.worker_id:type_name -> buildbarn.remoteworker.SynchronizeRequest.WorkerIdEntry
-	8,  // 1: buildbarn.remoteworker.SynchronizeRequest.platform:type_name -> build.bazel.remote.execution.v2.Platform
+	5,  // 0: buildbarn.remoteworker.SynchronizeRequest.worker_id:type_name -> buildbarn.remoteworker.SynchronizeRequest.WorkerIdEntry
+	11, // 1: buildbarn.remoteworker.SynchronizeRequest.platform:type_name -> build.bazel.remote.execution.v2.Platform
 	1,  // 2: buildbarn.remoteworker.SynchronizeRequest.current_state:type_name -> buildbarn.remoteworker.CurrentState
-	9,  // 3: buildbarn.remoteworker.CurrentState.idle:type_name -> google.protobuf.Empty
-	5,  // 4: buildbarn.remoteworker.CurrentState.executing:type_name -> buildbarn.remoteworker.CurrentState.Executing
-	10, // 5: buildbarn.remoteworker.SynchronizeResponse.next_synchronization_at:type_name -> google.protobuf.Timestamp
+	12, // 3: buildbarn.remoteworker.CurrentState.idle:type_name -> google.protobuf.Empty
+	6,  // 4: buildbarn.remoteworker.CurrentState.executing:type_name -> buildbarn.remoteworker.CurrentState.Executing
+	13, // 5: buildbarn.remoteworker.SynchronizeResponse.next_synchronization_at:type_name -> google.protobuf.Timestamp
 	3,  // 6: buildbarn.remoteworker.SynchronizeResponse.desired_state:type_name -> buildbarn.remoteworker.DesiredState
-	9,  // 7: buildbarn.remoteworker.DesiredState.idle:type_name -> google.protobuf.Empty
-	6,  // 8: buildbarn.remoteworker.DesiredState.executing:type_name -> buildbarn.remoteworker.DesiredState.Executing
-	11, // 9: buildbarn.remoteworker.CurrentState.Executing.action_digest:type_name -> build.bazel.remote.execution.v2.Digest
-	9,  // 10: buildbarn.remoteworker.CurrentState.Executing.started:type_name -> google.protobuf.Empty
-	9,  // 11: buildbarn.remoteworker.CurrentState.Executing.fetching_inputs:type_name -> google.protobuf.Empty
-	9,  // 12: buildbarn.remoteworker.CurrentState.Executing.running:type_name -> google.protobuf.Empty
-	9,  // 13: buildbarn.remoteworker.CurrentState.Executing.uploading_outputs:type_name -> google.protobuf.Empty
-	12, // 14: buildbarn.remoteworker.CurrentState.Executing.completed:type_name -> build.bazel.remote.execution.v2.ExecuteResponse
-	11, // 15: buildbarn.remoteworker.DesiredState.Executing.action_digest:type_name -> build.bazel.remote.execution.v2.Digest
-	13, // 16: buildbarn.remoteworker.DesiredState.Executing.action:type_name -> build.bazel.remote.execution.v2.Action
-	10, // 17: buildbarn.remoteworker.DesiredState.Executing.queued_timestamp:type_name -> google.protobuf.Timestamp
-	14, // 18: buildbarn.remoteworker.DesiredState.Executing.auxiliary_metadata:type_name -> google.protobuf.Any
-	7,  // 19: buildbarn.remoteworker.DesiredState.Executing.w3c_trace_context:type_name -> buildbarn.remoteworker.DesiredState.Executing.W3cTraceContextEntry
-	15, // 20: buildbarn.remoteworker.DesiredState.Executing.digest_function:type_name -> build.bazel.remote.execution.v2.DigestFunction.Value
-	0,  // 21: buildbarn.remoteworker.OperationQueue.Synchronize:input_type -> buildbarn.remoteworker.SynchronizeRequest
-	2,  // 22: buildbarn.remoteworker.OperationQueue.Synchronize:output_type -> buildbarn.remoteworker.SynchronizeResponse
-	22, // [22:23] is the sub-list for method output_type
-	21, // [21:22] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	12, // 7: buildbarn.remoteworker.DesiredState.idle:type_name -> google.protobuf.Empty
+	7,  // 8: buildbarn.remoteworker.DesiredState.executing:type_name -> buildbarn.remoteworker.DesiredState.Executing
+	9,  // 9: buildbarn.remoteworker.StreamOutputRequest.start:type_name -> buildbarn.remoteworker.StreamOutputRequest.Start
+	14, // 10: buildbarn.remoteworker.CurrentState.Executing.action_digest:type_name -> build.bazel.remote.execution.v2.Digest
+	12, // 11: buildbarn.remoteworker.CurrentState.Executing.started:type_name -> google.protobuf.Empty
+	12, // 12: buildbarn.remoteworker.CurrentState.Executing.fetching_inputs:type_name -> google.protobuf.Empty
+	12, // 13: buildbarn.remoteworker.CurrentState.Executing.running:type_name -> google.protobuf.Empty
+	12, // 14: buildbarn.remoteworker.CurrentState.Executing.uploading_outputs:type_name -> google.protobuf.Empty
+	15, // 15: buildbarn.remoteworker.CurrentState.Executing.completed:type_name -> build.bazel.remote.execution.v2.ExecuteResponse
+	14, // 16: buildbarn.remoteworker.DesiredState.Executing.action_digest:type_name -> build.bazel.remote.execution.v2.Digest
+	16, // 17: buildbarn.remoteworker.DesiredState.Executing.action:type_name -> build.bazel.remote.execution.v2.Action
+	13, // 18: buildbarn.remoteworker.DesiredState.Executing.queued_timestamp:type_name -> google.protobuf.Timestamp
+	17, // 19: buildbarn.remoteworker.DesiredState.Executing.auxiliary_metadata:type_name -> google.protobuf.Any
+	8,  // 20: buildbarn.remoteworker.DesiredState.Executing.w3c_trace_context:type_name -> buildbarn.remoteworker.DesiredState.Executing.W3cTraceContextEntry
+	18, // 21: buildbarn.remoteworker.DesiredState.Executing.digest_function:type_name -> build.bazel.remote.execution.v2.DigestFunction.Value
+	10, // 22: buildbarn.remoteworker.StreamOutputRequest.Start.worker_id:type_name -> buildbarn.remoteworker.StreamOutputRequest.Start.WorkerIdEntry
+	11, // 23: buildbarn.remoteworker.StreamOutputRequest.Start.platform:type_name -> build.bazel.remote.execution.v2.Platform
+	14, // 24: buildbarn.remoteworker.StreamOutputRequest.Start.action_digest:type_name -> build.bazel.remote.execution.v2.Digest
+	0,  // 25: buildbarn.remoteworker.OperationQueue.Synchronize:input_type -> buildbarn.remoteworker.SynchronizeRequest
+	4,  // 26: buildbarn.remoteworker.OperationQueue.StreamOutput:input_type -> buildbarn.remoteworker.StreamOutputRequest
+	2,  // 27: buildbarn.remoteworker.OperationQueue.Synchronize:output_type -> buildbarn.remoteworker.SynchronizeResponse
+	12, // 28: buildbarn.remoteworker.OperationQueue.StreamOutput:output_type -> google.protobuf.Empty
+	27, // [27:29] is the sub-list for method output_type
+	25, // [25:27] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() {
@@ -681,7 +890,12 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remote
 		(*DesiredState_Idle)(nil),
 		(*DesiredState_Executing_)(nil),
 	}
-	file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_msgTypes[5].OneofWrappers = []any{
+	file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_msgTypes[4].OneofWrappers = []any{
+		(*StreamOutputRequest_Start_)(nil),
+		(*StreamOutputRequest_Stdout)(nil),
+		(*StreamOutputRequest_Stderr)(nil),
+	}
+	file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_msgTypes[6].OneofWrappers = []any{
 		(*CurrentState_Executing_Started)(nil),
 		(*CurrentState_Executing_FetchingInputs)(nil),
 		(*CurrentState_Executing_Running)(nil),
@@ -694,7 +908,7 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remote
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_rawDesc), len(file_github_com_buildbarn_bb_remote_execution_pkg_proto_remoteworker_remoteworker_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

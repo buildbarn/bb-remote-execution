@@ -2,6 +2,7 @@ package builder
 
 import (
 	"context"
+	"io"
 	"os"
 	"syscall"
 
@@ -195,6 +196,28 @@ func (d *virtualBuildDirectory) Mknod(name path.Component, perm os.FileMode, dev
 	return nil
 }
 
+func (d *virtualBuildDirectory) OpenRead(name path.Component) (filesystem.FileReader, error) {
+	child, err := d.LookupChild(name)
+	if err != nil {
+		return nil, err
+	}
+	_, leaf := child.GetPair()
+	if leaf == nil {
+		return nil, syscall.EISDIR
+	}
+
+	// Open the leaf for reading, so that it remains valid even if
+	// the file gets unlinked. Unlike ApplyOpenReadFrozen, this does
+	// not wait for writers to close the file, meaning that the
+	// contents may still change while reading. This is intended, as
+	// this method is used to tail the output of running commands.
+	var attributes virtual.Attributes
+	if s := leaf.VirtualOpenSelf(context.TODO(), virtual.ShareMaskRead, &virtual.OpenExistingOptions{}, 0, &attributes); s != virtual.StatusOK {
+		return nil, virtualStatusToError(s)
+	}
+	return &virtualLeafReader{leaf: leaf}, nil
+}
+
 func (d *virtualBuildDirectory) Readlink(name path.Component) (path.Parser, error) {
 	child, err := d.LookupChild(name)
 	if err != nil {
@@ -213,4 +236,70 @@ func (d *virtualBuildDirectory) Readlink(name path.Component) (path.Parser, erro
 		return nil, syscall.EINVAL
 	}
 	return symlinkTarget, nil
+}
+
+// virtualStatusToError converts the status of a virtual file system
+// operation to an error, in the same way the file system would report
+// it to a process.
+func virtualStatusToError(s virtual.Status) error {
+	switch s {
+	case virtual.StatusErrAccess:
+		return syscall.EACCES
+	case virtual.StatusErrIsDir:
+		return syscall.EISDIR
+	case virtual.StatusErrNoEnt:
+		return syscall.ENOENT
+	case virtual.StatusErrPerm:
+		return syscall.EPERM
+	case virtual.StatusErrStale:
+		return syscall.ESTALE
+	default:
+		return syscall.EIO
+	}
+}
+
+// virtualLeafReader is a filesystem.FileReader that is backed by a
+// virtual.Leaf that has been opened for reading.
+type virtualLeafReader struct {
+	leaf virtual.Leaf
+}
+
+func (r *virtualLeafReader) Close() error {
+	r.leaf.VirtualClose(virtual.ShareMaskRead)
+	r.leaf = nil
+	return nil
+}
+
+func (r *virtualLeafReader) ReadAt(p []byte, off int64) (int, error) {
+	n, eof, s := r.leaf.VirtualRead(context.TODO(), p, uint64(off))
+	if s != virtual.StatusOK {
+		return 0, virtualStatusToError(s)
+	}
+	if eof && n < len(p) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func (r *virtualLeafReader) GetNextRegionOffset(off int64, regionType filesystem.RegionType) (int64, error) {
+	next, s := r.leaf.VirtualSeek(context.TODO(), uint64(off), regionType)
+	if s == virtual.StatusErrNXIO {
+		return 0, io.EOF
+	} else if s != virtual.StatusOK {
+		return 0, virtualStatusToError(s)
+	}
+	if next == nil {
+		return 0, io.EOF
+	}
+	return int64(*next), nil
+}
+
+func (r *virtualLeafReader) Len() (int64, error) {
+	var attributes virtual.Attributes
+	r.leaf.VirtualGetAttributes(context.TODO(), virtual.AttributesMaskSizeBytes, &attributes)
+	sizeBytes, ok := attributes.GetSizeBytes()
+	if !ok {
+		return 0, syscall.EIO
+	}
+	return int64(sizeBytes), nil
 }

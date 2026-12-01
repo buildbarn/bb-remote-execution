@@ -58,6 +58,7 @@ gomock(
         "BuildDirectoryCreator",
         "BuildExecutor",
         "CompletedActionLogger",
+        "LiveOutputWriter",
         "ParentPopulatableDirectory",
         "StorageFlusher",
         "UploadableDirectory",
@@ -329,7 +330,10 @@ gomock(
 gomock(
     name = "remoteworker",
     out = "remoteworker.go",
-    interfaces = ["OperationQueueClient"],
+    interfaces = [
+        "OperationQueueClient",
+        "OperationQueue_StreamOutputClient",
+    ],
     library = "//pkg/proto/remoteworker",
     mockgen_model_library = "@org_uber_go_mock//mockgen/model",
     mockgen_tool = "@org_uber_go_mock//mockgen",

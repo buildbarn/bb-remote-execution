@@ -227,6 +227,14 @@ type InMemoryBuildQueueConfiguration struct {
 	// worker may remain registered by InMemoryBuildQueue when no
 	// Synchronize() calls are received.
 	WorkerWithNoSynchronizationsTimeout time.Duration
+
+	// LiveOutputStreamMaximumSizeBytes specifies the maximum amount
+	// of standard output and standard error of an executing task
+	// that is retained in memory per stream, so that it can be
+	// served to clients while the task executes. When zero, live
+	// output streaming is disabled, and workers are not requested
+	// to stream any output.
+	LiveOutputStreamMaximumSizeBytes int
 }
 
 // InMemoryBuildQueue implements a BuildQueue that can distribute
@@ -556,11 +564,13 @@ func (bq *InMemoryBuildQueue) Execute(in *remoteexecution.ExecuteRequest, out re
 			InstanceNameSuffix: pq.instanceNamePatcher.PatchInstanceName(instanceName).String(),
 			DigestFunction:     digestFunction.GetEnumValue(),
 			W3CTraceContext:    w3cTraceContext,
+			StreamLiveOutput:   bq.configuration.LiveOutputStreamMaximumSizeBytes > 0,
 		},
 		targetID:                requestMetadata.GetTargetId(),
 		expectedDuration:        expectedDuration,
 		initialSizeClassLearner: initialSizeClassLearner,
 		stageChangeWakeup:       make(chan struct{}),
+		liveOutput:              bq.newLiveOutput(),
 	}
 	if !action.DoNotCache {
 		bq.inFlightDeduplicationMap[actionDigest] = t
@@ -2216,11 +2226,20 @@ func (o *operation) waitExecution(bq *InMemoryBuildQueue, out remoteexecution.Ex
 	for {
 		// Construct the longrunningpb.Operation that needs to be
 		// sent back to the client.
-		metadata, err := anypb.New(&remoteexecution.ExecuteOperationMetadata{
-			Stage:          t.getStage(),
+		stage := t.getStage()
+		executeOperationMetadata := &remoteexecution.ExecuteOperationMetadata{
+			Stage:          stage,
 			ActionDigest:   t.desiredState.ActionDigest,
 			DigestFunction: t.desiredState.DigestFunction,
-		})
+		}
+		if lo := t.liveOutput; lo != nil && stage == remoteexecution.ExecutionStage_EXECUTING {
+			// Allow the client to follow the output of
+			// the command while it runs.
+			instanceName := t.actionDigest.GetInstanceName()
+			executeOperationMetadata.StdoutStreamName = getLiveOutputResourceName(instanceName, o.name, lo.generation, liveOutputStreamStdout)
+			executeOperationMetadata.StderrStreamName = getLiveOutputResourceName(instanceName, o.name, lo.generation, liveOutputStreamStderr)
+		}
+		metadata, err := anypb.New(executeOperationMetadata)
 		if err != nil {
 			return util.StatusWrap(err, "Failed to marshal execute operation metadata")
 		}
@@ -2406,6 +2425,11 @@ type task struct {
 
 	executeResponse   *remoteexecution.ExecuteResponse
 	stageChangeWakeup chan struct{}
+
+	// Output of the command that the worker streams while the task
+	// is executing, so that it can be served to clients. This field
+	// is nil if live output streaming is disabled.
+	liveOutput *liveOutput
 }
 
 // newOperation attaches a new operation to a task. This function must
@@ -2602,6 +2626,7 @@ func (t *task) complete(bq *InMemoryBuildQueue, executeResponse *remoteexecution
 						expectedDuration:        backgroundExpectedDuration,
 						initialSizeClassLearner: backgroundInitialSizeClassLearner,
 						stageChangeWakeup:       make(chan struct{}),
+						liveOutput:              bq.newLiveOutput(),
 					}
 
 					// Set do_not_cache to ensure that
@@ -2645,6 +2670,11 @@ func (t *task) complete(bq *InMemoryBuildQueue, executeResponse *remoteexecution
 			t.operations[i] = o
 			o.invocation = i
 		}
+		if lo := t.liveOutput; lo != nil {
+			// The next execution attempt starts with a
+			// clean slate. Give clients new stream names.
+			lo.restart()
+		}
 		t.schedule(bq)
 		t.reportNonFinalStageChange()
 	} else {
@@ -2660,6 +2690,9 @@ func (t *task) complete(bq *InMemoryBuildQueue, executeResponse *remoteexecution
 		t.desiredState.Action = nil
 		close(t.stageChangeWakeup)
 		t.stageChangeWakeup = nil
+		if lo := t.liveOutput; lo != nil {
+			lo.finish()
+		}
 
 		// Background learning tasks may continue to exist, even
 		// if no clients wait for the results. Now that this
@@ -3092,6 +3125,14 @@ func (w *worker) getCurrentOrNextTask(ctx context.Context, bq *InMemoryBuildQueu
 	if t := w.currentTask; t != nil {
 		if t.retryCount < bq.configuration.WorkerTaskRetryCount {
 			t.retryCount++
+			if lo := t.liveOutput; lo != nil {
+				// The worker is going to start the task
+				// from scratch, meaning that any output
+				// received so far is stale. Inform
+				// clients of the new stream names.
+				lo.restart()
+				t.reportNonFinalStageChange()
+			}
 			return &remoteworker.SynchronizeResponse{
 				NextSynchronizationAt: bq.getNextSynchronizationAtDelay(),
 				DesiredState: &remoteworker.DesiredState{

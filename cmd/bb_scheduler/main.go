@@ -33,6 +33,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 
+	"google.golang.org/genproto/googleapis/bytestream"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -122,6 +123,13 @@ func main() {
 		if err := platformQueueWithNoWorkersTimeout.CheckValid(); err != nil {
 			return util.StatusWrap(err, "Invalid platform queue with no workers timeout")
 		}
+		liveOutputStreamMaximumSizeBytes := 0
+		if liveOutputStreams := configuration.LiveOutputStreams; liveOutputStreams != nil {
+			if liveOutputStreams.MaximumSizeBytes <= 0 {
+				return status.Error(codes.InvalidArgument, "Maximum size of live output streams must be positive")
+			}
+			liveOutputStreamMaximumSizeBytes = int(liveOutputStreams.MaximumSizeBytes)
+		}
 
 		// Create in-memory build queue.
 		// TODO: Make timeouts configurable.
@@ -146,6 +154,7 @@ func main() {
 				},
 				WorkerTaskRetryCount:                9,
 				WorkerWithNoSynchronizationsTimeout: time.Minute,
+				LiveOutputStreamMaximumSizeBytes:    liveOutputStreamMaximumSizeBytes,
 			},
 			actionRouter,
 			executeAuthorizer,
@@ -210,6 +219,7 @@ func main() {
 					capabilities.NewServer(buildQueue),
 				)
 				remoteexecution.RegisterExecutionServer(s, buildQueue)
+				bytestream.RegisterByteStreamServer(s, scheduler.NewLiveOutputByteStreamServer(buildQueue))
 			},
 			siblingsGroup,
 			grpcClientFactory,

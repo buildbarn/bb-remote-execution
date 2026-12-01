@@ -11,6 +11,7 @@ import (
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
 	status "google.golang.org/grpc/status"
+	emptypb "google.golang.org/protobuf/types/known/emptypb"
 )
 
 // This is a compile-time assertion to ensure that this generated file
@@ -19,7 +20,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	OperationQueue_Synchronize_FullMethodName = "/buildbarn.remoteworker.OperationQueue/Synchronize"
+	OperationQueue_Synchronize_FullMethodName  = "/buildbarn.remoteworker.OperationQueue/Synchronize"
+	OperationQueue_StreamOutput_FullMethodName = "/buildbarn.remoteworker.OperationQueue/StreamOutput"
 )
 
 // OperationQueueClient is the client API for OperationQueue service.
@@ -27,6 +29,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type OperationQueueClient interface {
 	Synchronize(ctx context.Context, in *SynchronizeRequest, opts ...grpc.CallOption) (*SynchronizeResponse, error)
+	StreamOutput(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[StreamOutputRequest, emptypb.Empty], error)
 }
 
 type operationQueueClient struct {
@@ -47,11 +50,25 @@ func (c *operationQueueClient) Synchronize(ctx context.Context, in *SynchronizeR
 	return out, nil
 }
 
+func (c *operationQueueClient) StreamOutput(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[StreamOutputRequest, emptypb.Empty], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &OperationQueue_ServiceDesc.Streams[0], OperationQueue_StreamOutput_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[StreamOutputRequest, emptypb.Empty]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type OperationQueue_StreamOutputClient = grpc.ClientStreamingClient[StreamOutputRequest, emptypb.Empty]
+
 // OperationQueueServer is the server API for OperationQueue service.
 // All implementations should embed UnimplementedOperationQueueServer
 // for forward compatibility.
 type OperationQueueServer interface {
 	Synchronize(context.Context, *SynchronizeRequest) (*SynchronizeResponse, error)
+	StreamOutput(grpc.ClientStreamingServer[StreamOutputRequest, emptypb.Empty]) error
 }
 
 // UnimplementedOperationQueueServer should be embedded to have
@@ -63,6 +80,9 @@ type UnimplementedOperationQueueServer struct{}
 
 func (UnimplementedOperationQueueServer) Synchronize(context.Context, *SynchronizeRequest) (*SynchronizeResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Synchronize not implemented")
+}
+func (UnimplementedOperationQueueServer) StreamOutput(grpc.ClientStreamingServer[StreamOutputRequest, emptypb.Empty]) error {
+	return status.Errorf(codes.Unimplemented, "method StreamOutput not implemented")
 }
 func (UnimplementedOperationQueueServer) testEmbeddedByValue() {}
 
@@ -102,6 +122,13 @@ func _OperationQueue_Synchronize_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _OperationQueue_StreamOutput_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(OperationQueueServer).StreamOutput(&grpc.GenericServerStream[StreamOutputRequest, emptypb.Empty]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type OperationQueue_StreamOutputServer = grpc.ClientStreamingServer[StreamOutputRequest, emptypb.Empty]
+
 // OperationQueue_ServiceDesc is the grpc.ServiceDesc for OperationQueue service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -114,6 +141,12 @@ var OperationQueue_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _OperationQueue_Synchronize_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "StreamOutput",
+			Handler:       _OperationQueue_StreamOutput_Handler,
+			ClientStreams: true,
+		},
+	},
 	Metadata: "github.com/buildbarn/bb-remote-execution/pkg/proto/remoteworker/remoteworker.proto",
 }

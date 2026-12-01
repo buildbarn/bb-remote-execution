@@ -23,6 +23,7 @@ type BuildDirectory interface {
 
 	// Methods inherited from filesystem.Directory.
 	Mknod(name path.Component, perm os.FileMode, deviceNumber filesystem.DeviceNumber) error
+	OpenRead(name path.Component) (filesystem.FileReader, error)
 	Remove(name path.Component) error
 	RemoveAll(name path.Component) error
 

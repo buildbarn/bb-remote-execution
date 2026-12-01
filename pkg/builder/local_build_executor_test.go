@@ -2,7 +2,9 @@ package builder_test
 
 import (
 	"context"
+	"io"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -1212,4 +1214,176 @@ func TestLocalBuildExecutorCharacterDeviceNodeCreationFailed(t *testing.T) {
 		},
 		Status: status.New(codes.Internal, "Failed to create character device \"null\": Device node creation failed").Proto(),
 	}, executeResponse)
+}
+
+func TestLocalBuildExecutorLiveOutput(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+	liveOutputWriter := mock.NewMockLiveOutputWriter(ctrl)
+	ctx = builder.NewContextWithLiveOutputWriter(ctx, liveOutputWriter)
+
+	// Read operations against the Content Addressable Storage.
+	commandReader := mock.NewMockReader[*remoteexecution.Command](ctrl)
+	commandReader.EXPECT().Read(
+		gomock.Any(),
+		digest.MustNewDigest("ubuntu1804", remoteexecution.DigestFunction_SHA256, "0000000000000000000000000000000000000000000000000000000000000002", 234),
+	).Return(&remoteexecution.Command{
+		Arguments: []string{"/bin/sh", "-c", "echo Hello; echo Oops >&2"},
+		EnvironmentVariables: []*remoteexecution.Command_EnvironmentVariable{
+			{Name: "PATH", Value: "/bin:/usr/bin"},
+		},
+	}, nil)
+
+	// Preparation of the build directory.
+	buildDirectory := mock.NewMockBuildDirectory(ctrl)
+	buildDirectoryCreator := mock.NewMockBuildDirectoryCreator(ctrl)
+	actionDigest := digest.MustNewDigest("ubuntu1804", remoteexecution.DigestFunction_SHA256, "0000000000000000000000000000000000000000000000000000000000000001", 123)
+	buildDirectoryCreator.EXPECT().GetBuildDirectory(ctx, &actionDigest).
+		Return(buildDirectory, (*path.Trace)(nil).Append(path.MustNewComponent("0000000000000000")), nil)
+	filePool := mock.NewMockFilePool(ctrl)
+	buildDirectory.EXPECT().InstallHooks(filePool, gomock.Any())
+	buildDirectory.EXPECT().Mkdir(path.MustNewComponent("root"), os.FileMode(0o777))
+	inputRootDirectory := mock.NewMockBuildDirectory(ctrl)
+	buildDirectory.EXPECT().EnterBuildDirectory(path.MustNewComponent("root")).Return(inputRootDirectory, nil)
+	inputRootDirectory.EXPECT().MergeDirectoryContents(
+		ctx,
+		gomock.Any(),
+		digest.MustNewDigest("ubuntu1804", remoteexecution.DigestFunction_SHA256, "0000000000000000000000000000000000000000000000000000000000000003", 345),
+		nil,
+	).Return(nil)
+	buildDirectory.EXPECT().Mkdir(path.MustNewComponent("tmp"), os.FileMode(0o777))
+	buildDirectory.EXPECT().Mkdir(path.MustNewComponent("server_logs"), os.FileMode(0o777))
+
+	// The output files only contain data once the command has
+	// written it. The build executor should tail them while the
+	// command runs, and make a final pass once it has terminated.
+	var outputLock sync.Mutex
+	var stdoutContents, stderrContents []byte
+	newOutputFile := func(contents *[]byte) filesystem.FileReader {
+		file := mock.NewMockFileReader(ctrl)
+		file.EXPECT().ReadAt(gomock.Any(), gomock.Any()).DoAndReturn(func(p []byte, off int64) (int, error) {
+			outputLock.Lock()
+			defer outputLock.Unlock()
+			if off >= int64(len(*contents)) {
+				return 0, io.EOF
+			}
+			n := copy(p, (*contents)[off:])
+			if n < len(p) {
+				return n, io.EOF
+			}
+			return n, nil
+		}).AnyTimes()
+		file.EXPECT().Close()
+		return file
+	}
+	buildDirectory.EXPECT().OpenRead(path.MustNewComponent("stdout")).Return(newOutputFile(&stdoutContents), nil)
+	buildDirectory.EXPECT().OpenRead(path.MustNewComponent("stderr")).Return(newOutputFile(&stderrContents), nil)
+	var receivedStdout, receivedStderr []byte
+	liveOutputWriter.EXPECT().WriteStdout(gomock.Any()).Do(func(data []byte) {
+		receivedStdout = append(receivedStdout, data...)
+	}).AnyTimes()
+	liveOutputWriter.EXPECT().WriteStderr(gomock.Any()).Do(func(data []byte) {
+		receivedStderr = append(receivedStderr, data...)
+	}).AnyTimes()
+
+	// Command execution.
+	runner := mock.NewMockRunnerClient(ctrl)
+	runner.EXPECT().Run(gomock.Any(), &runner_pb.RunRequest{
+		Arguments: []string{"/bin/sh", "-c", "echo Hello; echo Oops >&2"},
+		EnvironmentVariables: map[string]string{
+			"PATH": "/bin:/usr/bin",
+		},
+		StdoutPath:          "0000000000000000/stdout",
+		StderrPath:          "0000000000000000/stderr",
+		InputRootDirectory:  "0000000000000000/root",
+		TemporaryDirectory:  "0000000000000000/tmp",
+		ServerLogsDirectory: "0000000000000000/server_logs",
+	}).DoAndReturn(func(ctx context.Context, request *runner_pb.RunRequest, opts ...grpc.CallOption) (*runner_pb.RunResponse, error) {
+		outputLock.Lock()
+		defer outputLock.Unlock()
+		stdoutContents = []byte("Hello\n")
+		stderrContents = []byte("Oops\n")
+		return &runner_pb.RunResponse{}, nil
+	})
+	clock := mock.NewMockClock(ctrl)
+	clock.EXPECT().NewContextWithTimeout(gomock.Any(), time.Hour).DoAndReturn(func(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+		return context.WithCancel(parent)
+	})
+	clock.EXPECT().NewContextWithTimeout(gomock.Any(), 10*time.Second).DoAndReturn(func(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+		return parent, func() {}
+	})
+	clock.EXPECT().NewTimer(200 * time.Millisecond).DoAndReturn(func(d time.Duration) (*time.Timer, <-chan time.Time) {
+		timer := time.NewTimer(d)
+		return timer, timer.C
+	}).AnyTimes()
+
+	// Uploading of the results.
+	buildDirectory.EXPECT().UploadFile(ctx, path.MustNewComponent("stdout"), gomock.Any(), gomock.Any()).Return(
+		digest.MustNewDigest("ubuntu1804", remoteexecution.DigestFunction_SHA256, "0000000000000000000000000000000000000000000000000000000000000005", 6),
+		nil,
+	)
+	buildDirectory.EXPECT().UploadFile(ctx, path.MustNewComponent("stderr"), gomock.Any(), gomock.Any()).Return(
+		digest.MustNewDigest("ubuntu1804", remoteexecution.DigestFunction_SHA256, "0000000000000000000000000000000000000000000000000000000000000006", 5),
+		nil,
+	)
+	inputRootDirectory.EXPECT().Close()
+	serverLogsDirectory := mock.NewMockUploadableDirectory(ctrl)
+	buildDirectory.EXPECT().EnterUploadableDirectory(path.MustNewComponent("server_logs")).Return(serverLogsDirectory, nil)
+	serverLogsDirectory.EXPECT().ReadDir()
+	serverLogsDirectory.EXPECT().Close()
+	buildDirectory.EXPECT().Close()
+
+	blobUploader := mock.NewMockBlobUploader(ctrl)
+	localBuildExecutor := builder.NewLocalBuildExecutor(
+		commandReader,
+		blobUploader,
+		buildDirectoryCreator,
+		runner,
+		clock,
+		/* maximumWritableFileUploadDelay = */ 10*time.Second,
+		/* inputRootCharacterDevices = */ nil,
+		/* environmentVariables = */ nil,
+		/* forceUploadTreesAndDirectories = */ false,
+	)
+	executeResponse := localBuildExecutor.Execute(
+		ctx,
+		filePool,
+		nil,
+		digest.MustNewFunction("ubuntu1804", remoteexecution.DigestFunction_SHA256),
+		&remoteworker.DesiredState_Executing{
+			ActionDigest: &remoteexecution.Digest{
+				Hash:      "0000000000000000000000000000000000000000000000000000000000000001",
+				SizeBytes: 123,
+			},
+			Action: &remoteexecution.Action{
+				CommandDigest: &remoteexecution.Digest{
+					Hash:      "0000000000000000000000000000000000000000000000000000000000000002",
+					SizeBytes: 234,
+				},
+				InputRootDigest: &remoteexecution.Digest{
+					Hash:      "0000000000000000000000000000000000000000000000000000000000000003",
+					SizeBytes: 345,
+				},
+				Timeout: &durationpb.Duration{Seconds: 3600},
+			},
+		},
+		make(chan *remoteworker.CurrentState_Executing, 10),
+	)
+	testutil.RequireEqualProto(t, &remoteexecution.ExecuteResponse{
+		Result: &remoteexecution.ActionResult{
+			StdoutDigest: &remoteexecution.Digest{
+				Hash:      "0000000000000000000000000000000000000000000000000000000000000005",
+				SizeBytes: 6,
+			},
+			StderrDigest: &remoteexecution.Digest{
+				Hash:      "0000000000000000000000000000000000000000000000000000000000000006",
+				SizeBytes: 5,
+			},
+			ExecutionMetadata: &remoteexecution.ExecutedActionMetadata{},
+		},
+	}, executeResponse)
+
+	// All output must have been forwarded by the time Execute()
+	// returns, as the final ActionResult is reported after it.
+	require.Equal(t, []byte("Hello\n"), receivedStdout)
+	require.Equal(t, []byte("Oops\n"), receivedStderr)
 }

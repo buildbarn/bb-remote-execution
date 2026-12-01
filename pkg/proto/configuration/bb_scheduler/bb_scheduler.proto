@@ -171,6 +171,35 @@ message ApplicationConfiguration {
   // Was 'zstd_pool' no longer required as bb-remote-execution doesn't
   // need to stream long lived zstd encoding/decoding.
   reserved 24;
+
+  // Optional: Let clients follow the standard output and standard
+  // error of actions while they are executing.
+  //
+  // When set, workers are requested to stream the output of running
+  // commands to the scheduler, which retains it in memory and serves
+  // it through the ByteStream protocol on client_grpc_servers. Clients
+  // are informed of the resource names through the stdout_stream_name
+  // and stderr_stream_name fields of ExecuteOperationMetadata. Bazel
+  // reads these streams when --test_output=streamed is used.
+  //
+  // This feature requires that clients can reach the scheduler's
+  // ByteStream service through the same endpoint as the Execution
+  // service. When a bb_storage frontend is placed in front of the
+  // scheduler, it must forward these reads to the scheduler.
+  LiveOutputStreamsConfiguration live_output_streams = 25;
+}
+
+message LiveOutputStreamsConfiguration {
+  // The maximum amount of data to retain per output stream of a task
+  // that is executing. Output written beyond this limit is not
+  // streamed to clients, though it does remain part of the
+  // ActionResult. As this amount of memory may be used twice for every
+  // executing task, and remains in use until the operation is removed,
+  // this value must be chosen in accordance with the expected number of
+  // concurrently executing tasks.
+  //
+  // Recommended value: 1048576
+  int64 maximum_size_bytes = 1;
 }
 
 message PredeclaredPlatformQueueConfiguration {
