@@ -544,11 +544,14 @@ func main() {
 						)
 					}
 
-					buildExecutor = builder.NewTracingBuildExecutor(
-						builder.NewLoggingBuildExecutor(
+					if !configuration.DisableLogActionsAndResults {
+						buildExecutor = builder.NewLoggingBuildExecutor(
 							buildExecutor,
 							portalURL,
-						),
+						)
+					}
+					buildExecutor = builder.NewTracingBuildExecutor(
+						buildExecutor,
 						tracerProvider,
 					)
 
