@@ -13,6 +13,7 @@ import (
 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/access"
 	"github.com/buildbarn/bb-remote-execution/pkg/proto/remoteworker"
 	runner_pb "github.com/buildbarn/bb-remote-execution/pkg/proto/runner"
+	"github.com/buildbarn/bb-remote-execution/pkg/runner"
 	"github.com/buildbarn/bb-storage/pkg/digest"
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
@@ -36,13 +37,13 @@ func TestLocalBuildExecutorInvalidActionDigest(t *testing.T) {
 	commandReader := mock.NewMockReader[*remoteexecution.Command](ctrl)
 	blobUploader := mock.NewMockBlobUploader(ctrl)
 	buildDirectoryCreator := mock.NewMockBuildDirectoryCreator(ctrl)
-	runner := mock.NewMockRunnerClient(ctrl)
+	runnerClient := mock.NewMockRunnerClient(ctrl)
 	clock := mock.NewMockClock(ctrl)
 	localBuildExecutor := builder.NewLocalBuildExecutor(
 		commandReader,
 		blobUploader,
 		buildDirectoryCreator,
-		runner,
+		runnerClient,
 		clock,
 		/* maximumWritableFileUploadDelay = */ 10*time.Second,
 		/* inputRootCharacterDevices = */ nil,
@@ -87,13 +88,13 @@ func TestLocalBuildExecutorMissingAction(t *testing.T) {
 	commandReader := mock.NewMockReader[*remoteexecution.Command](ctrl)
 	blobUploader := mock.NewMockBlobUploader(ctrl)
 	buildDirectoryCreator := mock.NewMockBuildDirectoryCreator(ctrl)
-	runner := mock.NewMockRunnerClient(ctrl)
+	runnerClient := mock.NewMockRunnerClient(ctrl)
 	clock := mock.NewMockClock(ctrl)
 	localBuildExecutor := builder.NewLocalBuildExecutor(
 		commandReader,
 		blobUploader,
 		buildDirectoryCreator,
-		runner,
+		runnerClient,
 		clock,
 		/* maximumWritableFileUploadDelay = */ 10*time.Second,
 		/* inputRootCharacterDevices = */ nil,
@@ -134,13 +135,13 @@ func TestLocalBuildExecutorBuildDirectoryCreatorFailedFailed(t *testing.T) {
 	actionDigest := digest.MustNewDigest("netbsd", remoteexecution.DigestFunction_SHA256, "5555555555555555555555555555555555555555555555555555555555555555", 7)
 	buildDirectoryCreator.EXPECT().GetBuildDirectory(ctx, &actionDigest).
 		Return(nil, nil, status.Error(codes.InvalidArgument, "Platform requirements not provided"))
-	runner := mock.NewMockRunnerClient(ctrl)
+	runnerClient := mock.NewMockRunnerClient(ctrl)
 	clock := mock.NewMockClock(ctrl)
 	localBuildExecutor := builder.NewLocalBuildExecutor(
 		commandReader,
 		blobUploader,
 		buildDirectoryCreator,
-		runner,
+		runnerClient,
 		clock,
 		/* maximumWritableFileUploadDelay = */ 10*time.Second,
 		/* inputRootCharacterDevices = */ nil,
@@ -203,13 +204,13 @@ func TestLocalBuildExecutorInputRootPopulationFailed(t *testing.T) {
 	).Return(status.Error(codes.FailedPrecondition, "Some input files could not be found"))
 	inputRootDirectory.EXPECT().Close()
 	buildDirectory.EXPECT().Close()
-	runner := mock.NewMockRunnerClient(ctrl)
+	runnerClient := mock.NewMockRunnerClient(ctrl)
 	clock := mock.NewMockClock(ctrl)
 	localBuildExecutor := builder.NewLocalBuildExecutor(
 		commandReader,
 		blobUploader,
 		buildDirectoryCreator,
-		runner,
+		runnerClient,
 		clock,
 		/* maximumWritableFileUploadDelay = */ 10*time.Second,
 		/* inputRootCharacterDevices = */ nil,
@@ -281,13 +282,13 @@ func TestLocalBuildExecutorOutputDirectoryCreationFailure(t *testing.T) {
 	inputRootDirectory.EXPECT().Mkdir(path.MustNewComponent("foo"), os.FileMode(0o777)).Return(status.Error(codes.Internal, "Out of disk space"))
 	inputRootDirectory.EXPECT().Close()
 	buildDirectory.EXPECT().Close()
-	runner := mock.NewMockRunnerClient(ctrl)
+	runnerClient := mock.NewMockRunnerClient(ctrl)
 	clock := mock.NewMockClock(ctrl)
 	localBuildExecutor := builder.NewLocalBuildExecutor(
 		commandReader,
 		blobUploader,
 		buildDirectoryCreator,
-		runner,
+		runnerClient,
 		clock,
 		/* maximumWritableFileUploadDelay = */ 10*time.Second,
 		/* inputRootCharacterDevices = */ nil,
@@ -352,13 +353,13 @@ func TestLocalBuildExecutorMissingCommand(t *testing.T) {
 	).Return(nil)
 	inputRootDirectory.EXPECT().Close()
 	buildDirectory.EXPECT().Close()
-	runner := mock.NewMockRunnerClient(ctrl)
+	runnerClient := mock.NewMockRunnerClient(ctrl)
 	clock := mock.NewMockClock(ctrl)
 	localBuildExecutor := builder.NewLocalBuildExecutor(
 		commandReader,
 		blobUploader,
 		buildDirectoryCreator,
-		runner,
+		runnerClient,
 		clock,
 		/* maximumWritableFileUploadDelay = */ 10*time.Second,
 		/* inputRootCharacterDevices = */ nil,
@@ -452,10 +453,10 @@ func TestLocalBuildExecutorOutputSymlinkReadingFailure(t *testing.T) {
 	).Return(nil)
 	buildDirectory.EXPECT().Mkdir(path.MustNewComponent("tmp"), os.FileMode(0o777))
 	buildDirectory.EXPECT().Mkdir(path.MustNewComponent("server_logs"), os.FileMode(0o777))
-	runner := mock.NewMockRunnerClient(ctrl)
-	runner.EXPECT().Run(gomock.Any(), &runner_pb.RunRequest{
-		Arguments:            []string{"touch", "foo"},
-		EnvironmentVariables: map[string]string{"PATH": "/bin:/usr/bin"},
+	runnerClient := mock.NewMockRunnerClient(ctrl)
+	runnerClient.EXPECT().Run(gomock.Any(), &runner_pb.RunRequest{
+		Arguments:            runner.NewPlainStringTemplates([]string{"touch", "foo"}),
+		EnvironmentVariables: newPlainEnvironment(map[string]string{"PATH": "/bin:/usr/bin"}),
 		WorkingDirectory:     "",
 		StdoutPath:           "stdout",
 		StderrPath:           "stderr",
@@ -490,7 +491,7 @@ func TestLocalBuildExecutorOutputSymlinkReadingFailure(t *testing.T) {
 		commandReader,
 		blobUploader,
 		buildDirectoryCreator,
-		runner,
+		runnerClient,
 		clock,
 		/* maximumWritableFileUploadDelay = */ 10*time.Second,
 		/* inputRootCharacterDevices = */ nil,
@@ -678,9 +679,9 @@ func TestLocalBuildExecutorSuccess(t *testing.T) {
 	buildDirectory.EXPECT().Mkdir(path.MustNewComponent("server_logs"), os.FileMode(0o777))
 	resourceUsage, err := anypb.New(&emptypb.Empty{})
 	require.NoError(t, err)
-	runner := mock.NewMockRunnerClient(ctrl)
-	runner.EXPECT().Run(gomock.Any(), &runner_pb.RunRequest{
-		Arguments: []string{
+	runnerClient := mock.NewMockRunnerClient(ctrl)
+	runnerClient.EXPECT().Run(gomock.Any(), &runner_pb.RunRequest{
+		Arguments: runner.NewPlainStringTemplates([]string{
 			"/usr/local/bin/clang",
 			"-MD",
 			"-MF",
@@ -689,13 +690,13 @@ func TestLocalBuildExecutorSuccess(t *testing.T) {
 			"hello.cc",
 			"-o",
 			"bazel-out/k8-fastbuild/bin/_objs/hello/hello.pic.o",
-		},
-		EnvironmentVariables: map[string]string{
+		}),
+		EnvironmentVariables: newPlainEnvironment(map[string]string{
 			"BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN": "1",
 			"PATH":                              "/bin:/usr/bin",
 			"PWD":                               "/proc/self/cwd",
 			"TEST_VAR":                          "123",
-		},
+		}),
 		WorkingDirectory:    "",
 		StdoutPath:          "0000000000000000/stdout",
 		StderrPath:          "0000000000000000/stderr",
@@ -724,7 +725,7 @@ func TestLocalBuildExecutorSuccess(t *testing.T) {
 		commandReader,
 		blobUploader,
 		buildDirectoryCreator,
-		runner,
+		runnerClient,
 		clock,
 		/* maximumWritableFileUploadDelay = */ 10*time.Second,
 		/* inputRootCharacterDevices = */ map[path.Component]filesystem.DeviceNumber{
@@ -808,13 +809,13 @@ func TestLocalBuildExecutorCachingInvalidTimeout(t *testing.T) {
 	commandReader := mock.NewMockReader[*remoteexecution.Command](ctrl)
 	blobUploader := mock.NewMockBlobUploader(ctrl)
 	buildDirectoryCreator := mock.NewMockBuildDirectoryCreator(ctrl)
-	runner := mock.NewMockRunnerClient(ctrl)
+	runnerClient := mock.NewMockRunnerClient(ctrl)
 	clock := mock.NewMockClock(ctrl)
 	localBuildExecutor := builder.NewLocalBuildExecutor(
 		commandReader,
 		blobUploader,
 		buildDirectoryCreator,
-		runner,
+		runnerClient,
 		clock,
 		/* maximumWritableFileUploadDelay = */ 10*time.Second,
 		/* inputRootCharacterDevices = */ nil,
@@ -904,10 +905,10 @@ func TestLocalBuildExecutorInputRootIOFailureDuringExecution(t *testing.T) {
 	// Let an I/O error in the input root trigger during the build.
 	// The build should be canceled immediately. The error should be
 	// propagated to the response.
-	runner := mock.NewMockRunnerClient(ctrl)
-	runner.EXPECT().Run(gomock.Any(), &runner_pb.RunRequest{
-		Arguments:            []string{"clang"},
-		EnvironmentVariables: map[string]string{},
+	runnerClient := mock.NewMockRunnerClient(ctrl)
+	runnerClient.EXPECT().Run(gomock.Any(), &runner_pb.RunRequest{
+		Arguments:            runner.NewPlainStringTemplates([]string{"clang"}),
+		EnvironmentVariables: newPlainEnvironment(map[string]string{}),
 		WorkingDirectory:     "",
 		StdoutPath:           "stdout",
 		StderrPath:           "stderr",
@@ -937,7 +938,7 @@ func TestLocalBuildExecutorInputRootIOFailureDuringExecution(t *testing.T) {
 		commandReader,
 		blobUploader,
 		buildDirectoryCreator,
-		runner,
+		runnerClient,
 		clock,
 		/* maximumWritableFileUploadDelay = */ 10*time.Second,
 		/* inputRootCharacterDevices = */ nil,
@@ -1034,10 +1035,10 @@ func TestLocalBuildExecutorTimeoutDuringExecution(t *testing.T) {
 
 	// Simulate a timeout by running the command with a timeout of
 	// zero seconds. This should cause an immediate build failure.
-	runner := mock.NewMockRunnerClient(ctrl)
-	runner.EXPECT().Run(gomock.Any(), &runner_pb.RunRequest{
-		Arguments:            []string{"clang"},
-		EnvironmentVariables: map[string]string{},
+	runnerClient := mock.NewMockRunnerClient(ctrl)
+	runnerClient.EXPECT().Run(gomock.Any(), &runner_pb.RunRequest{
+		Arguments:            runner.NewPlainStringTemplates([]string{"clang"}),
+		EnvironmentVariables: newPlainEnvironment(map[string]string{}),
 		WorkingDirectory:     "",
 		StdoutPath:           "stdout",
 		StderrPath:           "stderr",
@@ -1074,7 +1075,7 @@ func TestLocalBuildExecutorTimeoutDuringExecution(t *testing.T) {
 		commandReader,
 		blobUploader,
 		buildDirectoryCreator,
-		runner,
+		runnerClient,
 		clock,
 		/* maximumWritableFileUploadDelay = */ 10*time.Second,
 		/* inputRootCharacterDevices = */ nil,
@@ -1169,13 +1170,13 @@ func TestLocalBuildExecutorCharacterDeviceNodeCreationFailed(t *testing.T) {
 	inputRootDevDirectory.EXPECT().Close()
 	inputRootDirectory.EXPECT().Close()
 	buildDirectory.EXPECT().Close()
-	runner := mock.NewMockRunnerClient(ctrl)
+	runnerClient := mock.NewMockRunnerClient(ctrl)
 	clock := mock.NewMockClock(ctrl)
 	localBuildExecutor := builder.NewLocalBuildExecutor(
 		commandReader,
 		blobUploader,
 		buildDirectoryCreator,
-		runner,
+		runnerClient,
 		clock,
 		/* maximumWritableFileUploadDelay = */ 10*time.Second,
 		/* inputRootCharacterDevices = */ map[path.Component]filesystem.DeviceNumber{
@@ -1212,4 +1213,14 @@ func TestLocalBuildExecutorCharacterDeviceNodeCreationFailed(t *testing.T) {
 		},
 		Status: status.New(codes.Internal, "Failed to create character device \"null\": Device node creation failed").Proto(),
 	}, executeResponse)
+}
+
+// newPlainEnvironment converts a map of environment variables to
+// StringTemplate messages that don't contain any directives.
+func newPlainEnvironment(environment map[string]string) map[string]*runner_pb.StringTemplate {
+	templates := make(map[string]*runner_pb.StringTemplate, len(environment))
+	for name, value := range environment {
+		templates[name] = runner.NewPlainStringTemplate(value)
+	}
+	return templates
 }

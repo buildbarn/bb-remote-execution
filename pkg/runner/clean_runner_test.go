@@ -22,10 +22,10 @@ func TestCleanRunner(t *testing.T) {
 
 	baseRunner := mock.NewMockRunnerServer(ctrl)
 	baseCleaner := mock.NewMockCleaner(ctrl)
-	runner := runner.NewCleanRunner(baseRunner, cleaner.NewIdleInvoker(baseCleaner.Call))
+	cleanRunner := runner.NewCleanRunner(baseRunner, cleaner.NewIdleInvoker(baseCleaner.Call))
 
 	request := &runner_pb.RunRequest{
-		Arguments:          []string{"cc", "-o", "hello.o", "hello.c"},
+		Arguments:          runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
 		WorkingDirectory:   "a/root/subdir",
 		StdoutPath:         "a/stdout",
 		StderrPath:         "a/stderr",
@@ -43,7 +43,7 @@ func TestCleanRunner(t *testing.T) {
 		baseCleaner.EXPECT().Call(ctx).
 			Return(status.Error(codes.Internal, "Failed to clean temporary directory"))
 
-		_, err := runner.Run(ctx, request)
+		_, err := cleanRunner.Run(ctx, request)
 		require.Equal(t, status.Error(codes.Internal, "Failed to clean temporary directory"), err)
 	})
 
@@ -56,7 +56,7 @@ func TestCleanRunner(t *testing.T) {
 			Return(nil, status.Error(codes.InvalidArgument, "\"cc\" not found"))
 		baseCleaner.EXPECT().Call(ctx)
 
-		_, err := runner.Run(ctx, request)
+		_, err := cleanRunner.Run(ctx, request)
 		require.Equal(t, status.Error(codes.InvalidArgument, "\"cc\" not found"), err)
 	})
 
@@ -69,7 +69,7 @@ func TestCleanRunner(t *testing.T) {
 		baseCleaner.EXPECT().Call(ctx).
 			Return(status.Error(codes.Internal, "Failed to clean temporary directory"))
 
-		_, err := runner.Run(ctx, request)
+		_, err := cleanRunner.Run(ctx, request)
 		require.Equal(t, status.Error(codes.Internal, "Failed to clean temporary directory"), err)
 	})
 
@@ -79,7 +79,7 @@ func TestCleanRunner(t *testing.T) {
 			Return(response, nil)
 		baseCleaner.EXPECT().Call(ctx)
 
-		obtainedResponse, err := runner.Run(ctx, request)
+		obtainedResponse, err := cleanRunner.Run(ctx, request)
 		require.NoError(t, err)
 		testutil.RequireEqualProto(t, response, obtainedResponse)
 	})

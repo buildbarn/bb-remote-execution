@@ -13,6 +13,7 @@ import (
 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/pool"
 	"github.com/buildbarn/bb-remote-execution/pkg/proto/remoteworker"
 	runner_pb "github.com/buildbarn/bb-remote-execution/pkg/proto/runner"
+	"github.com/buildbarn/bb-remote-execution/pkg/runner"
 	"github.com/buildbarn/bb-storage/pkg/cas/reader"
 	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/digest"
@@ -275,18 +276,18 @@ func (be *localBuildExecutor) Execute(ctx context.Context, filePool pool.FilePoo
 		},
 	}
 
-	environmentVariables := map[string]string{}
+	environmentVariables := map[string]*runner_pb.StringTemplate{}
 	for name, value := range be.environmentVariables {
-		environmentVariables[name] = value
+		environmentVariables[name] = runner.NewPlainStringTemplate(value)
 	}
 	for _, environmentVariable := range command.EnvironmentVariables {
-		environmentVariables[environmentVariable.Name] = environmentVariable.Value
+		environmentVariables[environmentVariable.Name] = runner.NewPlainStringTemplate(environmentVariable.Value)
 	}
 
 	// Invoke the command.
 	ctxWithTimeout, cancelTimeout := be.clock.NewContextWithTimeout(ctxWithIOError, executionTimeout)
 	runResponse, runErr := be.runner.Run(ctxWithTimeout, &runner_pb.RunRequest{
-		Arguments:            command.Arguments,
+		Arguments:            runner.NewPlainStringTemplates(command.Arguments),
 		EnvironmentVariables: environmentVariables,
 		WorkingDirectory:     command.WorkingDirectory,
 		StdoutPath:           buildDirectoryPath.Append(stdoutComponent).GetUNIXString(),

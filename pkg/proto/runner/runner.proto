@@ -30,12 +30,55 @@ message CheckReadinessRequest {
   string path = 1;
 }
 
+// A string whose contents are not fully known by the worker, because
+// parts of it depend on properties of the environment in which the
+// runner launches the command. The runner expands the template by
+// concatenating the prefix and, for each of the parts, the value the
+// directive expands to, followed by the part's suffix.
+//
+// This representation ensures that every string has exactly one
+// encoding. A string that does not contain any directives only has its
+// prefix set.
+message StringTemplate {
+  message Part {
+    // The value to insert into the string. This field MUST be set.
+    oneof directive {
+      // The absolute path of the build directory, in the pathname
+      // format that is native to the operating system. The path does
+      // not have a trailing pathname separator. As all other paths
+      // in RunRequest are relative to the build directory, this can
+      // be used to construct absolute paths of the input root
+      // directory, temporary directory, etc.
+      //
+      // If the runner chroots into the input root directory, this
+      // still expands to the location of the build directory outside
+      // the chroot, which the command is unable to access.
+      google.protobuf.Empty build_directory_absolute_path = 2;
+    }
+
+    // Literal text to place after the expanded directive.
+    string suffix = 1;
+  }
+
+  // Literal text to place at the start of the string.
+  string prefix = 1;
+
+  // Directives to expand, each followed by literal text.
+  repeated Part parts = 2;
+}
+
 message RunRequest {
+  // Fields 1 and 2 were used to store arguments and environment
+  // variables as plain strings. Their numbers have changed, so that
+  // runners that don't support string templates reject the request,
+  // as opposed to running commands with incorrect arguments.
+  reserved 1, 2;
+
   // Command line arguments that need to be set.
-  repeated string arguments = 1;
+  repeated StringTemplate arguments = 9;
 
   // Environment variables that need to be set.
-  map<string, string> environment_variables = 2;
+  map<string, StringTemplate> environment_variables = 10;
 
   // Working directory, relative to the input root directory.
   string working_directory = 3;

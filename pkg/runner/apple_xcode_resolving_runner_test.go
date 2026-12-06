@@ -21,7 +21,7 @@ func TestAppleXcodeResolvingRunner(t *testing.T) {
 
 	baseRunner := mock.NewMockRunnerServer(ctrl)
 	sdkRootResolver := mock.NewMockAppleXcodeSDKRootResolver(ctrl)
-	runner := runner.NewAppleXcodeResolvingRunner(
+	xcodeRunner := runner.NewAppleXcodeResolvingRunner(
 		baseRunner,
 		map[string]string{
 			"13.4.1.13F100": "/Applications/Xcode13.app/Contents/Developer",
@@ -38,14 +38,14 @@ func TestAppleXcodeResolvingRunner(t *testing.T) {
 		// This decorator should not have any effect if no Xcode
 		// version is provided.
 		request := &runner_pb.RunRequest{
-			Arguments: []string{"cc", "-o", "hello.o", "hello.c"},
-			EnvironmentVariables: map[string]string{
+			Arguments: runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{
 				"PATH": "/bin:/usr/bin:/usr/local/bin",
-			},
+			}),
 		}
 		baseRunner.EXPECT().Run(ctx, testutil.EqProto(t, request)).Return(response, nil)
 
-		observedResponse, err := runner.Run(ctx, request)
+		observedResponse, err := xcodeRunner.Run(ctx, request)
 		require.NoError(t, err)
 		testutil.RequireEqualProto(t, response, observedResponse)
 	})
@@ -54,27 +54,44 @@ func TestAppleXcodeResolvingRunner(t *testing.T) {
 		// If DEVELOPER_DIR is already set, this decorator should have
 		// no effect.
 		request := &runner_pb.RunRequest{
-			Arguments: []string{"cc", "-o", "hello.o", "hello.c"},
-			EnvironmentVariables: map[string]string{
+			Arguments: runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{
 				"DEVELOPER_DIR":          "/some/path",
 				"XCODE_VERSION_OVERRIDE": "13.4.1.13F100",
-			},
+			}),
 		}
 		baseRunner.EXPECT().Run(ctx, testutil.EqProto(t, request)).Return(response, nil)
 
-		observedResponse, err := runner.Run(ctx, request)
+		observedResponse, err := xcodeRunner.Run(ctx, request)
 		require.NoError(t, err)
 		testutil.RequireEqualProto(t, response, observedResponse)
+	})
+
+	t.Run("XcodeVersionWithDirective", func(t *testing.T) {
+		// The Xcode version is used to look up an installation
+		// of Xcode, meaning it cannot depend on the build
+		// directory.
+		_, err := xcodeRunner.Run(ctx, &runner_pb.RunRequest{
+			Arguments: runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
+			EnvironmentVariables: map[string]*runner_pb.StringTemplate{
+				"XCODE_VERSION_OVERRIDE": {
+					Parts: []*runner_pb.StringTemplate_Part{
+						newBuildDirectoryAbsolutePathPart("/Xcode.app/Contents/Developer"),
+					},
+				},
+			},
+		})
+		testutil.RequireEqualStatus(t, status.Error(codes.InvalidArgument, "Environment variable \"XCODE_VERSION_OVERRIDE\" must not contain directives"), err)
 	})
 
 	t.Run("InvalidXcodeVersion", func(t *testing.T) {
 		// Execution requests that use an unknown version of
 		// Xcode should be rejected.
-		_, err := runner.Run(ctx, &runner_pb.RunRequest{
-			Arguments: []string{"cc", "-o", "hello.o", "hello.c"},
-			EnvironmentVariables: map[string]string{
+		_, err := xcodeRunner.Run(ctx, &runner_pb.RunRequest{
+			Arguments: runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{
 				"XCODE_VERSION_OVERRIDE": "12.5.1.12E507",
-			},
+			}),
 		})
 		testutil.RequireEqualStatus(t, status.Error(codes.FailedPrecondition, "Attempted to use Xcode installation with version \"12.5.1.12E507\", while only [13.4.1.13F100 14.2.0.14C18] are supported"), err)
 	})
@@ -84,18 +101,18 @@ func TestAppleXcodeResolvingRunner(t *testing.T) {
 		// providing APPLE_SDK_PLATFORM, we can only set
 		// DEVELOPER_DIR. SDKROOT cannot be set.
 		baseRunner.EXPECT().Run(ctx, testutil.EqProto(t, &runner_pb.RunRequest{
-			Arguments: []string{"cc", "-o", "hello.o", "hello.c"},
-			EnvironmentVariables: map[string]string{
+			Arguments: runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{
 				"DEVELOPER_DIR":          "/Applications/Xcode13.app/Contents/Developer",
 				"XCODE_VERSION_OVERRIDE": "13.4.1.13F100",
-			},
+			}),
 		})).Return(response, nil)
 
-		observedResponse, err := runner.Run(ctx, &runner_pb.RunRequest{
-			Arguments: []string{"cc", "-o", "hello.o", "hello.c"},
-			EnvironmentVariables: map[string]string{
+		observedResponse, err := xcodeRunner.Run(ctx, &runner_pb.RunRequest{
+			Arguments: runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{
 				"XCODE_VERSION_OVERRIDE": "13.4.1.13F100",
-			},
+			}),
 		})
 		require.NoError(t, err)
 		testutil.RequireEqualProto(t, response, observedResponse)
@@ -104,22 +121,22 @@ func TestAppleXcodeResolvingRunner(t *testing.T) {
 	t.Run("SDKRootAlreadySet", func(t *testing.T) {
 		// If SDKROOT is set, we should not overwrite it.
 		baseRunner.EXPECT().Run(ctx, testutil.EqProto(t, &runner_pb.RunRequest{
-			Arguments: []string{"cc", "-o", "hello.o", "hello.c"},
-			EnvironmentVariables: map[string]string{
+			Arguments: runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{
 				"APPLE_SDK_PLATFORM":     "MacOSX",
 				"DEVELOPER_DIR":          "/Applications/Xcode13.app/Contents/Developer",
 				"SDKROOT":                "/some/path",
 				"XCODE_VERSION_OVERRIDE": "13.4.1.13F100",
-			},
+			}),
 		})).Return(response, nil)
 
-		observedResponse, err := runner.Run(ctx, &runner_pb.RunRequest{
-			Arguments: []string{"cc", "-o", "hello.o", "hello.c"},
-			EnvironmentVariables: map[string]string{
+		observedResponse, err := xcodeRunner.Run(ctx, &runner_pb.RunRequest{
+			Arguments: runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{
 				"APPLE_SDK_PLATFORM":     "MacOSX",
 				"SDKROOT":                "/some/path",
 				"XCODE_VERSION_OVERRIDE": "13.4.1.13F100",
-			},
+			}),
 		})
 		require.NoError(t, err)
 		testutil.RequireEqualProto(t, response, observedResponse)
@@ -130,12 +147,12 @@ func TestAppleXcodeResolvingRunner(t *testing.T) {
 		sdkRootResolver.EXPECT().Call(ctx, "/Applications/Xcode13.app/Contents/Developer", "macosx").
 			Return("", status.Error(codes.FailedPrecondition, "SDK not found"))
 
-		_, err := runner.Run(ctx, &runner_pb.RunRequest{
-			Arguments: []string{"cc", "-o", "hello.o", "hello.c"},
-			EnvironmentVariables: map[string]string{
+		_, err := xcodeRunner.Run(ctx, &runner_pb.RunRequest{
+			Arguments: runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{
 				"APPLE_SDK_PLATFORM":     "MacOSX",
 				"XCODE_VERSION_OVERRIDE": "13.4.1.13F100",
-			},
+			}),
 		})
 		testutil.RequireEqualStatus(t, status.Error(codes.FailedPrecondition, "Cannot resolve root for SDK \"macosx\" in Xcode developer directory \"/Applications/Xcode13.app/Contents/Developer\": SDK not found"), err)
 	})
@@ -146,21 +163,21 @@ func TestAppleXcodeResolvingRunner(t *testing.T) {
 		sdkRootResolver.EXPECT().Call(ctx, "/Applications/Xcode13.app/Contents/Developer", "macosx").
 			Return("/Applications/Xcode13.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX13.1.sdk", nil)
 		baseRunner.EXPECT().Run(ctx, testutil.EqProto(t, &runner_pb.RunRequest{
-			Arguments: []string{"cc", "-o", "hello.o", "hello.c"},
-			EnvironmentVariables: map[string]string{
+			Arguments: runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{
 				"APPLE_SDK_PLATFORM":     "MacOSX",
 				"DEVELOPER_DIR":          "/Applications/Xcode13.app/Contents/Developer",
 				"SDKROOT":                "/Applications/Xcode13.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX13.1.sdk",
 				"XCODE_VERSION_OVERRIDE": "13.4.1.13F100",
-			},
+			}),
 		})).Return(response, nil)
 
-		observedResponse, err := runner.Run(ctx, &runner_pb.RunRequest{
-			Arguments: []string{"cc", "-o", "hello.o", "hello.c"},
-			EnvironmentVariables: map[string]string{
+		observedResponse, err := xcodeRunner.Run(ctx, &runner_pb.RunRequest{
+			Arguments: runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{
 				"APPLE_SDK_PLATFORM":     "MacOSX",
 				"XCODE_VERSION_OVERRIDE": "13.4.1.13F100",
-			},
+			}),
 		})
 		require.NoError(t, err)
 		testutil.RequireEqualProto(t, response, observedResponse)
@@ -173,21 +190,21 @@ func TestAppleXcodeResolvingRunner(t *testing.T) {
 		sdkRootResolver.EXPECT().Call(ctx, "/Applications/Xcode12.app/Contents/Developer", "macosx").
 			Return("/Applications/Xcode12.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX12.0.sdk", nil)
 		baseRunner.EXPECT().Run(ctx, testutil.EqProto(t, &runner_pb.RunRequest{
-			Arguments: []string{"cc", "-o", "hello.o", "hello.c"},
-			EnvironmentVariables: map[string]string{
+			Arguments: runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{
 				"APPLE_SDK_PLATFORM":     "MacOSX",
 				"DEVELOPER_DIR":          "/Applications/Xcode12.app/Contents/Developer",
 				"SDKROOT":                "/Applications/Xcode12.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX12.0.sdk",
 				"XCODE_VERSION_OVERRIDE": "/Applications/Xcode12.app/Contents/Developer",
-			},
+			}),
 		})).Return(response, nil)
 
-		observedResponse, err := runner.Run(ctx, &runner_pb.RunRequest{
-			Arguments: []string{"cc", "-o", "hello.o", "hello.c"},
-			EnvironmentVariables: map[string]string{
+		observedResponse, err := xcodeRunner.Run(ctx, &runner_pb.RunRequest{
+			Arguments: runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{
 				"APPLE_SDK_PLATFORM":     "MacOSX",
 				"XCODE_VERSION_OVERRIDE": "/Applications/Xcode12.app/Contents/Developer",
-			},
+			}),
 		})
 		require.NoError(t, err)
 		testutil.RequireEqualProto(t, response, observedResponse)

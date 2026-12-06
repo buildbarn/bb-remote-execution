@@ -67,23 +67,75 @@ func (x *CheckReadinessRequest) GetPath() string {
 	return ""
 }
 
+type StringTemplate struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Prefix        string                 `protobuf:"bytes,1,opt,name=prefix,proto3" json:"prefix,omitempty"`
+	Parts         []*StringTemplate_Part `protobuf:"bytes,2,rep,name=parts,proto3" json:"parts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StringTemplate) Reset() {
+	*x = StringTemplate{}
+	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StringTemplate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StringTemplate) ProtoMessage() {}
+
+func (x *StringTemplate) ProtoReflect() protoreflect.Message {
+	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StringTemplate.ProtoReflect.Descriptor instead.
+func (*StringTemplate) Descriptor() ([]byte, []int) {
+	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *StringTemplate) GetPrefix() string {
+	if x != nil {
+		return x.Prefix
+	}
+	return ""
+}
+
+func (x *StringTemplate) GetParts() []*StringTemplate_Part {
+	if x != nil {
+		return x.Parts
+	}
+	return nil
+}
+
 type RunRequest struct {
-	state                protoimpl.MessageState `protogen:"open.v1"`
-	Arguments            []string               `protobuf:"bytes,1,rep,name=arguments,proto3" json:"arguments,omitempty"`
-	EnvironmentVariables map[string]string      `protobuf:"bytes,2,rep,name=environment_variables,json=environmentVariables,proto3" json:"environment_variables,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	WorkingDirectory     string                 `protobuf:"bytes,3,opt,name=working_directory,json=workingDirectory,proto3" json:"working_directory,omitempty"`
-	StdoutPath           string                 `protobuf:"bytes,4,opt,name=stdout_path,json=stdoutPath,proto3" json:"stdout_path,omitempty"`
-	StderrPath           string                 `protobuf:"bytes,5,opt,name=stderr_path,json=stderrPath,proto3" json:"stderr_path,omitempty"`
-	InputRootDirectory   string                 `protobuf:"bytes,6,opt,name=input_root_directory,json=inputRootDirectory,proto3" json:"input_root_directory,omitempty"`
-	TemporaryDirectory   string                 `protobuf:"bytes,7,opt,name=temporary_directory,json=temporaryDirectory,proto3" json:"temporary_directory,omitempty"`
-	ServerLogsDirectory  string                 `protobuf:"bytes,8,opt,name=server_logs_directory,json=serverLogsDirectory,proto3" json:"server_logs_directory,omitempty"`
+	state                protoimpl.MessageState     `protogen:"open.v1"`
+	Arguments            []*StringTemplate          `protobuf:"bytes,9,rep,name=arguments,proto3" json:"arguments,omitempty"`
+	EnvironmentVariables map[string]*StringTemplate `protobuf:"bytes,10,rep,name=environment_variables,json=environmentVariables,proto3" json:"environment_variables,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	WorkingDirectory     string                     `protobuf:"bytes,3,opt,name=working_directory,json=workingDirectory,proto3" json:"working_directory,omitempty"`
+	StdoutPath           string                     `protobuf:"bytes,4,opt,name=stdout_path,json=stdoutPath,proto3" json:"stdout_path,omitempty"`
+	StderrPath           string                     `protobuf:"bytes,5,opt,name=stderr_path,json=stderrPath,proto3" json:"stderr_path,omitempty"`
+	InputRootDirectory   string                     `protobuf:"bytes,6,opt,name=input_root_directory,json=inputRootDirectory,proto3" json:"input_root_directory,omitempty"`
+	TemporaryDirectory   string                     `protobuf:"bytes,7,opt,name=temporary_directory,json=temporaryDirectory,proto3" json:"temporary_directory,omitempty"`
+	ServerLogsDirectory  string                     `protobuf:"bytes,8,opt,name=server_logs_directory,json=serverLogsDirectory,proto3" json:"server_logs_directory,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
 
 func (x *RunRequest) Reset() {
 	*x = RunRequest{}
-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_msgTypes[1]
+	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -95,7 +147,7 @@ func (x *RunRequest) String() string {
 func (*RunRequest) ProtoMessage() {}
 
 func (x *RunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_msgTypes[1]
+	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -108,17 +160,17 @@ func (x *RunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunRequest.ProtoReflect.Descriptor instead.
 func (*RunRequest) Descriptor() ([]byte, []int) {
-	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_rawDescGZIP(), []int{1}
+	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_rawDescGZIP(), []int{2}
 }
 
-func (x *RunRequest) GetArguments() []string {
+func (x *RunRequest) GetArguments() []*StringTemplate {
 	if x != nil {
 		return x.Arguments
 	}
 	return nil
 }
 
-func (x *RunRequest) GetEnvironmentVariables() map[string]string {
+func (x *RunRequest) GetEnvironmentVariables() map[string]*StringTemplate {
 	if x != nil {
 		return x.EnvironmentVariables
 	}
@@ -177,7 +229,7 @@ type RunResponse struct {
 
 func (x *RunResponse) Reset() {
 	*x = RunResponse{}
-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_msgTypes[2]
+	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -189,7 +241,7 @@ func (x *RunResponse) String() string {
 func (*RunResponse) ProtoMessage() {}
 
 func (x *RunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_msgTypes[2]
+	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -202,7 +254,7 @@ func (x *RunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunResponse.ProtoReflect.Descriptor instead.
 func (*RunResponse) Descriptor() ([]byte, []int) {
-	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_rawDescGZIP(), []int{2}
+	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *RunResponse) GetExitCode() int64 {
@@ -219,17 +271,99 @@ func (x *RunResponse) GetResourceUsage() []*anypb.Any {
 	return nil
 }
 
+type StringTemplate_Part struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Directive:
+	//
+	//	*StringTemplate_Part_BuildDirectoryAbsolutePath
+	Directive     isStringTemplate_Part_Directive `protobuf_oneof:"directive"`
+	Suffix        string                          `protobuf:"bytes,1,opt,name=suffix,proto3" json:"suffix,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StringTemplate_Part) Reset() {
+	*x = StringTemplate_Part{}
+	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StringTemplate_Part) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StringTemplate_Part) ProtoMessage() {}
+
+func (x *StringTemplate_Part) ProtoReflect() protoreflect.Message {
+	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StringTemplate_Part.ProtoReflect.Descriptor instead.
+func (*StringTemplate_Part) Descriptor() ([]byte, []int) {
+	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_rawDescGZIP(), []int{1, 0}
+}
+
+func (x *StringTemplate_Part) GetDirective() isStringTemplate_Part_Directive {
+	if x != nil {
+		return x.Directive
+	}
+	return nil
+}
+
+func (x *StringTemplate_Part) GetBuildDirectoryAbsolutePath() *emptypb.Empty {
+	if x != nil {
+		if x, ok := x.Directive.(*StringTemplate_Part_BuildDirectoryAbsolutePath); ok {
+			return x.BuildDirectoryAbsolutePath
+		}
+	}
+	return nil
+}
+
+func (x *StringTemplate_Part) GetSuffix() string {
+	if x != nil {
+		return x.Suffix
+	}
+	return ""
+}
+
+type isStringTemplate_Part_Directive interface {
+	isStringTemplate_Part_Directive()
+}
+
+type StringTemplate_Part_BuildDirectoryAbsolutePath struct {
+	BuildDirectoryAbsolutePath *emptypb.Empty `protobuf:"bytes,2,opt,name=build_directory_absolute_path,json=buildDirectoryAbsolutePath,proto3,oneof"`
+}
+
+func (*StringTemplate_Part_BuildDirectoryAbsolutePath) isStringTemplate_Part_Directive() {}
+
 var File_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto protoreflect.FileDescriptor
 
 const file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_rawDesc = "" +
 	"\n" +
 	"Fgithub.com/buildbarn/bb-remote-execution/pkg/proto/runner/runner.proto\x12\x10buildbarn.runner\x1a\x19google/protobuf/any.proto\x1a\x1bgoogle/protobuf/empty.proto\"+\n" +
 	"\x15CheckReadinessRequest\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path\"\xe6\x03\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\"\xf0\x01\n" +
+	"\x0eStringTemplate\x12\x16\n" +
+	"\x06prefix\x18\x01 \x01(\tR\x06prefix\x12;\n" +
+	"\x05parts\x18\x02 \x03(\v2%.buildbarn.runner.StringTemplate.PartR\x05parts\x1a\x88\x01\n" +
+	"\x04Part\x12[\n" +
+	"\x1dbuild_directory_absolute_path\x18\x02 \x01(\v2\x16.google.protobuf.EmptyH\x00R\x1abuildDirectoryAbsolutePath\x12\x16\n" +
+	"\x06suffix\x18\x01 \x01(\tR\x06suffixB\v\n" +
+	"\tdirective\"\xb6\x04\n" +
 	"\n" +
-	"RunRequest\x12\x1c\n" +
-	"\targuments\x18\x01 \x03(\tR\targuments\x12k\n" +
-	"\x15environment_variables\x18\x02 \x03(\v26.buildbarn.runner.RunRequest.EnvironmentVariablesEntryR\x14environmentVariables\x12+\n" +
+	"RunRequest\x12>\n" +
+	"\targuments\x18\t \x03(\v2 .buildbarn.runner.StringTemplateR\targuments\x12k\n" +
+	"\x15environment_variables\x18\n" +
+	" \x03(\v26.buildbarn.runner.RunRequest.EnvironmentVariablesEntryR\x14environmentVariables\x12+\n" +
 	"\x11working_directory\x18\x03 \x01(\tR\x10workingDirectory\x12\x1f\n" +
 	"\vstdout_path\x18\x04 \x01(\tR\n" +
 	"stdoutPath\x12\x1f\n" +
@@ -237,10 +371,10 @@ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_prot
 	"stderrPath\x120\n" +
 	"\x14input_root_directory\x18\x06 \x01(\tR\x12inputRootDirectory\x12/\n" +
 	"\x13temporary_directory\x18\a \x01(\tR\x12temporaryDirectory\x122\n" +
-	"\x15server_logs_directory\x18\b \x01(\tR\x13serverLogsDirectory\x1aG\n" +
+	"\x15server_logs_directory\x18\b \x01(\tR\x13serverLogsDirectory\x1ai\n" +
 	"\x19EnvironmentVariablesEntry\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"g\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x126\n" +
+	"\x05value\x18\x02 \x01(\v2 .buildbarn.runner.StringTemplateR\x05value:\x028\x01J\x04\b\x01\x10\x02J\x04\b\x02\x10\x03\"g\n" +
 	"\vRunResponse\x12\x1b\n" +
 	"\texit_code\x18\x01 \x01(\x03R\bexitCode\x12;\n" +
 	"\x0eresource_usage\x18\x02 \x03(\v2\x14.google.protobuf.AnyR\rresourceUsage2\x9f\x01\n" +
@@ -260,27 +394,33 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto
 	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_rawDescData
 }
 
-var file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_goTypes = []any{
 	(*CheckReadinessRequest)(nil), // 0: buildbarn.runner.CheckReadinessRequest
-	(*RunRequest)(nil),            // 1: buildbarn.runner.RunRequest
-	(*RunResponse)(nil),           // 2: buildbarn.runner.RunResponse
-	nil,                           // 3: buildbarn.runner.RunRequest.EnvironmentVariablesEntry
-	(*anypb.Any)(nil),             // 4: google.protobuf.Any
-	(*emptypb.Empty)(nil),         // 5: google.protobuf.Empty
+	(*StringTemplate)(nil),        // 1: buildbarn.runner.StringTemplate
+	(*RunRequest)(nil),            // 2: buildbarn.runner.RunRequest
+	(*RunResponse)(nil),           // 3: buildbarn.runner.RunResponse
+	(*StringTemplate_Part)(nil),   // 4: buildbarn.runner.StringTemplate.Part
+	nil,                           // 5: buildbarn.runner.RunRequest.EnvironmentVariablesEntry
+	(*anypb.Any)(nil),             // 6: google.protobuf.Any
+	(*emptypb.Empty)(nil),         // 7: google.protobuf.Empty
 }
 var file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_depIdxs = []int32{
-	3, // 0: buildbarn.runner.RunRequest.environment_variables:type_name -> buildbarn.runner.RunRequest.EnvironmentVariablesEntry
-	4, // 1: buildbarn.runner.RunResponse.resource_usage:type_name -> google.protobuf.Any
-	0, // 2: buildbarn.runner.Runner.CheckReadiness:input_type -> buildbarn.runner.CheckReadinessRequest
-	1, // 3: buildbarn.runner.Runner.Run:input_type -> buildbarn.runner.RunRequest
-	5, // 4: buildbarn.runner.Runner.CheckReadiness:output_type -> google.protobuf.Empty
-	2, // 5: buildbarn.runner.Runner.Run:output_type -> buildbarn.runner.RunResponse
-	4, // [4:6] is the sub-list for method output_type
-	2, // [2:4] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	4, // 0: buildbarn.runner.StringTemplate.parts:type_name -> buildbarn.runner.StringTemplate.Part
+	1, // 1: buildbarn.runner.RunRequest.arguments:type_name -> buildbarn.runner.StringTemplate
+	5, // 2: buildbarn.runner.RunRequest.environment_variables:type_name -> buildbarn.runner.RunRequest.EnvironmentVariablesEntry
+	6, // 3: buildbarn.runner.RunResponse.resource_usage:type_name -> google.protobuf.Any
+	7, // 4: buildbarn.runner.StringTemplate.Part.build_directory_absolute_path:type_name -> google.protobuf.Empty
+	1, // 5: buildbarn.runner.RunRequest.EnvironmentVariablesEntry.value:type_name -> buildbarn.runner.StringTemplate
+	0, // 6: buildbarn.runner.Runner.CheckReadiness:input_type -> buildbarn.runner.CheckReadinessRequest
+	2, // 7: buildbarn.runner.Runner.Run:input_type -> buildbarn.runner.RunRequest
+	7, // 8: buildbarn.runner.Runner.CheckReadiness:output_type -> google.protobuf.Empty
+	3, // 9: buildbarn.runner.Runner.Run:output_type -> buildbarn.runner.RunResponse
+	8, // [8:10] is the sub-list for method output_type
+	6, // [6:8] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_init() }
@@ -288,13 +428,16 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto
 	if File_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto != nil {
 		return
 	}
+	file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_msgTypes[4].OneofWrappers = []any{
+		(*StringTemplate_Part_BuildDirectoryAbsolutePath)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_rawDesc), len(file_github_com_buildbarn_bb_remote_execution_pkg_proto_runner_runner_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
