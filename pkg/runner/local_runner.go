@@ -145,13 +145,37 @@ func (r *localRunner) Run(ctx context.Context, request *runner.RunRequest) (*run
 		return nil, util.StatusWrap(err, "Failed to resolve input root directory")
 	}
 
-	cmd, err := r.commandCreator(ctx, request.Arguments, inputRootDirectory, path.UNIXFormat.NewParser(request.WorkingDirectory), request.EnvironmentVariables["PATH"])
+	// Expand directives contained in arguments and environment
+	// variables, such as ones referring to the absolute path of the
+	// build directory.
+	buildDirectoryAbsolutePath, err := path.LocalFormat.GetString(r.buildDirectoryPath)
+	if err != nil {
+		return nil, util.StatusWrap(err, "Failed to create local representation of build directory")
+	}
+	arguments := make([]string, 0, len(request.Arguments))
+	for i, argument := range request.Arguments {
+		expandedArgument, err := ExpandStringTemplate(argument, buildDirectoryAbsolutePath)
+		if err != nil {
+			return nil, util.StatusWrapf(err, "Invalid argument at index %d", i)
+		}
+		arguments = append(arguments, expandedArgument)
+	}
+	environmentVariables := make(map[string]string, len(request.EnvironmentVariables))
+	for name, value := range request.EnvironmentVariables {
+		expandedValue, err := ExpandStringTemplate(value, buildDirectoryAbsolutePath)
+		if err != nil {
+			return nil, util.StatusWrapf(err, "Invalid value of environment variable %#v", name)
+		}
+		environmentVariables[name] = expandedValue
+	}
+
+	cmd, err := r.commandCreator(ctx, arguments, inputRootDirectory, path.UNIXFormat.NewParser(request.WorkingDirectory), environmentVariables["PATH"])
 	if err != nil {
 		return nil, err
 	}
 
 	// Set the environment variables.
-	cmd.Env = make([]string, 0, len(request.EnvironmentVariables)+1)
+	cmd.Env = make([]string, 0, len(environmentVariables)+1)
 	if r.setTmpdirEnvironmentVariable && request.TemporaryDirectory != "" {
 		temporaryDirectory, scopeWalker := r.buildDirectoryPath.Join(path.VoidScopeWalker)
 		if err := path.Resolve(path.UNIXFormat.NewParser(request.TemporaryDirectory), scopeWalker); err != nil {
@@ -165,7 +189,7 @@ func (r *localRunner) Run(ctx context.Context, request *runner.RunRequest) (*run
 			cmd.Env = append(cmd.Env, prefix+temporaryDirectoryStr)
 		}
 	}
-	for name, value := range request.EnvironmentVariables {
+	for name, value := range environmentVariables {
 		cmd.Env = append(cmd.Env, name+"="+value)
 	}
 

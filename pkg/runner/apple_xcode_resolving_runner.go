@@ -135,9 +135,13 @@ func (r *appleXcodeResolvingRunner) Run(ctx context.Context, oldRequest *runner_
 	// XCODE_VERSION_OVERRIDE.
 	oldEnvironmentVariables := oldRequest.EnvironmentVariables
 	_, hasDeveloperDir := oldEnvironmentVariables[environmentVariableDeveloperDirectory]
-	xcodeVersion, hasXcodeVersion := oldEnvironmentVariables[environmentVariableXcodeVersion]
+	xcodeVersionTemplate, hasXcodeVersion := oldEnvironmentVariables[environmentVariableXcodeVersion]
 	if hasDeveloperDir || !hasXcodeVersion {
 		return r.RunnerServer.Run(ctx, oldRequest)
+	}
+	xcodeVersion, ok := GetPlainString(xcodeVersionTemplate)
+	if !ok {
+		return nil, status.Errorf(codes.InvalidArgument, "Environment variable %#v must not contain directives", environmentVariableXcodeVersion)
 	}
 
 	developerDir, ok := r.developerDirectories[xcodeVersion]
@@ -155,18 +159,22 @@ func (r *appleXcodeResolvingRunner) Run(ctx context.Context, oldRequest *runner_
 	var newRequest runner_pb.RunRequest
 	proto.Merge(&newRequest, oldRequest)
 	newEnvironment := newRequest.EnvironmentVariables
-	newEnvironment[environmentVariableDeveloperDirectory] = developerDir
+	newEnvironment[environmentVariableDeveloperDirectory] = NewPlainStringTemplate(developerDir)
 
 	// Check whether we need to infer SDKROOT from APPLE_SDK_PLATFORM.
 	_, hasSDKRoot := oldEnvironmentVariables[environmentVariableSDKRoot]
-	sdkPlatform, hasSDKPlatform := oldEnvironmentVariables[environmentVariableSDKPlatform]
+	sdkPlatformTemplate, hasSDKPlatform := oldEnvironmentVariables[environmentVariableSDKPlatform]
 	if !hasSDKRoot && hasSDKPlatform {
+		sdkPlatform, ok := GetPlainString(sdkPlatformTemplate)
+		if !ok {
+			return nil, status.Errorf(codes.InvalidArgument, "Environment variable %#v must not contain directives", environmentVariableSDKPlatform)
+		}
 		sdkName := strings.ToLower(sdkPlatform)
 		sdkRoot, err := r.sdkRootResolver(ctx, developerDir, sdkName)
 		if err != nil {
 			return nil, util.StatusWrapf(err, "Cannot resolve root for SDK %#v in Xcode developer directory %#v", sdkName, developerDir)
 		}
-		newEnvironment[environmentVariableSDKRoot] = sdkRoot
+		newEnvironment[environmentVariableSDKRoot] = NewPlainStringTemplate(sdkRoot)
 	}
 
 	return r.RunnerServer.Run(ctx, &newRequest)

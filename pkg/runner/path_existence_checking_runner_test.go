@@ -29,7 +29,7 @@ func TestPathExistenceCheckingRunner(t *testing.T) {
 	})
 
 	runRequest := &runner_pb.RunRequest{
-		Arguments: []string{"ls", "-l"},
+		Arguments: runner.NewPlainStringTemplates([]string{"ls", "-l"}),
 	}
 	runResponse := &runner_pb.RunResponse{
 		ExitCode: 42,
