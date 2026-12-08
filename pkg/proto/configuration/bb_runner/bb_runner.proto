@@ -135,4 +135,12 @@ message ApplicationConfiguration {
   // https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/exec/local/XcodeLocalEnvProvider.java
   // https://www.smileykeith.com/2021/03/08/locking-xcode-in-bazel/
   map<string, string> apple_xcode_developer_directories = 14;
+
+  // Leave actions that already have DEVELOPER_DIR set unmodified.
+  //
+  // By default, bb_runner still sets SDKROOT for such actions if
+  // APPLE_SDK_PLATFORM is set, using the DEVELOPER_DIR provided by the
+  // action. This matches what Bazel does for local execution. Enabling
+  // this option restores the behavior of older versions of bb_runner.
+  bool apple_xcode_skip_sdk_root_resolution_if_developer_dir_set = 15;
 }
