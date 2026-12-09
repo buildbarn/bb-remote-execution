@@ -596,5 +596,29 @@ func TestLocalRunnerRun(t *testing.T) {
 		)
 	})
 
+	t.Run("NonExistentWorkingDirectory", func(t *testing.T) {
+		testPath := filepath.Join(buildDirectoryPath, "NonExistentWorkingDirectory")
+		require.NoError(t, os.Mkdir(testPath, 0o777))
+		require.NoError(t, os.Mkdir(filepath.Join(testPath, "root"), 0o777))
+		require.NoError(t, os.Mkdir(filepath.Join(testPath, "tmp"), 0o777))
+
+		var exit0Command []string
+		if runtime.GOOS == "windows" {
+			exit0Command = []string{cmdPath, "/d", "/c", "exit 0"}
+		} else {
+			exit0Command = []string{"/bin/sh", "-c", "exit 0"}
+		}
+		localRunner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
+		_, err := localRunner.Run(context.Background(), &runner_pb.RunRequest{
+			Arguments:          runner.NewPlainStringTemplates(exit0Command),
+			StdoutPath:         "NonExistentWorkingDirectory/stdout",
+			StderrPath:         "NonExistentWorkingDirectory/stderr",
+			InputRootDirectory: "NonExistentWorkingDirectory/root",
+			TemporaryDirectory: "NonExistentWorkingDirectory/tmp",
+			WorkingDirectory:   "nonexistent",
+		})
+		testutil.RequirePrefixedStatus(t, status.Error(codes.InvalidArgument, "Failed to start process: "), err)
+	})
+
 	// TODO: Improve testing coverage of LocalRunner.
 }
