@@ -617,6 +617,7 @@ func TestLocalRunnerRun(t *testing.T) {
 			TemporaryDirectory: "NonExistentWorkingDirectory/tmp",
 			WorkingDirectory:   "nonexistent",
 		})
+		require.NoError(t, err)
 		testutil.RequirePrefixedStatus(t, status.Error(codes.InvalidArgument, "Failed to start process: "), err)
 	})
 
