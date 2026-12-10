@@ -111,7 +111,7 @@ func (d *naiveBuildDirectory) mergeDirectoryContents(ctx context.Context, group 
 				return util.StatusWrapf(errGetFile, "Failed to obtain input file %#v", childPathTrace.GetUNIXString())
 			}
 			if errClose != nil {
-				return util.StatusWrapf(err, "Failed to close input directory %#v", pathTrace.GetUNIXString())
+				return util.StatusWrapf(errClose, "Failed to close input directory %#v", pathTrace.GetUNIXString())
 			}
 			return nil
 		})
@@ -140,7 +140,7 @@ func (d *naiveBuildDirectory) mergeDirectoryContents(ctx context.Context, group 
 			return errMerge
 		}
 		if errClose != nil {
-			return util.StatusWrapf(err, "Failed to close input directory %#v", childPathTrace.GetUNIXString())
+			return util.StatusWrapf(errClose, "Failed to close input directory %#v", childPathTrace.GetUNIXString())
 		}
 	}
 	for _, symlink := range directory.Symlinks {
