@@ -139,7 +139,7 @@ func NewNFS40Program(
 	return p
 }
 
-func (nfs40Program) NfsV4Nfsproc4Null(ctx context.Context) error {
+func (*nfs40Program) NfsV4Nfsproc4Null(ctx context.Context) error {
 	return nil
 }
 
@@ -2013,8 +2013,7 @@ func (s *compoundState) opReleaseLockowner(args *nfsv4.ReleaseLockowner4args) nf
 	confirmedClient.confirmation.hold(p)
 	defer confirmedClient.confirmation.release(p)
 
-	lockOwnerKey := string(args.LockOwner.Owner)
-	if los, ok := confirmedClient.lockOwners[lockOwnerKey]; ok {
+	if los, ok := confirmedClient.lockOwners[string(args.LockOwner.Owner)]; ok {
 		// Check whether any of the files associated with this
 		// lock-owner still have locks held. In that case the
 		// client should call LOCKU first.
@@ -2033,7 +2032,7 @@ func (s *compoundState) opReleaseLockowner(args *nfsv4.ReleaseLockowner4args) nf
 			lofs := los.files[len(los.files)-1]
 			lofs.remove(p, &ll)
 		}
-		if _, ok := confirmedClient.lockOwners[lockOwnerKey]; ok {
+		if _, ok := confirmedClient.lockOwners[string(args.LockOwner.Owner)]; ok {
 			panic("Removing all lock-owner files did not remove lock-owner")
 		}
 	}

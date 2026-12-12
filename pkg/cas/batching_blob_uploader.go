@@ -9,7 +9,6 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/blobstore"
 	"github.com/buildbarn/bb-storage/pkg/blobstore/chunk"
 	"github.com/buildbarn/bb-storage/pkg/capabilities"
-	"github.com/buildbarn/bb-storage/pkg/cas"
 	bb_cas "github.com/buildbarn/bb-storage/pkg/cas"
 	"github.com/buildbarn/bb-storage/pkg/digest"
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
@@ -104,7 +103,7 @@ func (bu *batchingBlobUploader) flushLocked(ctx context.Context) {
 		for _, d := range instanceDigests {
 			set.Add(d)
 		}
-		instanceMissing, err := cas.FindMissing(ctx, bu.chunkStorage, bu.chunkMappingStorage, params, set.Build())
+		instanceMissing, err := bb_cas.FindMissing(ctx, bu.chunkStorage, bu.chunkMappingStorage, params, set.Build())
 		if err != nil {
 			bu.flushError = util.StatusWrap(err, "Failed to determine existence of previous batch of blobs")
 			return

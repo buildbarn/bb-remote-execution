@@ -7,7 +7,7 @@ import (
 	"github.com/buildbarn/bb-remote-execution/pkg/proto/buildqueuestate"
 	"github.com/buildbarn/bb-storage/pkg/digest"
 	"github.com/buildbarn/bb-storage/pkg/util"
-	"github.com/golang/protobuf/jsonpb"
+	"github.com/golang/protobuf/jsonpb" //nolint:staticcheck // Intentionally retained for deterministic JSON marshaling.
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"

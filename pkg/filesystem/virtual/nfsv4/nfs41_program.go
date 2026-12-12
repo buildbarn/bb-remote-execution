@@ -135,7 +135,7 @@ func (p *nfs41Program) leave() {
 	p.clientsLock.Unlock()
 }
 
-func (nfs41Program) NfsV4Nfsproc4Null(ctx context.Context) error {
+func (*nfs41Program) NfsV4Nfsproc4Null(ctx context.Context) error {
 	return nil
 }
 
@@ -720,7 +720,7 @@ func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args
 		// call, so deduplicate it if needed.
 		if slot.currentSequenceWaiters != nil {
 			ch := make(chan compoundResult, 1)
-			slot.currentSequenceWaiters = append(slot.currentSequenceWaiters)
+			slot.currentSequenceWaiters = append(slot.currentSequenceWaiters, ch)
 			p.leave()
 			return <-ch
 		}
@@ -2076,9 +2076,8 @@ func (s *sequenceState) opLock(args *nfsv4.Lock4args) nfsv4.Lock4res {
 		}
 
 		lockOwner := locker.OpenOwner.LockOwner.Owner
-		lockOwnerKey := string(lockOwner)
 		var ok bool
-		los, ok = cis.lockOwnersByOwner[lockOwnerKey]
+		los, ok = cis.lockOwnersByOwner[string(lockOwner)]
 		if !ok {
 			los = &nfs41LockOwnerState{
 				clientIncarnation: cis,

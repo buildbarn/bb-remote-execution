@@ -452,8 +452,7 @@ func (bq *InMemoryBuildQueue) Execute(in *remoteexecution.ExecuteRequest, out re
 	if err != nil {
 		return util.StatusWrap(err, "Failed to obtain action")
 	}
-	platformKey, err := platform.NewKey(instanceName, action.Platform)
-	if err != nil {
+	if _, err := platform.NewKey(instanceName, action.Platform); err != nil {
 		return err
 	}
 
@@ -543,14 +542,14 @@ func (bq *InMemoryBuildQueue) Execute(in *remoteexecution.ExecuteRequest, out re
 	scq := pq.sizeClassQueues[sizeClassIndex]
 
 	// Create the task.
-	actionWithCustomTimeout := *action
+	actionWithCustomTimeout := proto.Clone(action).(*remoteexecution.Action)
 	actionWithCustomTimeout.Timeout = durationpb.New(timeout)
 	t := &task{
 		operations:   map[*invocation]*operation{},
 		actionDigest: actionDigest,
 		desiredState: remoteworker.DesiredState_Executing{
 			ActionDigest:       in.ActionDigest,
-			Action:             &actionWithCustomTimeout,
+			Action:             actionWithCustomTimeout,
 			QueuedTimestamp:    bq.getCurrentTime(),
 			AuxiliaryMetadata:  auxiliaryMetadata,
 			InstanceNameSuffix: pq.instanceNamePatcher.PatchInstanceName(instanceName).String(),
@@ -3128,7 +3127,7 @@ func (w *worker) isRunningCorrectTask(actionDigest *remoteexecution.Digest) bool
 // not equal the 'completed' state.
 func (w *worker) updateTask(bq *InMemoryBuildQueue, scq *sizeClassQueue, workerID map[string]string, actionDigest *remoteexecution.Digest, preferBeingIdle bool) (*remoteworker.SynchronizeResponse, error) {
 	if !w.isRunningCorrectTask(actionDigest) {
-		return w.getCurrentOrNextTask(nil, bq, scq, workerID, preferBeingIdle)
+		return w.getCurrentOrNextTask(nil, bq, scq, workerID, preferBeingIdle) //nolint:staticcheck // nil ctx requests non-blocking behavior.
 	}
 	// The worker is doing fine. Allow it to continue with what it's
 	// doing right now.
