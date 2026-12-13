@@ -9,7 +9,7 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/blobstore"
 	"github.com/buildbarn/bb-storage/pkg/blobstore/chunk"
 	"github.com/buildbarn/bb-storage/pkg/capabilities"
-	bb_cas "github.com/buildbarn/bb-storage/pkg/cas"
+	"github.com/buildbarn/bb-storage/pkg/cas"
 	"github.com/buildbarn/bb-storage/pkg/digest"
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/util"
@@ -35,7 +35,7 @@ type batchingBlobUploader struct {
 	cdcParametersFetcher       capabilities.CDCParametersFetcher
 	digestKeyFormat            digest.KeyFormat
 	batchSize                  int
-	readerPutter               bb_cas.ReaderPutter
+	readerPutter               cas.ReaderPutter
 	uploadConcurrencySemaphore *semaphore.Weighted
 
 	lock                    sync.Mutex
@@ -46,7 +46,7 @@ type batchingBlobUploader struct {
 // NewBatchingBlobUploader returns a BlobUploader that batches uploads
 // to the Content Addressable Storage (CAS) into batches of the
 // specified size while respecting an upload concurrency.
-func NewBatchingBlobUploader(chunkStorage blobstore.BlobAccess[*chunk.Chunk], chunkMappingStorage blobstore.BlobAccess[chunk.Mapping], cdcParametersFetcher capabilities.CDCParametersFetcher, digestKeyFormat digest.KeyFormat, batchSize int, uploadConcurrencySemaphore *semaphore.Weighted, readerPutter bb_cas.ReaderPutter) (BlobUploader, func(context.Context) error) {
+func NewBatchingBlobUploader(chunkStorage blobstore.BlobAccess[*chunk.Chunk], chunkMappingStorage blobstore.BlobAccess[chunk.Mapping], cdcParametersFetcher capabilities.CDCParametersFetcher, digestKeyFormat digest.KeyFormat, batchSize int, uploadConcurrencySemaphore *semaphore.Weighted, readerPutter cas.ReaderPutter) (BlobUploader, func(context.Context) error) {
 	bu := &batchingBlobUploader{
 		chunkStorage:               chunkStorage,
 		chunkMappingStorage:        chunkMappingStorage,
@@ -103,7 +103,7 @@ func (bu *batchingBlobUploader) flushLocked(ctx context.Context) {
 		for _, d := range instanceDigests {
 			set.Add(d)
 		}
-		instanceMissing, err := bb_cas.FindMissing(ctx, bu.chunkStorage, bu.chunkMappingStorage, params, set.Build())
+		instanceMissing, err := cas.FindMissing(ctx, bu.chunkStorage, bu.chunkMappingStorage, params, set.Build())
 		if err != nil {
 			bu.flushError = util.StatusWrap(err, "Failed to determine existence of previous batch of blobs")
 			return
