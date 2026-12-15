@@ -452,9 +452,6 @@ func (bq *InMemoryBuildQueue) Execute(in *remoteexecution.ExecuteRequest, out re
 	if err != nil {
 		return util.StatusWrap(err, "Failed to obtain action")
 	}
-	if _, err := platform.NewKey(instanceName, action.Platform); err != nil {
-		return err
-	}
 
 	// Forward the client-provided authentication and request
 	// metadata, so that the worker logs it.
