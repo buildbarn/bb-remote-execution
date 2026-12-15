@@ -154,6 +154,7 @@ func main() {
 				runner.NewCachingAppleXcodeSDKRootResolver(
 					runner.LocalAppleXcodeSDKRootResolver,
 				),
+				configuration.AppleXcodeSkipSdkRootResolutionIfDeveloperDirSet,
 			)
 		}
 
