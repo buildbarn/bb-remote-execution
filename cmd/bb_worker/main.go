@@ -545,7 +545,7 @@ func main() {
 						)
 					}
 
-					if !configuration.DisableLogActionsAndResults {
+					if configuration.LogActionsAndResults {
 						buildExecutor = builder.NewLoggingBuildExecutor(
 							buildExecutor,
 							portalURL,

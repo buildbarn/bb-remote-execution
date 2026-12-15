@@ -175,16 +175,14 @@ message ApplicationConfiguration {
   // need to stream long lived zstd encoding/decoding.
   reserved 31;
 
-  // If set, disable logging of executed actions (bb-portal URL and
-  // timeout) and their JSON-encoded ExecuteResponse messages to the
-  // worker's log output.
+  // If set, log every executed action (bb-portal URL and timeout) and
+  // its JSON-encoded ExecuteResponse message to the worker's log output.
   //
-  // By default, bb_worker logs every executed action and its result. On
-  // high-throughput workers this can generate excessive log volume and
-  // unnecessary JSON marshaling overhead. Setting this option disables
-  // per-action standard logging while leaving OpenTelemetry tracing and
-  // completed_action_loggers unaffected.
-  bool disable_log_actions_and_results = 32;
+  // This is disabled by default, as OpenTelemetry tracing and
+  // completed_action_loggers provide structured alternatives without
+  // generating excessive log volume and JSON marshaling overhead on
+  // high-throughput workers.
+  bool log_actions_and_results = 32;
 }
 
 message BuildDirectoryConfiguration {
