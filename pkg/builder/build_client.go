@@ -16,6 +16,7 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/util"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
@@ -90,6 +91,14 @@ func (bc *BuildClient) startExecution(executionRequest *remoteworker.DesiredStat
 			executionRequest.W3CTraceContext,
 		),
 	)
+	// Preserve action attribution on storage RPCs made with the worker's credentials.
+	for _, auxiliaryMetadata := range executionRequest.AuxiliaryMetadata {
+		var requestMetadata remoteexecution.RequestMetadata
+		if auxiliaryMetadata.UnmarshalTo(&requestMetadata) == nil {
+			ctx = metadata.AppendToOutgoingContext(ctx, "build.bazel.remote.execution.v2.requestmetadata-bin", string(auxiliaryMetadata.Value))
+			break
+		}
+	}
 	updates := make(chan *remoteworker.CurrentState_Executing, 10)
 	bc.executionUpdates = updates
 	go func() {
