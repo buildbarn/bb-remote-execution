@@ -3124,7 +3124,7 @@ func (w *worker) isRunningCorrectTask(actionDigest *remoteexecution.Digest) bool
 // not equal the 'completed' state.
 func (w *worker) updateTask(bq *InMemoryBuildQueue, scq *sizeClassQueue, workerID map[string]string, actionDigest *remoteexecution.Digest, preferBeingIdle bool) (*remoteworker.SynchronizeResponse, error) {
 	if !w.isRunningCorrectTask(actionDigest) {
-		return w.getCurrentOrNextTask(nil, bq, scq, workerID, preferBeingIdle) //nolint:staticcheck // nil ctx requests non-blocking behavior.
+		return w.getCurrentOrNextTask(nil, bq, scq, workerID, preferBeingIdle) //nolint:staticcheck
 	}
 	// The worker is doing fine. Allow it to continue with what it's
 	// doing right now.
