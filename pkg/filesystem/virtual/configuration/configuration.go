@@ -133,8 +133,10 @@ func (m *nfsv4Mount) Expose(terminationGroup program.Group, rootDirectory virtua
 
 	// Create an RPC server that offers the NFSv4 program.
 	rpcServer := rpcserver.NewServer(map[uint32]rpcserver.Service{
-		nfsv4_xdr.NFS4_PROGRAM_PROGRAM_NUMBER: nfsv4_xdr.NewNfs4ProgramService(
-			nfsv4.NewMetricsProgram(program),
+		nfsv4_xdr.NFS4_PROGRAM_PROGRAM_NUMBER: nfsv4.WrapServiceWithCompoundArena(
+			nfsv4_xdr.NewNfs4ProgramService(
+				nfsv4.NewMetricsProgram(program),
+			),
 		),
 	}, authenticator)
 

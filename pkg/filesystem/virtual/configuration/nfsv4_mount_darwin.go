@@ -76,6 +76,14 @@ func (m *nfsv4Mount) mount(terminationGroup program.Group, rpcServer *rpcserver.
 			if err != nil {
 				log.Print("Got accept error: ", err)
 			}
+			if uc, ok := c.(*net.UnixConn); ok {
+				if err := uc.SetReadBuffer(1 << 20); err != nil {
+					log.Print("Failed to set NFSv4 UnixConn read buffer: ", err)
+				}
+				if err := uc.SetWriteBuffer(1 << 20); err != nil {
+					log.Print("Failed to set NFSv4 UnixConn write buffer: ", err)
+				}
+			}
 			go func() {
 				err := rpcServer.HandleConnection(c, c)
 				c.Close()
@@ -99,13 +107,19 @@ func (m *nfsv4Mount) mount(terminationGroup program.Group, rpcServer *rpcserver.
 	attrMask[0] |= 1 << nfs_sys_prot.NFS_MATTR_FLAGS
 	flags := nfs_sys_prot.NfsMattrFlags{
 		Mask: []uint32{
-			(1 << nfs_sys_prot.NFS_MFLAG_NOCALLBACK) |
+			(1 << nfs_sys_prot.NFS_MFLAG_INTR) |
+				(1 << nfs_sys_prot.NFS_MFLAG_NOCALLBACK) |
 				(1 << nfs_sys_prot.NFS_MFLAG_NAMEDATTR) |
+				(1 << nfs_sys_prot.NFS_MFLAG_NOACL) |
+				(1 << nfs_sys_prot.NFS_MFLAG_NOQUOTA) |
 				(1 << nfs_sys_prot.NFS_MFLAG_SKIP_RENEW),
 		},
 		Value: []uint32{
-			(1 << nfs_sys_prot.NFS_MFLAG_NOCALLBACK) |
+			(1 << nfs_sys_prot.NFS_MFLAG_INTR) |
+				(1 << nfs_sys_prot.NFS_MFLAG_NOCALLBACK) |
 				(1 << nfs_sys_prot.NFS_MFLAG_NAMEDATTR) |
+				(1 << nfs_sys_prot.NFS_MFLAG_NOACL) |
+				(1 << nfs_sys_prot.NFS_MFLAG_NOQUOTA) |
 				(1 << nfs_sys_prot.NFS_MFLAG_SKIP_RENEW),
 		},
 	}
@@ -123,6 +137,15 @@ func (m *nfsv4Mount) mount(terminationGroup program.Group, rpcServer *rpcserver.
 		nfs_sys_prot.WriteNfsMattrNfsMinorVersion(&attrVals, 0)
 	}
 
+	// Raise READ/WRITE/READDIR transfer sizes from macOS's 32 KiB
+	// defaults to reduce RPC and context-switch overhead over AF_UNIX.
+	attrMask[0] |= 1 << nfs_sys_prot.NFS_MATTR_READ_SIZE
+	nfs_sys_prot.WriteNfsMattrRsize(&attrVals, 256*1024)
+	attrMask[0] |= 1 << nfs_sys_prot.NFS_MATTR_WRITE_SIZE
+	nfs_sys_prot.WriteNfsMattrWsize(&attrVals, 256*1024)
+	attrMask[0] |= 1 << nfs_sys_prot.NFS_MATTR_READDIR_SIZE
+	nfs_sys_prot.WriteNfsMattrReaddirsize(&attrVals, 128*1024)
+
 	// Set attribute caching durations. This needs to be set at
 	// mount time, as NFSv4 provides no facilities for conveying
 	// this on a per GETATTR response basis.
@@ -136,6 +159,18 @@ func (m *nfsv4Mount) mount(terminationGroup program.Group, rpcServer *rpcserver.
 	attrMask[0] |= 1 << nfs_sys_prot.NFS_MATTR_SOCKET_TYPE
 	nfs_sys_prot.WriteNfsMattrSocketType(&attrVals, "ticotsord")
 
+	if osConfiguration.DeadTimeout != nil {
+		if err := osConfiguration.DeadTimeout.CheckValid(); err != nil {
+			return util.StatusWrap(err, "Invalid dead timeout")
+		}
+		deadTimeout := osConfiguration.DeadTimeout.AsDuration()
+		if deadTimeout <= 0 {
+			return status.Error(codes.InvalidArgument, "Dead timeout must be positive")
+		}
+		attrMask[0] |= 1 << nfs_sys_prot.NFS_MATTR_DEAD_TIMEOUT
+		writeNfstime32(deadTimeout, &attrVals)
+	}
+
 	attrMask[0] |= 1 << nfs_sys_prot.NFS_MATTR_FS_LOCATIONS
 	fsLocations := nfs_sys_prot.NfsFsLocations{
 		NfslLocation: []nfs_sys_prot.NfsFsLocation{{
@@ -146,6 +181,9 @@ func (m *nfsv4Mount) mount(terminationGroup program.Group, rpcServer *rpcserver.
 		}},
 	}
 	fsLocations.WriteTo(&attrVals)
+
+	attrMask[0] |= 1 << nfs_sys_prot.NFS_MATTR_MNTFLAGS
+	nfs_sys_prot.WriteNfsMattrMntflags(&attrVals, unix.MNT_NOATIME)
 
 	attrMask[0] |= 1 << nfs_sys_prot.NFS_MATTR_LOCAL_NFS_PORT
 	nfs_sys_prot.WriteNfsMattrLocalNfsPort(&attrVals, osConfiguration.SocketPath)
@@ -185,7 +223,7 @@ func (m *nfsv4Mount) mount(terminationGroup program.Group, rpcServer *rpcserver.
 	// Call mount(2) with the serialized nfs_mount_args message.
 	mountPath := m.mountPath
 	removeStaleMounts(mountPath)
-	if err := unix.Mount("nfs", mountPath, 0, unsafe.Pointer(&mountArgsBuf.Bytes()[0])); err != nil {
+	if err := unix.Mount("nfs", mountPath, unix.MNT_NOATIME, unsafe.Pointer(&mountArgsBuf.Bytes()[0])); err != nil {
 		return util.StatusWrap(err, "Mounting NFS volume failed")
 	}
 

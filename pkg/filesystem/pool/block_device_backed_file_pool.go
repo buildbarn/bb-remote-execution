@@ -3,6 +3,7 @@ package pool
 import (
 	"fmt"
 	"io"
+	"sync"
 
 	"github.com/buildbarn/bb-storage/pkg/blockdevice"
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
@@ -12,10 +13,23 @@ import (
 )
 
 type blockDeviceBackedFilePool struct {
-	blockDevice     blockdevice.BlockDevice
-	sectorAllocator SectorAllocator
-	sectorSizeBytes int
-	zeroSector      []byte
+	blockDevice      blockdevice.BlockDevice
+	sectorAllocator  SectorAllocator
+	sectorSizeBytes  int
+	zeroSector       []byte
+	sectorBufferPool sync.Pool
+}
+
+func (fp *blockDeviceBackedFilePool) getSectorBuffer() *[]byte {
+	if v := fp.sectorBufferPool.Get(); v != nil {
+		return v.(*[]byte)
+	}
+	b := make([]byte, fp.sectorSizeBytes)
+	return &b
+}
+
+func (fp *blockDeviceBackedFilePool) putSectorBuffer(bp *[]byte) {
+	fp.sectorBufferPool.Put(bp)
 }
 
 // NewBlockDeviceBackedFilePool creates a FilePool that stores all
@@ -366,21 +380,25 @@ func (f *blockDeviceBackedFile) writeToNewSectors(p []byte, firstSectorIndex, of
 	sector := firstSector
 	sectorIndex := firstSectorIndex
 	if offsetWithinSector > 0 {
-		buf := make([]byte, f.fp.sectorSizeBytes)
-		if offsetWithinSector > 0 {
+		nWritten, err := func() (int, error) {
+			bp := f.fp.getSectorBuffer()
+			defer f.fp.putSectorBuffer(bp)
+			buf := *bp
 			if _, err := f.readFromHoleSource(buf[:offsetWithinSector], sectorIndex, 0); err != nil {
-				f.fp.sectorAllocator.FreeContiguous(firstSector, sectorsAllocated)
-				return 0, 0, 0, err
+				return 0, err
 			}
-		}
-		if endWithinSector := offsetWithinSector + len(p); endWithinSector < f.fp.sectorSizeBytes {
-			if _, err := f.readFromHoleSource(buf[endWithinSector:], sectorIndex, endWithinSector); err != nil {
-				f.fp.sectorAllocator.FreeContiguous(firstSector, sectorsAllocated)
-				return 0, 0, 0, err
+			if endWithinSector := offsetWithinSector + len(p); endWithinSector < f.fp.sectorSizeBytes {
+				if _, err := f.readFromHoleSource(buf[endWithinSector:], sectorIndex, endWithinSector); err != nil {
+					return 0, err
+				}
 			}
-		}
-		nWritten := copy(buf[offsetWithinSector:], p)
-		if _, err := f.fp.blockDevice.WriteAt(buf, f.toDeviceOffset(sector, 0)); err != nil {
+			nWritten := copy(buf[offsetWithinSector:], p)
+			if _, err := f.fp.blockDevice.WriteAt(buf, f.toDeviceOffset(sector, 0)); err != nil {
+				return 0, err
+			}
+			return nWritten, nil
+		}()
+		if err != nil {
 			f.fp.sectorAllocator.FreeContiguous(firstSector, sectorsAllocated)
 			return 0, 0, 0, err
 		}
@@ -405,13 +423,18 @@ func (f *blockDeviceBackedFile) writeToNewSectors(p []byte, firstSectorIndex, of
 	// Write the last sector separately when we need to introduce
 	// trailing zero padding.
 	if len(p) > 0 {
-		buf := make([]byte, f.fp.sectorSizeBytes)
-		copy(buf, p)
-		if _, err := f.readFromHoleSource(buf[len(p):], sectorIndex, len(p)); err != nil {
-			f.fp.sectorAllocator.FreeContiguous(firstSector, sectorsAllocated)
-			return 0, 0, 0, err
-		}
-		if _, err := f.fp.blockDevice.WriteAt(buf, f.toDeviceOffset(sector, 0)); err != nil {
+		err := func() error {
+			bp := f.fp.getSectorBuffer()
+			defer f.fp.putSectorBuffer(bp)
+			buf := *bp
+			copy(buf, p)
+			if _, err := f.readFromHoleSource(buf[len(p):], sectorIndex, len(p)); err != nil {
+				return err
+			}
+			_, err := f.fp.blockDevice.WriteAt(buf, f.toDeviceOffset(sector, 0))
+			return err
+		}()
+		if err != nil {
 			f.fp.sectorAllocator.FreeContiguous(firstSector, sectorsAllocated)
 			return 0, 0, 0, err
 		}
