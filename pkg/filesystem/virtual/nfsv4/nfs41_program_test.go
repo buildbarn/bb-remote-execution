@@ -1,7 +1,9 @@
 package nfsv4_test
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"testing"
 	"time"
 
@@ -4845,4 +4847,194 @@ func TestNFS41ProgramCompound_OP_TEST_STATEID(t *testing.T) {
 		},
 		Status: nfsv4_xdr.NFS4ERR_BADSESSION,
 	}, res)
+}
+
+func TestNFS41ProgramCompound_MaxReadWriteAndBoundedRead(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
+	rootDirectory.EXPECT().VirtualGetAttributes(gomock.Any(), virtual.AttributesMaskFileHandle, gomock.Any()).
+		Do(func(_ context.Context, _ virtual.AttributesMask, attributes *virtual.Attributes) {
+			attributes.SetFileHandle([]byte{0x36, 0x00, 0x34, 0x9d, 0xad, 0x05, 0x2e, 0xc9})
+		})
+	handleResolver := mock.NewMockHandleResolver(ctrl)
+	serverOwner := nfsv4_xdr.ServerOwner4{
+		SoMinorId: 0x9845dcbaf41ca916,
+		SoMajorId: []byte{0xae, 0x56, 0x12, 0x3b, 0x7c, 0x2c, 0xee, 0xc8},
+	}
+	serverScope := []byte{0x4a, 0x92, 0xbc, 0x46, 0xf9, 0xde, 0x21, 0xc1}
+	randomNumberGenerator := mock.NewMockSingleThreadedGenerator(ctrl)
+	rebootVerifier := nfsv4_xdr.Verifier4{0x27, 0xa3, 0x1b, 0x72, 0xab, 0x10, 0xb4, 0xcd}
+	clock := mock.NewMockClock(ctrl)
+	program := nfsv4.NewNFS41Program(
+		rootDirectory,
+		nfsv4.NewOpenedFilesPool(handleResolver.Call),
+		serverOwner,
+		serverScope,
+		&nfsv4_xdr.ChannelAttrs4{
+			CaHeaderpadsize:         0,
+			CaMaxrequestsize:        1 * 1024 * 1024,
+			CaMaxresponsesize:       2 * 1024 * 1024,
+			CaMaxresponsesizeCached: 64 * 1024,
+			CaMaxoperations:         100,
+			CaMaxrequests:           100,
+		},
+		randomNumberGenerator,
+		rebootVerifier,
+		clock,
+		2*time.Minute,
+		time.Minute,
+		path.UNIXFormat,
+		[]nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}},
+	)
+	sessionID := nfsv4_xdr.Sessionid4{
+		0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+		0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00,
+	}
+	clock.EXPECT().Now().Return(time.Unix(1000, 0)).Times(2)
+	exchangeIDAndCreateSessionForTesting(ctx, t, serverOwner, serverScope, randomNumberGenerator, program, sessionID)
+
+	leafHandle := nfsv4_xdr.NfsFh4{0xaa, 0xbb, 0xcc, 0xdd}
+	expectRead := func(leaf *mock.MockVirtualLeaf, ts int64, fileSize, offset uint64, bufLen int, payload []byte) {
+		clock.EXPECT().Now().Return(time.Unix(ts, 0)).Times(2)
+		handleResolver.EXPECT().Call(gomock.Any()).Return(virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
+		gomock.InOrder(
+			leaf.EXPECT().VirtualOpenSelf(gomock.Any(), virtual.ShareMaskRead, &virtual.OpenExistingOptions{}, virtual.AttributesMask(0), gomock.Any()).Return(virtual.StatusOK),
+			leaf.EXPECT().VirtualGetAttributes(gomock.Any(), virtual.AttributesMaskSizeBytes, gomock.Any()).
+				Do(func(_ context.Context, _ virtual.AttributesMask, attrs *virtual.Attributes) {
+					attrs.SetSizeBytes(fileSize)
+				}),
+			leaf.EXPECT().VirtualRead(gomock.Any(), gomock.Len(bufLen), offset).
+				DoAndReturn(func(_ context.Context, buf []byte, _ uint64) (int, bool, virtual.Status) {
+					return copy(buf, payload), true, virtual.StatusOK
+				}),
+			leaf.EXPECT().VirtualClose(virtual.ShareMaskRead),
+		)
+	}
+	readCompound := func(slot, seq nfsv4_xdr.Sequenceid4, cacheThis bool, offset uint64, count nfsv4_xdr.Count4) *nfsv4_xdr.Compound4args {
+		return &nfsv4_xdr.Compound4args{
+			Minorversion: 1,
+			Argarray: []nfsv4_xdr.NfsArgop4{
+				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
+					Opsequence: nfsv4_xdr.Sequence4args{
+						SaSessionid: sessionID, SaSequenceid: seq, SaSlotid: nfsv4_xdr.Slotid4(slot), SaHighestSlotid: 1, SaCachethis: cacheThis,
+					},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_PUTFH{Opputfh: nfsv4_xdr.Putfh4args{Object: leafHandle}},
+				&nfsv4_xdr.NfsArgop4_OP_READ{Opread: nfsv4_xdr.Read4args{Offset: offset, Count: count}},
+			},
+		}
+	}
+
+	t.Run("MaxReadWriteAttributes", func(t *testing.T) {
+		clock.EXPECT().Now().Return(time.Unix(1001, 0)).Times(2)
+		rootDirectory.EXPECT().VirtualGetAttributes(gomock.Any(), virtual.AttributesMask(0), gomock.Any())
+		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+			Minorversion: 1,
+			Argarray: []nfsv4_xdr.NfsArgop4{
+				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
+					Opsequence: nfsv4_xdr.Sequence4args{SaSessionid: sessionID, SaSequenceid: 1, SaSlotid: 0, SaHighestSlotid: 0},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
+				&nfsv4_xdr.NfsArgop4_OP_GETATTR{
+					Opgetattr: nfsv4_xdr.Getattr4args{
+						AttrRequest: nfsv4_xdr.Bitmap4{(1 << nfsv4_xdr.FATTR4_MAXREAD) | (1 << nfsv4_xdr.FATTR4_MAXWRITE)},
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, nfsv4_xdr.NFS4_OK, res.Status)
+		attrs := res.Resarray[2].(*nfsv4_xdr.NfsResop4_OP_GETATTR).Opgetattr.(*nfsv4_xdr.Getattr4res_NFS4_OK).Resok4.ObjAttributes
+		require.Equal(t, nfsv4_xdr.Bitmap4{(1 << nfsv4_xdr.FATTR4_MAXREAD) | (1 << nfsv4_xdr.FATTR4_MAXWRITE)}, attrs.Attrmask)
+		require.Equal(t, []byte{
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, // FATTR4_MAXREAD = min(1 MiB, 2 MiB - 4 KiB).
+			0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0xf0, 0x00, // FATTR4_MAXWRITE = 1 MiB - 4 KiB header headroom.
+		}, attrs.AttrVals)
+	})
+
+	t.Run("BoundedReadAllocation", func(t *testing.T) {
+		leaf := mock.NewMockVirtualLeaf(ctrl)
+		// 256 KiB READ on a 2 KiB file at offset 512 allocates only 1,536 bytes; past-EOF keeps a 1-byte buffer.
+		expectRead(leaf, 1002, 2048, 512, 1536, []byte("hello"))
+		res, err := program.NfsV4Nfsproc4Compound(ctx, readCompound(0, 2, false, 512, 256*1024))
+		require.NoError(t, err)
+		require.Equal(t, []byte("hello"), res.Resarray[2].(*nfsv4_xdr.NfsResop4_OP_READ).Opread.(*nfsv4_xdr.Read4res_NFS4_OK).Resok4.Data)
+
+		expectRead(leaf, 1003, 2048, 4096, 1, nil)
+		res, err = program.NfsV4Nfsproc4Compound(ctx, readCompound(0, 3, false, 4096, 256*1024))
+		require.NoError(t, err)
+		require.Empty(t, res.Resarray[2].(*nfsv4_xdr.NfsResop4_OP_READ).Opread.(*nfsv4_xdr.Read4res_NFS4_OK).Resok4.Data)
+	})
+
+	t.Run("CompoundArenaUncachedReuseAndWaiterDetach", func(t *testing.T) {
+		svc := nfsv4.WrapServiceWithCompoundArena(nfsv4_xdr.NewNfs4ProgramService(program))
+		invoke := func(args *nfsv4_xdr.Compound4args) []byte {
+			var req, reply bytes.Buffer
+			_, err := args.WriteTo(&req)
+			require.NoError(t, err)
+			replyData, err := svc(ctx, 4, 1, io.NopCloser(&req), func(sz int) io.Writer {
+				reply.Grow(sz)
+				return &reply
+			})
+			require.NoError(t, err)
+			require.Equal(t, &rpcv2.AcceptedReplyData_SUCCESS{}, replyData)
+			var res nfsv4_xdr.Compound4res
+			_, err = res.ReadFrom(&reply)
+			require.NoError(t, err)
+			require.Equal(t, nfsv4_xdr.NFS4_OK, res.Status)
+			return res.Resarray[2].(*nfsv4_xdr.NfsResop4_OP_READ).Opread.(*nfsv4_xdr.Read4res_NFS4_OK).Resok4.Data
+		}
+
+		leaf := mock.NewMockVirtualLeaf(ctrl)
+		payloadA := bytes.Repeat([]byte("A"), 5000)
+		payloadB := bytes.Repeat([]byte("B"), 5000)
+		payloadC := bytes.Repeat([]byte("C"), 5000)
+
+		// 1) Sequential uncached READs recycle arena buffers cleanly.
+		expectRead(leaf, 1010, uint64(len(payloadA)), 0, len(payloadA), payloadA)
+		require.Equal(t, payloadA, invoke(readCompound(0, 4, false, 0, 65536)))
+
+		expectRead(leaf, 1011, uint64(len(payloadB)), 0, len(payloadB), payloadB)
+		require.Equal(t, payloadB, invoke(readCompound(0, 5, false, 0, 65536)))
+
+		// 2) Duplicate in-flight sequence ID attaches to currentSequenceWaiters
+		//    and detaches the arena so a subsequent uncached READ cannot overwrite
+		//    the waiter's reply buffer before it serializes.
+		readStarted := make(chan struct{})
+		releaseRead := make(chan struct{})
+		clock.EXPECT().Now().Return(time.Unix(1012, 0)).Times(3)
+		handleResolver.EXPECT().Call(gomock.Any()).Return(virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
+		gomock.InOrder(
+			leaf.EXPECT().VirtualOpenSelf(gomock.Any(), virtual.ShareMaskRead, &virtual.OpenExistingOptions{}, virtual.AttributesMask(0), gomock.Any()).Return(virtual.StatusOK),
+			leaf.EXPECT().VirtualGetAttributes(gomock.Any(), virtual.AttributesMaskSizeBytes, gomock.Any()).
+				Do(func(_ context.Context, _ virtual.AttributesMask, attrs *virtual.Attributes) {
+					attrs.SetSizeBytes(uint64(len(payloadA)))
+				}),
+			leaf.EXPECT().VirtualRead(gomock.Any(), gomock.Len(len(payloadA)), uint64(0)).
+				DoAndReturn(func(_ context.Context, buf []byte, _ uint64) (int, bool, virtual.Status) {
+					close(readStarted)
+					<-releaseRead
+					return copy(buf, payloadA), true, virtual.StatusOK
+				}),
+			leaf.EXPECT().VirtualClose(virtual.ShareMaskRead),
+		)
+
+		dupArgs := readCompound(0, 6, false, 0, 65536)
+		primaryDone := make(chan []byte, 1)
+		go func() { primaryDone <- invoke(dupArgs) }()
+		<-readStarted
+
+		waiterDone := make(chan []byte, 1)
+		go func() { waiterDone <- invoke(dupArgs) }()
+		// Give waiter time to enter opSequence and append to currentSequenceWaiters.
+		time.Sleep(15 * time.Millisecond)
+		close(releaseRead)
+
+		require.Equal(t, payloadA, <-primaryDone)
+		// Run another uncached READ on slot 1 to exercise pooled buffer reuse.
+		expectRead(leaf, 1013, uint64(len(payloadC)), 0, len(payloadC), payloadC)
+		require.Equal(t, payloadC, invoke(readCompound(1, 1, false, 0, 65536)))
+		require.Equal(t, payloadA, <-waiterDone)
+	})
 }

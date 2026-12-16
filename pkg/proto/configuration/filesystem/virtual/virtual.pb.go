@@ -384,6 +384,7 @@ type NFSv4DarwinMountConfiguration struct {
 	SocketPath      string                  `protobuf:"bytes,1,opt,name=socket_path,json=socketPath,proto3" json:"socket_path,omitempty"`
 	AccessCacheSize uint32                  `protobuf:"varint,4,opt,name=access_cache_size,json=accessCacheSize,proto3" json:"access_cache_size,omitempty"`
 	MinorVersion    *wrapperspb.UInt32Value `protobuf:"bytes,5,opt,name=minor_version,json=minorVersion,proto3" json:"minor_version,omitempty"`
+	DeadTimeout     *durationpb.Duration    `protobuf:"bytes,6,opt,name=dead_timeout,json=deadTimeout,proto3" json:"dead_timeout,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -435,6 +436,13 @@ func (x *NFSv4DarwinMountConfiguration) GetAccessCacheSize() uint32 {
 func (x *NFSv4DarwinMountConfiguration) GetMinorVersion() *wrapperspb.UInt32Value {
 	if x != nil {
 		return x.MinorVersion
+	}
+	return nil
+}
+
+func (x *NFSv4DarwinMountConfiguration) GetDeadTimeout() *durationpb.Duration {
+	if x != nil {
+		return x.DeadTimeout
 	}
 	return nil
 }
@@ -580,12 +588,13 @@ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_file
 	"\x13enforced_lease_time\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\x11enforcedLeaseTime\x12K\n" +
 	"\x14announced_lease_time\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x12announcedLeaseTime\x12\x87\x01\n" +
 	"\x15system_authentication\x18\x04 \x01(\v2R.buildbarn.configuration.filesystem.virtual.RPCv2SystemAuthenticationConfigurationR\x14systemAuthenticationB\x12\n" +
-	"\x10operating_system\"\xbb\x01\n" +
+	"\x10operating_system\"\xf9\x01\n" +
 	"\x1dNFSv4DarwinMountConfiguration\x12\x1f\n" +
 	"\vsocket_path\x18\x01 \x01(\tR\n" +
 	"socketPath\x12*\n" +
 	"\x11access_cache_size\x18\x04 \x01(\rR\x0faccessCacheSize\x12A\n" +
-	"\rminor_version\x18\x05 \x01(\v2\x1c.google.protobuf.UInt32ValueR\fminorVersionJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04\"C\n" +
+	"\rminor_version\x18\x05 \x01(\v2\x1c.google.protobuf.UInt32ValueR\fminorVersion\x12<\n" +
+	"\fdead_timeout\x18\x06 \x01(\v2\x19.google.protobuf.DurationR\vdeadTimeoutJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04\"C\n" +
 	"\x1cNFSv4LinuxMountConfiguration\x12#\n" +
 	"\rmount_options\x18\x01 \x03(\tR\fmountOptions\"\xba\x02\n" +
 	"&RPCv2SystemAuthenticationConfiguration\x12n\n" +
@@ -637,13 +646,14 @@ var file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_filesy
 	9,  // 11: buildbarn.configuration.filesystem.virtual.NFSv4MountConfiguration.announced_lease_time:type_name -> google.protobuf.Duration
 	6,  // 12: buildbarn.configuration.filesystem.virtual.NFSv4MountConfiguration.system_authentication:type_name -> buildbarn.configuration.filesystem.virtual.RPCv2SystemAuthenticationConfiguration
 	11, // 13: buildbarn.configuration.filesystem.virtual.NFSv4DarwinMountConfiguration.minor_version:type_name -> google.protobuf.UInt32Value
-	10, // 14: buildbarn.configuration.filesystem.virtual.RPCv2SystemAuthenticationConfiguration.metadata_jmespath_expression:type_name -> buildbarn.configuration.jmespath.Expression
-	12, // 15: buildbarn.configuration.filesystem.virtual.RPCv2SystemAuthenticationConfiguration.cache_replacement_policy:type_name -> buildbarn.configuration.eviction.CacheReplacementPolicy
-	16, // [16:16] is the sub-list for method output_type
-	16, // [16:16] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	9,  // 14: buildbarn.configuration.filesystem.virtual.NFSv4DarwinMountConfiguration.dead_timeout:type_name -> google.protobuf.Duration
+	10, // 15: buildbarn.configuration.filesystem.virtual.RPCv2SystemAuthenticationConfiguration.metadata_jmespath_expression:type_name -> buildbarn.configuration.jmespath.Expression
+	12, // 16: buildbarn.configuration.filesystem.virtual.RPCv2SystemAuthenticationConfiguration.cache_replacement_policy:type_name -> buildbarn.configuration.eviction.CacheReplacementPolicy
+	17, // [17:17] is the sub-list for method output_type
+	17, // [17:17] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() {
