@@ -539,7 +539,7 @@ func (bq *InMemoryBuildQueue) Execute(in *remoteexecution.ExecuteRequest, out re
 	scq := pq.sizeClassQueues[sizeClassIndex]
 
 	// Create the task.
-	actionWithCustomTimeout := proto.Clone(action).(*remoteexecution.Action)
+	actionWithCustomTimeout := proto.CloneOf(action)
 	actionWithCustomTimeout.Timeout = durationpb.New(timeout)
 	t := &task{
 		operations:   map[*invocation]*operation{},
