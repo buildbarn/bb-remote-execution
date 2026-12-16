@@ -123,6 +123,9 @@ func (data ByteSliceID) WriteTo(w io.Writer) (nTotal int64, err error) {
 	var targetSize [binary.MaxVarintLen64]byte
 	n, err := w.Write(targetSize[:binary.PutUvarint(targetSize[:], uint64(len(data)))])
 	nTotal += int64(n)
+	if err != nil {
+		return nTotal, err
+	}
 	n, err = w.Write(data)
 	nTotal += int64(n)
 	return nTotal, err

@@ -10,7 +10,6 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/blobstore/chunk"
 	"github.com/buildbarn/bb-storage/pkg/capabilities"
 	"github.com/buildbarn/bb-storage/pkg/cas"
-	bb_cas "github.com/buildbarn/bb-storage/pkg/cas"
 	"github.com/buildbarn/bb-storage/pkg/digest"
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/util"
@@ -36,7 +35,7 @@ type batchingBlobUploader struct {
 	cdcParametersFetcher       capabilities.CDCParametersFetcher
 	digestKeyFormat            digest.KeyFormat
 	batchSize                  int
-	readerPutter               bb_cas.ReaderPutter
+	readerPutter               cas.ReaderPutter
 	uploadConcurrencySemaphore *semaphore.Weighted
 
 	lock                    sync.Mutex
@@ -47,7 +46,7 @@ type batchingBlobUploader struct {
 // NewBatchingBlobUploader returns a BlobUploader that batches uploads
 // to the Content Addressable Storage (CAS) into batches of the
 // specified size while respecting an upload concurrency.
-func NewBatchingBlobUploader(chunkStorage blobstore.BlobAccess[*chunk.Chunk], chunkMappingStorage blobstore.BlobAccess[chunk.Mapping], cdcParametersFetcher capabilities.CDCParametersFetcher, digestKeyFormat digest.KeyFormat, batchSize int, uploadConcurrencySemaphore *semaphore.Weighted, readerPutter bb_cas.ReaderPutter) (BlobUploader, func(context.Context) error) {
+func NewBatchingBlobUploader(chunkStorage blobstore.BlobAccess[*chunk.Chunk], chunkMappingStorage blobstore.BlobAccess[chunk.Mapping], cdcParametersFetcher capabilities.CDCParametersFetcher, digestKeyFormat digest.KeyFormat, batchSize int, uploadConcurrencySemaphore *semaphore.Weighted, readerPutter cas.ReaderPutter) (BlobUploader, func(context.Context) error) {
 	bu := &batchingBlobUploader{
 		chunkStorage:               chunkStorage,
 		chunkMappingStorage:        chunkMappingStorage,

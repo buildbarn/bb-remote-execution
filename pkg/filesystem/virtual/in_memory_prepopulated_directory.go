@@ -333,7 +333,7 @@ func (i *inMemoryPrepopulatedDirectory) markDeleted() {
 
 		i.contents.isDeleted = true
 		i.handle.Release()
-		i.NamedAttributes.Release()
+		i.Release()
 	}
 }
 

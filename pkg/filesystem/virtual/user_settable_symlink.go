@@ -50,7 +50,7 @@ func NewUserSettableSymlink(buildDirectory *path.Builder, defaultTarget path.Par
 
 // CheckReadiness returns whether the target of the symbolic link is
 // capable of being mutated.
-func (UserSettableSymlink) CheckReadiness(ctx context.Context, request *emptypb.Empty) (*emptypb.Empty, error) {
+func (*UserSettableSymlink) CheckReadiness(ctx context.Context, request *emptypb.Empty) (*emptypb.Empty, error) {
 	return &emptypb.Empty{}, nil
 }
 
