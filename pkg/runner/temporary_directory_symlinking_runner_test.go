@@ -31,10 +31,10 @@ func TestTemporaryDirectorySymlinkingRunnerRun(t *testing.T) {
 		// invalid. This should cause the symbolic link creation
 		// to fail.
 		baseRunner := mock.NewMockRunnerServer(ctrl)
-		runner := runner.NewTemporaryDirectorySymlinkingRunner(baseRunner, "/hello", buildDirectory)
+		symlinkingRunner := runner.NewTemporaryDirectorySymlinkingRunner(baseRunner, "/hello", buildDirectory)
 
-		_, err := runner.Run(ctx, &runner_pb.RunRequest{
-			Arguments:          []string{"cc", "-o", "hello.o", "hello.c"},
+		_, err := symlinkingRunner.Run(ctx, &runner_pb.RunRequest{
+			Arguments:          runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
 			WorkingDirectory:   "a/root/subdir",
 			StdoutPath:         "a/stdout",
 			StderrPath:         "a/stderr",
@@ -48,10 +48,10 @@ func TestTemporaryDirectorySymlinkingRunnerRun(t *testing.T) {
 		// Failures to replace the provided path with a symbolic
 		// link should be propagated.
 		baseRunner := mock.NewMockRunnerServer(ctrl)
-		runner := runner.NewTemporaryDirectorySymlinkingRunner(baseRunner, "/", buildDirectory)
+		symlinkingRunner := runner.NewTemporaryDirectorySymlinkingRunner(baseRunner, "/", buildDirectory)
 
-		_, err := runner.Run(ctx, &runner_pb.RunRequest{
-			Arguments:          []string{"cc", "-o", "hello.o", "hello.c"},
+		_, err := symlinkingRunner.Run(ctx, &runner_pb.RunRequest{
+			Arguments:          runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
 			WorkingDirectory:   "a/root/subdir",
 			StdoutPath:         "a/stdout",
 			StderrPath:         "a/stderr",
@@ -67,7 +67,7 @@ func TestTemporaryDirectorySymlinkingRunnerRun(t *testing.T) {
 		// forwarded to the underlying Runner. The symbolic link
 		// should have the right contents.
 		request := &runner_pb.RunRequest{
-			Arguments:          []string{"cc", "-o", "hello.o", "hello.c"},
+			Arguments:          runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
 			WorkingDirectory:   "a/root/subdir",
 			StdoutPath:         "a/stdout",
 			StderrPath:         "a/stderr",
@@ -81,9 +81,9 @@ func TestTemporaryDirectorySymlinkingRunnerRun(t *testing.T) {
 		baseRunner := mock.NewMockRunnerServer(ctrl)
 		baseRunner.EXPECT().Run(ctx, testutil.EqProto(t, request)).Return(response, nil)
 		symlinkPath := filepath.Join(t.TempDir(), "symlink")
-		runner := runner.NewTemporaryDirectorySymlinkingRunner(baseRunner, symlinkPath, buildDirectory)
+		symlinkingRunner := runner.NewTemporaryDirectorySymlinkingRunner(baseRunner, symlinkPath, buildDirectory)
 
-		observedResponse, err := runner.Run(ctx, request)
+		observedResponse, err := symlinkingRunner.Run(ctx, request)
 		require.NoError(t, err)
 		testutil.RequireEqualProto(t, response, observedResponse)
 
@@ -103,9 +103,9 @@ func TestTemporaryDirectorySymlinkingRunnerCheckReadiness(t *testing.T) {
 		// Readiness checks should fail in case the path at
 		// which the symlink needs to be stored is invalid.
 		baseRunner := mock.NewMockRunnerServer(ctrl)
-		runner := runner.NewTemporaryDirectorySymlinkingRunner(baseRunner, "/", buildDirectory)
+		symlinkingRunner := runner.NewTemporaryDirectorySymlinkingRunner(baseRunner, "/", buildDirectory)
 
-		_, err := runner.CheckReadiness(ctx, &runner_pb.CheckReadinessRequest{})
+		_, err := symlinkingRunner.CheckReadiness(ctx, &runner_pb.CheckReadinessRequest{})
 		testutil.RequirePrefixedStatus(t, status.Error(codes.Internal, "Failed to remove symbolic link \"/\": "), err)
 	})
 
@@ -115,7 +115,7 @@ func TestTemporaryDirectorySymlinkingRunnerCheckReadiness(t *testing.T) {
 		// change the symbolic link to point to a location for
 		// testing, as that would interfere with the action.
 		request := &runner_pb.RunRequest{
-			Arguments:          []string{"cc", "-o", "hello.o", "hello.c"},
+			Arguments:          runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
 			WorkingDirectory:   "a/root/subdir",
 			StdoutPath:         "a/stdout",
 			StderrPath:         "a/stderr",
@@ -128,7 +128,7 @@ func TestTemporaryDirectorySymlinkingRunnerCheckReadiness(t *testing.T) {
 
 		baseRunner := mock.NewMockRunnerServer(ctrl)
 		symlinkPath := filepath.Join(t.TempDir(), "symlink")
-		runner := runner.NewTemporaryDirectorySymlinkingRunner(baseRunner, symlinkPath, buildDirectory)
+		symlinkingRunner := runner.NewTemporaryDirectorySymlinkingRunner(baseRunner, symlinkPath, buildDirectory)
 		baseRunner.EXPECT().Run(ctx, testutil.EqProto(t, request)).DoAndReturn(
 			func(ctx context.Context, request *runner_pb.RunRequest) (*runner_pb.RunResponse, error) {
 				// At the start of the action, the
@@ -144,7 +144,7 @@ func TestTemporaryDirectorySymlinkingRunnerCheckReadiness(t *testing.T) {
 				baseRunner.EXPECT().CheckReadiness(ctx, testutil.EqProto(t, &runner_pb.CheckReadinessRequest{})).
 					Return(&emptypb.Empty{}, nil)
 
-				_, err = runner.CheckReadiness(ctx, &runner_pb.CheckReadinessRequest{})
+				_, err = symlinkingRunner.CheckReadiness(ctx, &runner_pb.CheckReadinessRequest{})
 				require.NoError(t, err)
 
 				// The symlink should not get altered in
@@ -156,7 +156,7 @@ func TestTemporaryDirectorySymlinkingRunnerCheckReadiness(t *testing.T) {
 			},
 		)
 
-		observedResponse, err := runner.Run(ctx, request)
+		observedResponse, err := symlinkingRunner.Run(ctx, request)
 		require.NoError(t, err)
 		testutil.RequireEqualProto(t, response, observedResponse)
 	})
@@ -169,9 +169,9 @@ func TestTemporaryDirectorySymlinkingRunnerCheckReadiness(t *testing.T) {
 		baseRunner.EXPECT().CheckReadiness(ctx, testutil.EqProto(t, &runner_pb.CheckReadinessRequest{})).
 			Return(&emptypb.Empty{}, nil)
 		symlinkPath := filepath.Join(t.TempDir(), "symlink")
-		runner := runner.NewTemporaryDirectorySymlinkingRunner(baseRunner, symlinkPath, buildDirectory)
+		symlinkingRunner := runner.NewTemporaryDirectorySymlinkingRunner(baseRunner, symlinkPath, buildDirectory)
 
-		_, err := runner.CheckReadiness(ctx, &runner_pb.CheckReadinessRequest{})
+		_, err := symlinkingRunner.CheckReadiness(ctx, &runner_pb.CheckReadinessRequest{})
 		require.NoError(t, err)
 
 		symlinkTarget, err := os.Readlink(symlinkPath)

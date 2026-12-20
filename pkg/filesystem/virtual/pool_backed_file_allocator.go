@@ -166,7 +166,7 @@ func (f *fileBackedFile) waitAndOpenReadFrozen(writableFileDelay <-chan struct{}
 		if f.writableDescriptorsCount > 0 {
 			poolBackedFileAllocatorWritableFileUploadDelayTimeouts.Inc()
 		} else {
-			poolBackedFileAllocatorWritableFileUploadDelaySeconds.Observe(time.Now().Sub(start).Seconds())
+			poolBackedFileAllocatorWritableFileUploadDelaySeconds.Observe(time.Since(start).Seconds())
 		}
 	}
 
@@ -188,7 +188,7 @@ func (f *fileBackedFile) releaseReferencesLocked(count uint) {
 	if f.referenceCount == 0 {
 		f.file.Close()
 		f.file = nil
-		f.NamedAttributes.Release()
+		f.Release()
 	}
 }
 

@@ -28,15 +28,15 @@ func TestLocalRunnerCheckReadiness(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(context.Background(), t)
 
 	buildDirectory := mock.NewMockDirectory(ctrl)
-	runner := runner.NewLocalRunner(buildDirectory, &path.EmptyBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
+	localRunner := runner.NewLocalRunner(buildDirectory, &path.EmptyBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
 
 	t.Run("NoPathSpecified", func(t *testing.T) {
-		_, err := runner.CheckReadiness(ctx, &runner_pb.CheckReadinessRequest{})
+		_, err := localRunner.CheckReadiness(ctx, &runner_pb.CheckReadinessRequest{})
 		require.NoError(t, err)
 	})
 
 	t.Run("RootPath", func(t *testing.T) {
-		_, err := runner.CheckReadiness(ctx, &runner_pb.CheckReadinessRequest{
+		_, err := localRunner.CheckReadiness(ctx, &runner_pb.CheckReadinessRequest{
 			Path: ".",
 		})
 		require.NoError(t, err)
@@ -46,7 +46,7 @@ func TestLocalRunnerCheckReadiness(t *testing.T) {
 		buildDirectory.EXPECT().Lstat(path.MustNewComponent("does_not_exist")).
 			Return(filesystem.FileInfo{}, syscall.ENOENT)
 
-		_, err := runner.CheckReadiness(ctx, &runner_pb.CheckReadinessRequest{
+		_, err := localRunner.CheckReadiness(ctx, &runner_pb.CheckReadinessRequest{
 			Path: "does_not_exist",
 		})
 		testutil.RequirePrefixedStatus(t, status.Error(codes.Internal, "Failed to check existence of path \"does_not_exist\" in build directory: "), err)
@@ -56,7 +56,7 @@ func TestLocalRunnerCheckReadiness(t *testing.T) {
 		buildDirectory.EXPECT().EnterDirectory(path.MustNewComponent("does")).
 			Return(nil, syscall.ENOENT)
 
-		_, err := runner.CheckReadiness(ctx, &runner_pb.CheckReadinessRequest{
+		_, err := localRunner.CheckReadiness(ctx, &runner_pb.CheckReadinessRequest{
 			Path: "does/not/exist",
 		})
 		testutil.RequirePrefixedStatus(t, status.Error(codes.Internal, "Failed to resolve path \"does/not/exist\" in build directory: "), err)
@@ -74,7 +74,7 @@ func TestLocalRunnerCheckReadiness(t *testing.T) {
 		nestedDirectory.EXPECT().Close()
 		someDirectory.EXPECT().Close()
 
-		_, err := runner.CheckReadiness(ctx, &runner_pb.CheckReadinessRequest{
+		_, err := localRunner.CheckReadiness(ctx, &runner_pb.CheckReadinessRequest{
 			Path: "some/nested/file",
 		})
 		require.NoError(t, err)
@@ -115,9 +115,9 @@ func TestLocalRunnerRun(t *testing.T) {
 		// variables should cause the process to be executed in
 		// an empty environment. It should not inherit the
 		// environment of the runner.
-		runner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
-		response, err := runner.Run(context.Background(), &runner_pb.RunRequest{
-			Arguments:          getEnvCommand,
+		localRunner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
+		response, err := localRunner.Run(context.Background(), &runner_pb.RunRequest{
+			Arguments:          runner.NewPlainStringTemplates(getEnvCommand),
 			StdoutPath:         "EmptyEnvironment/stdout",
 			StderrPath:         "EmptyEnvironment/stderr",
 			InputRootDirectory: "EmptyEnvironment/root",
@@ -145,13 +145,13 @@ func TestLocalRunnerRun(t *testing.T) {
 		// The environment variables provided in the RunRequest
 		// should be respected. If automatic injection of TMPDIR
 		// is enabled, that variable should also be added.
-		runner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), true)
-		response, err := runner.Run(context.Background(), &runner_pb.RunRequest{
-			Arguments: getEnvCommand,
-			EnvironmentVariables: map[string]string{
+		localRunner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), true)
+		response, err := localRunner.Run(context.Background(), &runner_pb.RunRequest{
+			Arguments: runner.NewPlainStringTemplates(getEnvCommand),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{
 				"FOO": "bar",
 				"BAZ": "xyzzy",
-			},
+			}),
 			StdoutPath:         "NonEmptyEnvironment/stdout",
 			StderrPath:         "NonEmptyEnvironment/stderr",
 			InputRootDirectory: "NonEmptyEnvironment/root",
@@ -182,6 +182,55 @@ func TestLocalRunnerRun(t *testing.T) {
 		require.Empty(t, stderr)
 	})
 
+	t.Run("BuildDirectoryAbsolutePath", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			return
+		}
+
+		testPath := filepath.Join(buildDirectoryPath, "BuildDirectoryAbsolutePath")
+		require.NoError(t, os.Mkdir(testPath, 0o777))
+		require.NoError(t, os.Mkdir(filepath.Join(testPath, "root"), 0o777))
+		require.NoError(t, os.Mkdir(filepath.Join(testPath, "tmp"), 0o777))
+
+		// Directives in arguments and environment variables
+		// should expand to the absolute path of the build
+		// directory.
+		request := &runner_pb.RunRequest{
+			Arguments: append(
+				runner.NewPlainStringTemplates(getEnvCommand),
+				&runner_pb.StringTemplate{
+					Prefix: "ARGUMENT=",
+					Parts: []*runner_pb.StringTemplate_Part{
+						newBuildDirectoryAbsolutePathPart(""),
+					},
+				},
+			),
+			EnvironmentVariables: map[string]*runner_pb.StringTemplate{
+				"ENVIRONMENT_VARIABLE": {
+					Parts: []*runner_pb.StringTemplate_Part{
+						newBuildDirectoryAbsolutePathPart("/BuildDirectoryAbsolutePath/root/bin:"),
+						newBuildDirectoryAbsolutePathPart("/BuildDirectoryAbsolutePath/tmp"),
+					},
+				},
+			},
+			StdoutPath:         "BuildDirectoryAbsolutePath/stdout",
+			StderrPath:         "BuildDirectoryAbsolutePath/stderr",
+			InputRootDirectory: "BuildDirectoryAbsolutePath/root",
+			TemporaryDirectory: "BuildDirectoryAbsolutePath/tmp",
+		}
+		localRunner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
+		response, err := localRunner.Run(context.Background(), request)
+		require.NoError(t, err)
+		require.Equal(t, int64(0), response.ExitCode)
+
+		stdout, err := os.ReadFile(filepath.Join(testPath, "stdout"))
+		require.NoError(t, err)
+		require.ElementsMatch(t, []string{
+			"ARGUMENT=" + buildDirectoryPath,
+			"ENVIRONMENT_VARIABLE=" + filepath.Join(testPath, "root", "bin") + ":" + filepath.Join(testPath, "tmp"),
+		}, strings.Fields(string(stdout)))
+	})
+
 	t.Run("OverridingTmpdir", func(t *testing.T) {
 		testPath := filepath.Join(buildDirectoryPath, "OverridingTmpdir")
 		require.NoError(t, os.Mkdir(testPath, 0o777))
@@ -203,10 +252,10 @@ func TestLocalRunnerRun(t *testing.T) {
 
 		// Automatic injection of TMPDIR should have no effect
 		// if the command to be run provides its own TMPDIR.
-		runner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), true)
-		response, err := runner.Run(context.Background(), &runner_pb.RunRequest{
-			Arguments:            getEnvCommand,
-			EnvironmentVariables: envMap,
+		localRunner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), true)
+		response, err := localRunner.Run(context.Background(), &runner_pb.RunRequest{
+			Arguments:            runner.NewPlainStringTemplates(getEnvCommand),
+			EnvironmentVariables: newPlainEnvironment(envMap),
 			StdoutPath:           "OverridingTmpdir/stdout",
 			StderrPath:           "OverridingTmpdir/stderr",
 			InputRootDirectory:   "OverridingTmpdir/root",
@@ -247,9 +296,9 @@ func TestLocalRunnerRun(t *testing.T) {
 		} else {
 			exit255Command = []string{"/bin/sh", "-c", "exit 255"}
 		}
-		runner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
-		response, err := runner.Run(context.Background(), &runner_pb.RunRequest{
-			Arguments:          exit255Command,
+		localRunner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
+		response, err := localRunner.Run(context.Background(), &runner_pb.RunRequest{
+			Arguments:          runner.NewPlainStringTemplates(exit255Command),
 			StdoutPath:         "NonZeroExitCode/stdout",
 			StderrPath:         "NonZeroExitCode/stderr",
 			InputRootDirectory: "NonZeroExitCode/root",
@@ -280,9 +329,9 @@ func TestLocalRunnerRun(t *testing.T) {
 		// If the process terminates due to a signal, the name
 		// of the signal should be set as part of the POSIX
 		// resource usage message.
-		runner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
-		response, err := runner.Run(context.Background(), &runner_pb.RunRequest{
-			Arguments:          []string{"/bin/sh", "-c", "kill -s KILL $$"},
+		localRunner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
+		response, err := localRunner.Run(context.Background(), &runner_pb.RunRequest{
+			Arguments:          runner.NewPlainStringTemplates([]string{"/bin/sh", "-c", "kill -s KILL $$"}),
 			StdoutPath:         "SigKill/stdout",
 			StderrPath:         "SigKill/stderr",
 			InputRootDirectory: "SigKill/root",
@@ -315,9 +364,9 @@ func TestLocalRunnerRun(t *testing.T) {
 		// against $PATH need to be performed. If PATH is not
 		// set, the action should fail with a non-retriable
 		// error.
-		runner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
-		_, err := runner.Run(context.Background(), &runner_pb.RunRequest{
-			Arguments:          []string{"nonexistent_command"},
+		localRunner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
+		_, err := localRunner.Run(context.Background(), &runner_pb.RunRequest{
+			Arguments:          runner.NewPlainStringTemplates([]string{"nonexistent_command"}),
 			StdoutPath:         "UnknownCommandWithEmptyPath/stdout",
 			StderrPath:         "UnknownCommandWithEmptyPath/stderr",
 			InputRootDirectory: "UnknownCommandWithEmptyPath/root",
@@ -334,10 +383,10 @@ func TestLocalRunnerRun(t *testing.T) {
 
 		// Even invoking known shell utilities shouldn't be
 		// permitted if PATH points to a nonexistent location.
-		runner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
-		_, err := runner.Run(context.Background(), &runner_pb.RunRequest{
-			Arguments:            []string{"sh", "-c", "exit 123"},
-			EnvironmentVariables: map[string]string{"PATH": "/nonexistent"},
+		localRunner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
+		_, err := localRunner.Run(context.Background(), &runner_pb.RunRequest{
+			Arguments:            runner.NewPlainStringTemplates([]string{"sh", "-c", "exit 123"}),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{"PATH": "/nonexistent"}),
 			StdoutPath:           "UnknownCommandWithBadPath/stdout",
 			StderrPath:           "UnknownCommandWithBadPath/stderr",
 			InputRootDirectory:   "UnknownCommandWithBadPath/root",
@@ -362,10 +411,10 @@ func TestLocalRunnerRun(t *testing.T) {
 		// working directory. Because the search path is
 		// relative, execve() should be called with a relative
 		// path as well.
-		runner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
-		response, err := runner.Run(context.Background(), &runner_pb.RunRequest{
-			Arguments:            []string{"hello.sh"},
-			EnvironmentVariables: map[string]string{"PATH": "subdirectory"},
+		localRunner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
+		response, err := localRunner.Run(context.Background(), &runner_pb.RunRequest{
+			Arguments:            runner.NewPlainStringTemplates([]string{"hello.sh"}),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{"PATH": "subdirectory"}),
 			StdoutPath:           "RelativeSearchPath/stdout",
 			StderrPath:           "RelativeSearchPath/stderr",
 			InputRootDirectory:   "RelativeSearchPath/root",
@@ -393,9 +442,9 @@ func TestLocalRunnerRun(t *testing.T) {
 		// of multiple components, no $PATH lookup is performed.
 		// If the path does not exist, the action should fail
 		// with a non-retriable error.
-		runner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
-		_, err := runner.Run(context.Background(), &runner_pb.RunRequest{
-			Arguments:          []string{"./nonexistent_command"},
+		localRunner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
+		_, err := localRunner.Run(context.Background(), &runner_pb.RunRequest{
+			Arguments:          runner.NewPlainStringTemplates([]string{"./nonexistent_command"}),
 			StdoutPath:         "UnknownCommandRelative/stdout",
 			StderrPath:         "UnknownCommandRelative/stderr",
 			InputRootDirectory: "UnknownCommandRelative/root",
@@ -412,9 +461,9 @@ func TestLocalRunnerRun(t *testing.T) {
 
 		// If argv[0] is an absolute path that does not exist,
 		// we should also return a non-retriable error.
-		runner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
-		_, err := runner.Run(context.Background(), &runner_pb.RunRequest{
-			Arguments:          []string{"/nonexistent_command"},
+		localRunner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
+		_, err := localRunner.Run(context.Background(), &runner_pb.RunRequest{
+			Arguments:          runner.NewPlainStringTemplates([]string{"/nonexistent_command"}),
 			StdoutPath:         "UnknownCommandAbsolute/stdout",
 			StderrPath:         "UnknownCommandAbsolute/stderr",
 			InputRootDirectory: "UnknownCommandAbsolute/root",
@@ -435,9 +484,9 @@ func TestLocalRunnerRun(t *testing.T) {
 		// If argv[0] is a binary that cannot be executed we
 		// should also return a non-retriable error. In this
 		// case it's a JPEG file.
-		runner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
-		_, err := runner.Run(context.Background(), &runner_pb.RunRequest{
-			Arguments:          []string{"./not_a.binary"},
+		localRunner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
+		_, err := localRunner.Run(context.Background(), &runner_pb.RunRequest{
+			Arguments:          runner.NewPlainStringTemplates([]string{"./not_a.binary"}),
 			StdoutPath:         "ExecFormatErrorJPEG/stdout",
 			StderrPath:         "ExecFormatErrorJPEG/stderr",
 			InputRootDirectory: "ExecFormatErrorJPEG/root",
@@ -492,9 +541,9 @@ func TestLocalRunnerRun(t *testing.T) {
 		//
 		// Test this by attempting to run a tiny Mach-O
 		// executable that uses CPU_TYPE_VAX.
-		runner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
-		_, err := runner.Run(context.Background(), &runner_pb.RunRequest{
-			Arguments:          []string{"./not_a.binary"},
+		localRunner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
+		_, err := localRunner.Run(context.Background(), &runner_pb.RunRequest{
+			Arguments:          runner.NewPlainStringTemplates([]string{"./not_a.binary"}),
 			StdoutPath:         "ExecFormatErrorMachOBadArch/stdout",
 			StderrPath:         "ExecFormatErrorMachOBadArch/stderr",
 			InputRootDirectory: "ExecFormatErrorMachOBadArch/root",
@@ -511,9 +560,9 @@ func TestLocalRunnerRun(t *testing.T) {
 
 		// If argv[0] refers to a directory, we should also
 		// return a non-retriable error.
-		runner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
-		_, err := runner.Run(context.Background(), &runner_pb.RunRequest{
-			Arguments:          []string{"/"},
+		localRunner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
+		_, err := localRunner.Run(context.Background(), &runner_pb.RunRequest{
+			Arguments:          runner.NewPlainStringTemplates([]string{"/"}),
 			StdoutPath:         "UnknownCommandDirectory/stdout",
 			StderrPath:         "UnknownCommandDirectory/stderr",
 			InputRootDirectory: "UnknownCommandDirectory/root",
@@ -532,9 +581,9 @@ func TestLocalRunnerRun(t *testing.T) {
 		// privileges. It shouldn't be possible to trick the
 		// runner into opening files outside the build
 		// directory.
-		runner := runner.NewLocalRunner(buildDirectory, &path.EmptyBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
-		_, err := runner.Run(context.Background(), &runner_pb.RunRequest{
-			Arguments:          getEnvCommand,
+		localRunner := runner.NewLocalRunner(buildDirectory, &path.EmptyBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
+		_, err := localRunner.Run(context.Background(), &runner_pb.RunRequest{
+			Arguments:          runner.NewPlainStringTemplates(getEnvCommand),
 			StdoutPath:         "hello/../../../../../../etc/passwd",
 			StderrPath:         "stderr",
 			InputRootDirectory: ".",

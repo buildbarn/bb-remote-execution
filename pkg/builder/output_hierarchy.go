@@ -186,7 +186,6 @@ func (s *uploadOutputsState) uploadOutputDirectoryEntered(d UploadableDirectory,
 		// client did not request it. CompletenessCheckingBlobAccess
 		// depends on it to work efficiently.
 		successfullyUploaded := true
-		treeDigest := s.computeDigest(treeData)
 		treeDigest, err := s.blobUploader.UploadBlob(s.context, s.digestFunction, cas.ByteSliceFileReader(treeData))
 		if err != nil {
 			s.saveError(util.StatusWrapf(err, "Failed to store output directory %#v", dPath.GetUNIXString()))

@@ -13,6 +13,7 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/util"
 
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 )
 
@@ -35,10 +36,10 @@ func (be *filePoolStatsBuildExecutor) Execute(ctx context.Context, filePool pool
 	response := be.BuildExecutor.Execute(ctx, &fp, monitor, digestFunction, request, executionStateUpdates)
 
 	fp.lock.Lock()
-	stats := fp.stats
+	stats := proto.Clone(&fp.stats)
 	fp.lock.Unlock()
 
-	if resourceUsage, err := anypb.New(&stats); err == nil {
+	if resourceUsage, err := anypb.New(stats); err == nil {
 		response.Result.ExecutionMetadata.AuxiliaryMetadata = append(response.Result.ExecutionMetadata.AuxiliaryMetadata, resourceUsage)
 	} else {
 		attachErrorToExecuteResponse(response, util.StatusWrap(err, "Failed to marshal file pool resource usage"))
