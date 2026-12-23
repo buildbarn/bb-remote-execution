@@ -532,6 +532,79 @@ func TestWinFSPFileSystemWrite(t *testing.T) {
 	})
 }
 
+func TestWinFSPFileSystemReadWriteSymlink(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
+	symlink := mock.NewMockVirtualLeaf(ctrl)
+
+	fs := winfsp.NewFileSystem(rootDirectory, false)
+	ref := &ffi.FileSystemRef{}
+
+	expectLookup := func() {
+		rootDirectory.EXPECT().VirtualLookup(
+			gomock.Any(),
+			path.MustNewComponent("symlink.txt"),
+			winfsp.AttributesMaskForWinFSPAttr,
+			gomock.Any(),
+		).DoAndReturn(func(ctx context.Context, name path.Component, requested virtual.AttributesMask, out *virtual.Attributes) (virtual.DirectoryChild, virtual.Status) {
+			out.SetFileType(filesystem.FileTypeSymlink)
+			out.SetInodeNumber(900)
+			out.SetPermissions(virtual.PermissionsRead | virtual.PermissionsWrite | virtual.PermissionsExecute)
+			out.SetLinkCount(1)
+			return virtual.DirectoryChild{}.FromLeaf(symlink), virtual.StatusOK
+		})
+	}
+
+	// None of these should lead to any calls against the symlink, as
+	// VirtualRead() and VirtualWrite() panic for symlinks.
+	requireReadWriteDenied := func(t *testing.T, createOptions uint32) {
+		var info ffi.FSP_FSCTL_FILE_INFO
+		handle, err := fs.Open(
+			ref,
+			"\\symlink.txt",
+			dispositionToOptions(windows.FILE_OPEN)|windows.FILE_OPEN_REPARSE_POINT|createOptions,
+			windows.FILE_READ_DATA|windows.FILE_WRITE_DATA,
+			&info,
+		)
+		require.NoError(t, err)
+		defer fs.Close(ref, handle)
+		require.NotZero(t, info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT)
+
+		n, err := fs.Read(ref, handle, make([]byte, 16), 0)
+		require.Equal(t, windows.STATUS_ACCESS_DENIED, err)
+		require.Zero(t, n)
+
+		for _, writeToEndOfFile := range []bool{false, true} {
+			n, err = fs.Write(ref, handle, []byte("Hello"), 0, writeToEndOfFile, false, &info)
+			require.Equal(t, windows.STATUS_ACCESS_DENIED, err)
+			require.Zero(t, n)
+		}
+	}
+
+	t.Run("OpenedAsFile", func(t *testing.T) {
+		rootDirectory.EXPECT().VirtualOpenChild(
+			gomock.Any(),
+			path.MustNewComponent("symlink.txt"),
+			virtual.ShareMaskRead|virtual.ShareMaskWrite,
+			nil,
+			&virtual.OpenExistingOptions{},
+			winfsp.AttributesMaskForWinFSPAttr,
+			gomock.Any(),
+		).Return(nil, virtual.AttributesMask(0), virtual.ChangeInfo{}, virtual.StatusErrSymlink)
+		expectLookup()
+
+		requireReadWriteDenied(t, 0)
+	})
+
+	t.Run("OpenedAsDirectory", func(t *testing.T) {
+		// Symlinks may also be opened with FILE_DIRECTORY_FILE, as
+		// we can't tell whether they point to a directory.
+		expectLookup()
+
+		requireReadWriteDenied(t, windows.FILE_DIRECTORY_FILE)
+	})
+}
+
 func TestWinFSPFileSystemReadDirectoryOffset(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
