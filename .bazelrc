@@ -6,3 +6,9 @@ common --host_platform=@com_github_buildbarn_bb_storage//tools/platforms:host
 
 # Required to make protobuf compile on Windows
 common:windows --host_cxxopt=/std:c++17 --define=protobuf_allow_msvc=true
+
+# Sign pushed container images and attest their SBOMs using keyless
+# cosign signing. Only works in GitHub Actions jobs that may request an
+# OIDC identity token ('id-token: write').
+common:sign --@rules_img//img/settings:sign=enabled
+common:sign --@rules_img//img/settings:sign_setting=@com_github_buildbarn_bb_storage//tools:cosign_keyless

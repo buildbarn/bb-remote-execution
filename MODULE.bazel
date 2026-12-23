@@ -15,6 +15,8 @@ bazel_dep(name = "rules_go", version = "0.65.0")
 bazel_dep(name = "rules_jsonnet", version = "0.7.2")
 bazel_dep(name = "toolchains_llvm", version = "1.13.0")
 
+bazel_dep(name = "rules_img", version = "0.3.28", dev_dependency = True)
+
 git_override(
     module_name = "bazel_remote_apis",
     commit = "e0c0554bfc8a37abf336c3e78070684367738e1d",
@@ -23,7 +25,7 @@ git_override(
 
 git_override(
     module_name = "com_github_buildbarn_bb_storage",
-    commit = "c372524a001a93da478ac546b39c5fd12576f55a",
+    commit = "9480ab9f7bd16e088b221ce1e2906294c9c7bf9d",
     remote = "https://github.com/buildbarn/bb-storage.git",
 )
 
