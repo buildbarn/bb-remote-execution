@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual"
+	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	path "github.com/buildbarn/bb-storage/pkg/filesystem/path"
 
 	"golang.org/x/sys/windows"
@@ -23,6 +24,7 @@ type openedNode struct {
 	name      path.Component
 	parent    virtual.Directory
 	node      virtual.DirectoryChild
+	fileType  filesystem.FileType
 	shareMask virtual.ShareMask
 }
 
@@ -67,6 +69,21 @@ func (ofp *openedNodesPool) nodeForLeafHandle(handle uintptr) (virtual.Leaf, err
 	return leaf, nil
 }
 
+func (ofp *openedNodesPool) regularFileForHandle(handle uintptr) (virtual.Leaf, error) {
+	openNode, err := ofp.trackedNodeForHandle(handle)
+	if err != nil {
+		return nil, err
+	}
+	_, leaf := openNode.node.GetPair()
+	if leaf == nil {
+		return nil, windows.STATUS_FILE_IS_A_DIRECTORY
+	}
+	if openNode.fileType != filesystem.FileTypeRegularFile {
+		return nil, windows.STATUS_ACCESS_DENIED
+	}
+	return leaf, nil
+}
+
 func (ofp *openedNodesPool) trackedNodeForHandle(handle uintptr) (*openedNode, error) {
 	ofp.nodeLock.Lock()
 	defer ofp.nodeLock.Unlock()
@@ -77,7 +94,7 @@ func (ofp *openedNodesPool) trackedNodeForHandle(handle uintptr) (*openedNode, e
 	return node, nil
 }
 
-func (ofp *openedNodesPool) createHandle(parent virtual.Directory, name path.Component, node virtual.DirectoryChild, shareMask virtual.ShareMask) uintptr {
+func (ofp *openedNodesPool) createHandle(parent virtual.Directory, name path.Component, node virtual.DirectoryChild, fileType filesystem.FileType, shareMask virtual.ShareMask) uintptr {
 	ofp.nodeLock.Lock()
 	defer ofp.nodeLock.Unlock()
 	handle := ofp.nextHandle
@@ -86,6 +103,7 @@ func (ofp *openedNodesPool) createHandle(parent virtual.Directory, name path.Com
 		parent:    parent,
 		name:      name,
 		node:      node,
+		fileType:  fileType,
 		shareMask: shareMask,
 	}
 	return handle

@@ -506,6 +506,71 @@ func TestWinFSPFileSystemGetSecurityByNameIntegration(t *testing.T) {
 	})
 }
 
+func TestWinFSPFileSystemReadWriteSymlinkIntegration(t *testing.T) {
+	program.RunLocal(context.Background(), func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
+		vfsPath, bd := createWinFSPMountForTest(t, dependenciesGroup, false)
+		defer bd.Close()
+
+		require.NoError(t, os.WriteFile(filepath.Join(vfsPath, "symlink_target.txt"), []byte("Hello"), 0o644))
+		testSymlink := filepath.Join(vfsPath, "test_symlink.txt")
+		require.NoError(t, os.Symlink("symlink_target.txt", testSymlink))
+
+		// Open the symlink itself, as opposed to its target.
+		openSymlink := func(t *testing.T, access uint32) windows.Handle {
+			name, err := windows.UTF16PtrFromString(testSymlink)
+			require.NoError(t, err)
+			handle, err := windows.CreateFile(
+				name,
+				access,
+				windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+				nil,
+				windows.OPEN_EXISTING,
+				windows.FILE_FLAG_OPEN_REPARSE_POINT,
+				0,
+			)
+			require.NoError(t, err)
+			return handle
+		}
+
+		t.Run("Read", func(t *testing.T) {
+			handle := openSymlink(t, windows.GENERIC_READ)
+			defer windows.CloseHandle(handle)
+
+			var n uint32
+			err := windows.ReadFile(handle, make([]byte, 16), &n, nil)
+			require.Equal(t, windows.ERROR_ACCESS_DENIED, err)
+			require.Zero(t, n)
+		})
+
+		t.Run("Write", func(t *testing.T) {
+			handle := openSymlink(t, windows.GENERIC_WRITE)
+			defer windows.CloseHandle(handle)
+
+			var n uint32
+			err := windows.WriteFile(handle, []byte("Goodbye"), &n, nil)
+			require.Equal(t, windows.ERROR_ACCESS_DENIED, err)
+			require.Zero(t, n)
+		})
+
+		t.Run("Append", func(t *testing.T) {
+			handle := openSymlink(t, windows.FILE_APPEND_DATA|windows.SYNCHRONIZE)
+			defer windows.CloseHandle(handle)
+
+			var n uint32
+			err := windows.WriteFile(handle, []byte("Goodbye"), &n, nil)
+			require.Equal(t, windows.ERROR_ACCESS_DENIED, err)
+			require.Zero(t, n)
+		})
+
+		// The target should still be accessible through the symlink.
+		data, err := os.ReadFile(testSymlink)
+		require.NoError(t, err)
+		require.Equal(t, []byte("Hello"), data)
+
+		return nil
+	})
+}
+
 func TestWinFSPFileSystemCasePreserving(t *testing.T) {
 	program.RunLocal(context.Background(), func(ctx context.Context, siblingsGroup, dependenciesGroup program.Group) error {
 		vfsPath, bd := createWinFSPMountForTest(t, dependenciesGroup, false)

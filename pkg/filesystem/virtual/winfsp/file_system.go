@@ -651,7 +651,7 @@ func (fs *FileSystem) createHandle(ctx context.Context, name string, createOptio
 		component = *leafName
 	}
 
-	handle := fs.openFiles.createHandle(parent, component, node, shareMask)
+	handle := fs.openFiles.createHandle(parent, component, node, attributes.GetFileType(), shareMask)
 	toWinFSPFileInfo(&attributes, info)
 	return handle, nil
 }
@@ -847,7 +847,7 @@ func (fs *FileSystem) Read(ref *ffi.FileSystemRef, handle uintptr, buffer []byte
 		return 0, err
 	}
 
-	file, err := fs.openFiles.nodeForLeafHandle(handle)
+	file, err := fs.openFiles.regularFileForHandle(handle)
 	if err != nil {
 		return 0, err
 	}
@@ -868,7 +868,7 @@ func (fs *FileSystem) Write(ref *ffi.FileSystemRef, handle uintptr, buf []byte, 
 		return 0, err
 	}
 
-	file, err := fs.openFiles.nodeForLeafHandle(handle)
+	file, err := fs.openFiles.regularFileForHandle(handle)
 	if err != nil {
 		return 0, err
 	}
