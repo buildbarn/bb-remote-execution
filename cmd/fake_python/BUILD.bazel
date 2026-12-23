@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 
 go_library(
     name = "fake_python_lib",
@@ -11,4 +11,11 @@ go_binary(
     name = "fake_python",
     embed = [":fake_python_lib"],
     visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "fake_python_test",
+    srcs = ["main_test.go"],
+    embed = [":fake_python_lib"],
+    deps = ["@com_github_stretchr_testify//require"],
 )
