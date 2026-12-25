@@ -72,9 +72,9 @@ func main() {
 			configuration.SetTmpdirEnvironmentVariable,
 		)
 
-		// Write test.xml for Bazel tests that don't produce one, so
-		// that Bazel doesn't need a second action to generate it.
-		r = runner.NewTestXMLGeneratingRunner(r, buildDirectory, clock.SystemClock)
+		if configuration.GenerateBazelTestXml {
+			r = runner.NewTestXMLGeneratingRunner(r, buildDirectory, clock.SystemClock)
+		}
 
 		// Let bb_runner replace temporary directories with symbolic
 		// links pointing to the temporary directory set up by
