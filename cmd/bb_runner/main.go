@@ -13,6 +13,7 @@ import (
 	runner_pb "github.com/buildbarn/bb-remote-execution/pkg/proto/runner"
 	"github.com/buildbarn/bb-remote-execution/pkg/proto/tmp_installer"
 	"github.com/buildbarn/bb-remote-execution/pkg/runner"
+	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 	"github.com/buildbarn/bb-storage/pkg/global"
@@ -70,6 +71,10 @@ func main() {
 			commandCreator,
 			configuration.SetTmpdirEnvironmentVariable,
 		)
+
+		// Write test.xml for Bazel tests that don't produce one, so
+		// that Bazel doesn't need a second action to generate it.
+		r = runner.NewTestXMLGeneratingRunner(r, buildDirectory, clock.SystemClock)
 
 		// Let bb_runner replace temporary directories with symbolic
 		// links pointing to the temporary directory set up by
