@@ -78,15 +78,15 @@ func newBuildDirectory(t *testing.T) string {
 }
 
 func testRunRequest(environment map[string]string) *runner_pb.RunRequest {
-	env := map[string]string{
-		"TEST_BINARY":     "pkg/hello_test",
-		"XML_OUTPUT_FILE": "bazel-out/k8-fastbuild/testlogs/pkg/hello_test/test.xml",
+	env := map[string]*runner_pb.StringTemplate{
+		"TEST_BINARY":     runner.NewPlainStringTemplate("pkg/hello_test"),
+		"XML_OUTPUT_FILE": runner.NewPlainStringTemplate("bazel-out/k8-fastbuild/testlogs/pkg/hello_test/test.xml"),
 	}
 	for name, value := range environment {
-		env[name] = value
+		env[name] = runner.NewPlainStringTemplate(value)
 	}
 	return &runner_pb.RunRequest{
-		Arguments:            []string{"external/bazel_tools/tools/test/test-setup.sh", "pkg/hello_test"},
+		Arguments:            runner.NewPlainStringTemplates([]string{"external/bazel_tools/tools/test/test-setup.sh", "pkg/hello_test"}),
 		EnvironmentVariables: env,
 		StdoutPath:           "stdout",
 		StderrPath:           "stderr",
@@ -109,6 +109,23 @@ func TestTestXMLGeneratingRunner(t *testing.T) {
 		response, err := newTestXMLGeneratingRunner(t, base, time.Second).Run(ctx, request)
 		require.NoError(t, err)
 		require.Equal(t, int64(0), response.ExitCode)
+		require.NoFileExists(t, xmlPath(buildDirectory))
+	})
+
+	t.Run("TemplatedXMLOutputFile", func(t *testing.T) {
+		buildDirectory := newBuildDirectory(t)
+		base := &fakeTestRunner{buildDirectory: buildDirectory, stdout: "hello\n"}
+		request := testRunRequest(nil)
+		request.EnvironmentVariables["XML_OUTPUT_FILE"].Parts = []*runner_pb.StringTemplate_Part{{
+			Directive: &runner_pb.StringTemplate_Part_BuildDirectoryAbsolutePath{
+				BuildDirectoryAbsolutePath: &emptypb.Empty{},
+			},
+		}}
+
+		response, err := newTestXMLGeneratingRunner(t, base, time.Second).Run(ctx, request)
+		require.NoError(t, err)
+		require.Equal(t, int64(0), response.ExitCode)
+		require.Equal(t, 1, base.calls)
 		require.NoFileExists(t, xmlPath(buildDirectory))
 	})
 

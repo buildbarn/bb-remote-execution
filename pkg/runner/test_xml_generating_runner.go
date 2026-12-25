@@ -58,9 +58,9 @@ func (r *testXMLGeneratingRunner) Run(ctx context.Context, request *runner_pb.Ru
 	// Bazel sets both variables on every test action, and the
 	// generator needs TEST_BINARY to name the test case.
 	environment := request.EnvironmentVariables
-	xmlOutputFile, hasXMLOutputFile := environment["XML_OUTPUT_FILE"]
-	testBinary, hasTestBinary := environment["TEST_BINARY"]
-	if !hasXMLOutputFile || !hasTestBinary {
+	xmlOutputFile, xmlOutputFileIsPlain := GetPlainString(environment["XML_OUTPUT_FILE"])
+	testBinary, testBinaryIsPlain := GetPlainString(environment["TEST_BINARY"])
+	if !xmlOutputFileIsPlain || !testBinaryIsPlain || xmlOutputFile == "" || testBinary == "" {
 		return r.base.Run(ctx, request)
 	}
 
@@ -115,14 +115,19 @@ func (r *testXMLGeneratingRunner) openBuildDirectoryFile(p string) (filesystem.F
 func (r *testXMLGeneratingRunner) generate(request *runner_pb.RunRequest, xmlOutputFile, testBinary string, exitCode int64, duration time.Duration) error {
 	testName := strings.TrimPrefix(testBinary, "./")
 	testName = strings.TrimPrefix(testName, "../")
-	if totalShards, ok := request.EnvironmentVariables["TEST_TOTAL_SHARDS"]; ok {
+	if totalShardsTemplate, ok := request.EnvironmentVariables["TEST_TOTAL_SHARDS"]; ok {
+		totalShards, ok := GetPlainString(totalShardsTemplate)
+		if !ok {
+			return status.Error(codes.InvalidArgument, "TEST_TOTAL_SHARDS must be a plain string")
+		}
 		total, err := strconv.ParseInt(totalShards, 10, 64)
 		if err != nil {
 			return status.Errorf(codes.InvalidArgument, "Invalid TEST_TOTAL_SHARDS %#v", totalShards)
 		}
 		if total != 0 {
-			index, err := strconv.ParseInt(request.EnvironmentVariables["TEST_SHARD_INDEX"], 10, 64)
-			if err != nil {
+			shardIndex, plain := GetPlainString(request.EnvironmentVariables["TEST_SHARD_INDEX"])
+			index, err := strconv.ParseInt(shardIndex, 10, 64)
+			if !plain || err != nil {
 				return status.Error(codes.InvalidArgument, "Invalid TEST_SHARD_INDEX")
 			}
 			testName += "_shard_" + strconv.FormatInt(index+1, 10) + "/" + totalShards
