@@ -135,4 +135,9 @@ message ApplicationConfiguration {
   // https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/exec/local/XcodeLocalEnvProvider.java
   // https://www.smileykeith.com/2021/03/08/locking-xcode-in-bazel/
   map<string, string> apple_xcode_developer_directories = 14;
+
+  // Generate test.xml for Bazel tests that leave XML_OUTPUT_FILE missing,
+  // allowing Bazel to skip its separate XML generation action. Defaults
+  // to false.
+  bool generate_bazel_test_xml = 15;
 }
