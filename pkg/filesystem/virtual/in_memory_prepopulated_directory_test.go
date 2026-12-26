@@ -489,7 +489,7 @@ func TestInMemoryPrepopulatedDirectoryFilterChildren(t *testing.T) {
 	// In the initial state, InMemoryPrepopulatedDirectory will have
 	// an EmptyInitialContentsFetcher associated with it.
 	childFilter1 := mock.NewMockChildFilter(ctrl)
-	childFilter1.EXPECT().Call(virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher), gomock.Any()).Return(true)
+	childFilter1.EXPECT().Call((*path.Trace)(nil), virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher), gomock.Any()).Return(true)
 	require.NoError(t, d.FilterChildren(childFilter1.Call))
 
 	// After attempting to access the directory's contents, the
@@ -518,27 +518,27 @@ func TestInMemoryPrepopulatedDirectoryFilterChildren(t *testing.T) {
 	}, false))
 
 	childFilter3 := mock.NewMockChildFilter(ctrl)
-	childFilter3.EXPECT().Call(virtual.InitialChild{}.FromDirectory(directory1), gomock.Any()).
-		DoAndReturn(func(initialChild virtual.InitialChild, remove func() error) bool {
+	childFilter3.EXPECT().Call((*path.Trace)(nil).Append(path.MustNewComponent("directory1")), virtual.InitialChild{}.FromDirectory(directory1), gomock.Any()).
+		DoAndReturn(func(directoryPath *path.Trace, initialChild virtual.InitialChild, remove func() error) bool {
 			require.NoError(t, remove())
 			return true
 		})
-	childFilter3.EXPECT().Call(virtual.InitialChild{}.FromDirectory(directory2), gomock.Any()).Return(true)
-	childFilter3.EXPECT().Call(virtual.InitialChild{}.FromLeaf(leaf1), gomock.Any()).
-		DoAndReturn(func(initialChild virtual.InitialChild, remove func() error) bool {
+	childFilter3.EXPECT().Call((*path.Trace)(nil).Append(path.MustNewComponent("directory2")), virtual.InitialChild{}.FromDirectory(directory2), gomock.Any()).Return(true)
+	childFilter3.EXPECT().Call((*path.Trace)(nil), virtual.InitialChild{}.FromLeaf(leaf1), gomock.Any()).
+		DoAndReturn(func(directoryPath *path.Trace, initialChild virtual.InitialChild, remove func() error) bool {
 			leaf1.EXPECT().Unlink()
 			dHandle.EXPECT().NotifyRemoval(path.MustNewComponent("leaf1"))
 			require.NoError(t, remove())
 			return true
 		})
-	childFilter3.EXPECT().Call(virtual.InitialChild{}.FromLeaf(leaf2), gomock.Any()).Return(true)
+	childFilter3.EXPECT().Call((*path.Trace)(nil), virtual.InitialChild{}.FromLeaf(leaf2), gomock.Any()).Return(true)
 	require.NoError(t, d.FilterChildren(childFilter3.Call))
 
 	// Another call to FilterChildren() should only report the
 	// children that were not removed previously.
 	childFilter4 := mock.NewMockChildFilter(ctrl)
-	childFilter4.EXPECT().Call(virtual.InitialChild{}.FromDirectory(directory2), gomock.Any()).Return(true)
-	childFilter4.EXPECT().Call(virtual.InitialChild{}.FromLeaf(leaf2), gomock.Any()).Return(true)
+	childFilter4.EXPECT().Call((*path.Trace)(nil).Append(path.MustNewComponent("directory2")), virtual.InitialChild{}.FromDirectory(directory2), gomock.Any()).Return(true)
+	childFilter4.EXPECT().Call((*path.Trace)(nil), virtual.InitialChild{}.FromLeaf(leaf2), gomock.Any()).Return(true)
 	require.NoError(t, d.FilterChildren(childFilter4.Call))
 }
 

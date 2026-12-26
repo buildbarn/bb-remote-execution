@@ -20,9 +20,13 @@ type ChildRemover func() error
 // of the directory. This callback may be invoked synchronously or
 // asynchronously, potentially after FilterChildren() has completed.
 //
+// The path of the directory whose contents are altered by the removal
+// callback is provided as well, relative to the directory on which
+// FilterChildren() is called. For files this is the parent directory.
+//
 // The boolean return value of this function signals whether traversal
 // should continue. When false, traversal will stop immediately.
-type ChildFilter func(node InitialChild, remove ChildRemover) bool
+type ChildFilter func(directoryPath *path.Trace, node InitialChild, remove ChildRemover) bool
 
 // DirectoryPrepopulatedDirEntry contains information about a directory
 // node that is stored in a PrepopulatedDirectory.

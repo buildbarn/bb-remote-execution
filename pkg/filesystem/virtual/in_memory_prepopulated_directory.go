@@ -618,14 +618,14 @@ func (i *inMemoryPrepopulatedDirectory) CreateAndEnterPrepopulatedDirectory(name
 	return child, nil
 }
 
-func (i *inMemoryPrepopulatedDirectory) filterChildrenRecursive(childFilter ChildFilter) bool {
+func (i *inMemoryPrepopulatedDirectory) filterChildrenRecursive(directoryPath *path.Trace, childFilter ChildFilter) bool {
 	i.lock.Lock()
 	if initialContentsFetcher := i.initialContentsFetcher; initialContentsFetcher != nil {
 		// Directory is not initialized. There is no need to
 		// instantiate it. Simply provide the
 		// InitialContentsFetcher to the callback.
 		i.lock.Unlock()
-		return childFilter(InitialChild{}.FromDirectory(initialContentsFetcher), func() error {
+		return childFilter(directoryPath, InitialChild{}.FromDirectory(initialContentsFetcher), func() error {
 			return i.RemoveAllChildren(false)
 		})
 	}
@@ -636,11 +636,18 @@ func (i *inMemoryPrepopulatedDirectory) filterChildrenRecursive(childFilter Chil
 		leaf LinkableLeaf
 	}
 	directoriesCount, leavesCount := i.contents.getDirectoriesAndLeavesCount(i.subtree.filesystem.hiddenFilesMatcher)
-	directories := make([]*inMemoryPrepopulatedDirectory, 0, directoriesCount)
+	type directoryInfo struct {
+		name      path.Component
+		directory *inMemoryPrepopulatedDirectory
+	}
+	directories := make([]directoryInfo, 0, directoriesCount)
 	leaves := make([]leafInfo, 0, leavesCount)
 	for entry := i.contents.entriesList.next; entry != &i.contents.entriesList; entry = entry.next {
 		if directory, leaf := entry.child.GetPair(); directory != nil {
-			directories = append(directories, directory)
+			directories = append(directories, directoryInfo{
+				name:      entry.name,
+				directory: directory,
+			})
 		} else {
 			leaves = append(leaves, leafInfo{
 				name: entry.name,
@@ -653,14 +660,14 @@ func (i *inMemoryPrepopulatedDirectory) filterChildrenRecursive(childFilter Chil
 	// Invoke the callback for all children.
 	for _, child := range leaves {
 		name := child.name
-		if !childFilter(InitialChild{}.FromLeaf(child.leaf), func() error {
+		if !childFilter(directoryPath, InitialChild{}.FromLeaf(child.leaf), func() error {
 			return i.Remove(name)
 		}) {
 			return false
 		}
 	}
 	for _, child := range directories {
-		if !child.filterChildrenRecursive(childFilter) {
+		if !child.directory.filterChildrenRecursive(directoryPath.Append(child.name), childFilter) {
 			return false
 		}
 	}
@@ -668,7 +675,7 @@ func (i *inMemoryPrepopulatedDirectory) filterChildrenRecursive(childFilter Chil
 }
 
 func (i *inMemoryPrepopulatedDirectory) FilterChildren(childFilter ChildFilter) error {
-	i.filterChildrenRecursive(childFilter)
+	i.filterChildrenRecursive(nil, childFilter)
 	return nil
 }
 
