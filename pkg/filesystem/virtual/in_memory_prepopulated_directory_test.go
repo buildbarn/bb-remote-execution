@@ -576,6 +576,42 @@ func TestInMemoryPrepopulatedDirectoryCaseInsensitive(t *testing.T) {
 		require.NotNil(t, childDirectory)
 		require.Nil(t, childLeaf)
 	})
+
+	t.Run("CreateChildrenCollision", func(t *testing.T) {
+		// Existing children should be left in place, even if
+		// overwriting is enabled.
+		require.Equal(t, syscall.EEXIST, d.CreateChildren(map[path.Component]virtual.InitialChild{
+			path.MustNewComponent("MyFile"): virtual.InitialChild{}.FromLeaf(mock.NewMockLinkableLeaf(ctrl)),
+			path.MustNewComponent("myfile"): virtual.InitialChild{}.FromLeaf(mock.NewMockLinkableLeaf(ctrl)),
+		}, true))
+
+		child, err := d.LookupChild(path.MustNewComponent("MyFile"))
+		require.NoError(t, err)
+		require.Equal(t, virtual.PrepopulatedDirectoryChild{}.FromLeaf(leaf), child)
+	})
+
+	t.Run("InitialContentsCollision", func(t *testing.T) {
+		inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+		initialContentsFetcher := mock.NewMockInitialContentsFetcher(ctrl)
+		require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
+			path.MustNewComponent("Subdir"): virtual.InitialChild{}.FromDirectory(initialContentsFetcher),
+		}, false))
+		child, err := d.LookupChild(path.MustNewComponent("Subdir"))
+		require.NoError(t, err)
+		childDirectory, _ := child.GetPair()
+
+		leaf1 := mock.NewMockLinkableLeaf(ctrl)
+		leaf2 := mock.NewMockLinkableLeaf(ctrl)
+		initialContentsFetcher.EXPECT().FetchContents(gomock.Any()).Return(map[path.Component]virtual.InitialChild{
+			path.MustNewComponent("Foo"): virtual.InitialChild{}.FromLeaf(leaf1),
+			path.MustNewComponent("foo"): virtual.InitialChild{}.FromLeaf(leaf2),
+		}, nil)
+		leaf1.EXPECT().Unlink()
+		leaf2.EXPECT().Unlink()
+
+		_, err = childDirectory.ReadDir()
+		require.Equal(t, syscall.EEXIST, err)
+	})
 }
 
 func TestInMemoryPrepopulatedDirectoryVirtualOpenChildFileExists(t *testing.T) {
