@@ -141,7 +141,15 @@ func (d *virtualBuildDirectory) MergeDirectoryContents(ctx context.Context, erro
 	if err != nil {
 		return err
 	}
-	return d.CreateChildren(children, false)
+	if err := d.CreateChildren(children, false); err != nil {
+		for _, child := range children {
+			if _, leaf := child.GetPair(); leaf != nil {
+				leaf.Unlink()
+			}
+		}
+		return err
+	}
+	return nil
 }
 
 func (d *virtualBuildDirectory) UploadFile(ctx context.Context, name path.Component, digestFunction digest.Function, writableFileUploadDelay <-chan struct{}) (digest.Digest, error) {
