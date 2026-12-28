@@ -265,7 +265,7 @@ func main() {
 					handleAllocator,
 					initialContentsSorter,
 					hiddenFilesPattern,
-					clock.SystemClock,
+					fileTimestampClock,
 					normalizer,
 					defaultAttributesSetter,
 					virtual.NoNamedAttributesFactory,

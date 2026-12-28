@@ -41,6 +41,13 @@ type virtualBuildDirectory struct {
 // input root explicitly, it calls PrepopulatedDirectory.CreateChildren
 // to add special file and directory nodes whose contents are read on
 // demand.
+//
+// Files and directories that are instantiated lazily from the input
+// root do not report a modification time until they are modified,
+// unless the default attributes setter provides one for directories.
+// This causes the mount's default time to be used. As the input root is
+// merged into an existing directory using CreateChildren(), that
+// directory reports the time at which this happened.
 func NewVirtualBuildDirectory(directory virtual.PrepopulatedDirectory, directoryFetcher re_cas.DirectoryFetcher, readInfo cas.ReadInfo, blobUploader re_cas.BlobUploader, symlinkFactory virtual.SymlinkFactory, characterDeviceFactory virtual.CharacterDeviceFactory, handleAllocator virtual.StatefulHandleAllocator, defaultAttributesSetter virtual.DefaultAttributesSetter, clock clock.Clock) BuildDirectory {
 	return &virtualBuildDirectory{
 		PrepopulatedDirectory: directory,

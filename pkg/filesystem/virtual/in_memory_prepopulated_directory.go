@@ -71,9 +71,6 @@ func (s *inMemorySubtree) createNewDirectory(initialContentsFetcher InitialConte
 		NamedAttributes:        s.namedAttributesFactory.NewNamedAttributes(),
 		subtree:                s,
 		initialContentsFetcher: initialContentsFetcher,
-		contents: inMemoryDirectoryContents{
-			lastDataModificationTime: s.filesystem.clock.Now(),
-		},
 	}
 	d.handle = s.filesystem.statefulHandleAllocator.New().AsStatefulDirectory(d)
 	return d
@@ -101,6 +98,13 @@ type inMemoryDirectoryEntry struct {
 // and a list. The latter is needed for readdir() to behave
 // deterministically. The isDeleted flag may be set when empty and no
 // new children may be added.
+//
+// The modification time is the zero time until the directory is
+// modified or its modification time is set, or the time at which the
+// directory was created through VirtualMkdir() or as a named attribute
+// directory. While it is zero, no time is reported, except for one that
+// is provided by the default attributes setter. Loading the initial
+// contents of the directory is not considered to be a modification.
 type inMemoryDirectoryContents struct {
 	entriesMap               map[NormalizedComponent]*inMemoryDirectoryEntry
 	entriesList              inMemoryDirectoryEntry
@@ -116,8 +120,9 @@ func (c *inMemoryDirectoryContents) initialize() {
 	c.entriesList.next = &c.entriesList
 }
 
-// attach an existing directory or leaf to the directory contents.
-func (c *inMemoryDirectoryContents) attach(subtree *inMemorySubtree, name path.Component, normalizedName NormalizedComponent, child inMemoryDirectoryChild) {
+// link an existing directory or leaf into the directory contents,
+// without updating the directory's modification time.
+func (c *inMemoryDirectoryContents) link(name path.Component, normalizedName NormalizedComponent, child inMemoryDirectoryChild) {
 	if err := c.mayAttach(normalizedName); err != 0 {
 		panic(fmt.Sprintf("Directory %#v may not be attached: %s", name, err))
 	}
@@ -133,6 +138,12 @@ func (c *inMemoryDirectoryContents) attach(subtree *inMemorySubtree, name path.C
 	c.entriesMap[normalizedName] = entry
 	entry.previous.next = entry
 	entry.next.previous = entry
+	c.changeID++
+}
+
+// attach an existing directory or leaf to the directory contents.
+func (c *inMemoryDirectoryContents) attach(subtree *inMemorySubtree, name path.Component, normalizedName NormalizedComponent, child inMemoryDirectoryChild) {
+	c.link(name, normalizedName, child)
 	c.touch(subtree)
 }
 
@@ -154,6 +165,7 @@ func (c *inMemoryDirectoryContents) detach(subtree *inMemorySubtree, entry *inMe
 	entry.next.previous = entry.previous
 	entry.previous = nil
 	entry.next = nil
+	c.changeID++
 	c.touch(subtree)
 }
 
@@ -178,7 +190,6 @@ func (c *inMemoryDirectoryContents) virtualMayAttach(name NormalizedComponent) S
 }
 
 func (c *inMemoryDirectoryContents) touch(subtree *inMemorySubtree) {
-	c.changeID++
 	c.lastDataModificationTime = subtree.filesystem.clock.Now()
 }
 
@@ -191,6 +202,8 @@ func (c *inMemoryDirectoryContents) isDeletable(hiddenFilesMatcher StringMatcher
 	return true
 }
 
+// createChildren adds a set of initial children to the directory
+// contents, without updating the directory's modification time.
 func (c *inMemoryDirectoryContents) createChildren(subtree *inMemorySubtree, children map[path.Component]InitialChild) {
 	// Either sort or shuffle the children before inserting them
 	// into the directory. This either makes VirtualReadDir() behave
@@ -204,9 +217,9 @@ func (c *inMemoryDirectoryContents) createChildren(subtree *inMemorySubtree, chi
 	for _, name := range namesList {
 		normalizedName := subtree.filesystem.normalizer.Normalize(name)
 		if directory, leaf := children[name].GetPair(); directory != nil {
-			c.attachNewDirectory(subtree, name, normalizedName, directory)
+			c.link(name, normalizedName, inMemoryDirectoryChild{}.FromDirectory(subtree.createNewDirectory(directory)))
 		} else {
-			c.attach(subtree, name, normalizedName, inMemoryDirectoryChild{}.FromLeaf(leaf))
+			c.link(name, normalizedName, inMemoryDirectoryChild{}.FromLeaf(leaf))
 		}
 	}
 }
@@ -577,7 +590,10 @@ func (i *inMemoryPrepopulatedDirectory) CreateChildren(children map[path.Compone
 		}
 	}
 
-	contents.createChildren(i.subtree, children)
+	if len(children) > 0 {
+		contents.createChildren(i.subtree, children)
+		contents.touch(i.subtree)
+	}
 	i.lock.Unlock()
 
 	i.postRemoveChildren(overwrittenEntries)
@@ -766,7 +782,9 @@ func (i *inMemoryPrepopulatedDirectory) virtualGetAttributesUnlocked(requested A
 
 func (i *inMemoryPrepopulatedDirectory) virtualGetAttributesLocked(requested AttributesMask, attributes *Attributes) {
 	attributes.SetChangeID(i.contents.changeID)
-	attributes.SetLastDataModificationTime(i.contents.lastDataModificationTime)
+	if !i.contents.lastDataModificationTime.IsZero() {
+		attributes.SetLastDataModificationTime(i.contents.lastDataModificationTime)
+	}
 }
 
 func (i *inMemoryPrepopulatedDirectory) VirtualApply(data any) bool {
@@ -871,6 +889,10 @@ func (i *inMemoryPrepopulatedDirectory) VirtualMkdir(ctx context.Context, name p
 
 	// Even though the child directory is not locked explicitly, the
 	// following is safe, as the directory has not been returned yet.
+	// Unlike directories created through the PrepopulatedDirectory
+	// API, directories created through mkdir() report the time at
+	// which they were created.
+	child.contents.lastDataModificationTime = contents.lastDataModificationTime
 	child.virtualGetAttributesUnlocked(requested, out)
 	child.virtualGetAttributesLocked(requested, out)
 	return child, ChangeInfo{
@@ -1136,6 +1158,19 @@ func (i *inMemoryPrepopulatedDirectory) VirtualSetAttributes(ctx context.Context
 	}
 	if _, ok := in.GetOwnerGroupID(); ok {
 		return StatusErrPerm
+	}
+	if lastDataModificationTime, ok := in.GetLastDataModificationTime(); ok {
+		i.lock.Lock()
+		// A zero time indicates that the current time should
+		// be used (e.g., utimensat() with UTIME_NOW). Storing
+		// it would cause the directory to be considered as
+		// never having been modified.
+		if lastDataModificationTime.IsZero() {
+			lastDataModificationTime = i.subtree.filesystem.clock.Now()
+		}
+		i.contents.lastDataModificationTime = lastDataModificationTime
+		i.contents.changeID++
+		i.lock.Unlock()
 	}
 	i.VirtualGetAttributes(ctx, requested, out)
 	return StatusOK

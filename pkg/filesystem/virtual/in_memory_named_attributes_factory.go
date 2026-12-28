@@ -74,7 +74,12 @@ func (na *inMemoryNamedAttributes) VirtualOpenNamedAttributes(ctx context.Contex
 		}
 
 		// Create a new named attribute directory and attach it.
+		// Like directories created through mkdir(), it reports
+		// the time at which it was created. As the directory
+		// has not been published yet, it does not need to be
+		// locked.
 		newDirectory := na.subtree.createNewDirectory(EmptyInitialContentsFetcher)
+		newDirectory.contents.lastDataModificationTime = na.subtree.filesystem.clock.Now()
 		if na.directory.CompareAndSwap(nil, newDirectory) {
 			newDirectory.VirtualGetAttributes(ctx, requested, attributes)
 			return newDirectory, StatusOK
