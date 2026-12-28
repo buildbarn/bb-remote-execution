@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -30,6 +31,16 @@ type inMemoryFilesystem struct {
 	hiddenFilesMatcher      StringMatcher
 	clock                   clock.Clock
 	normalizer              ComponentNormalizer
+
+	// Set through SetChangeObserver().
+	changeObserver atomic.Pointer[ChangeObserver]
+}
+
+func (fs *inMemoryFilesystem) getChangeObserver() ChangeObserver {
+	if o := fs.changeObserver.Load(); o != nil {
+		return *o
+	}
+	return nil
 }
 
 // inMemorySubtree contains state that is shared across all
@@ -83,6 +94,14 @@ func (s *inMemorySubtree) createNewDirectory(initialContentsFetcher InitialConte
 // that's embedded in a parent directory.
 type inMemoryDirectoryChild = Child[*inMemoryPrepopulatedDirectory, LinkableLeaf, Node]
 
+func toPrepopulatedDirectoryChild(child inMemoryDirectoryChild) PrepopulatedDirectoryChild {
+	directory, leaf := child.GetPair()
+	if directory != nil {
+		return PrepopulatedDirectoryChild{}.FromDirectory(directory)
+	}
+	return PrepopulatedDirectoryChild{}.FromLeaf(leaf)
+}
+
 // inMemoryDirectoryEntry is a directory entry for an object stored in
 // inMemoryDirectoryContents.
 type inMemoryDirectoryEntry struct {
@@ -116,8 +135,19 @@ func (c *inMemoryDirectoryContents) initialize() {
 	c.entriesList.next = &c.entriesList
 }
 
-// attach an existing directory or leaf to the directory contents.
-func (c *inMemoryDirectoryContents) attach(subtree *inMemorySubtree, name path.Component, normalizedName NormalizedComponent, child inMemoryDirectoryChild) {
+// attach an existing directory or leaf to the directory contents,
+// reporting to the ChangeObserver why the entry appeared.
+func (c *inMemoryDirectoryContents) attach(directory *inMemoryPrepopulatedDirectory, name path.Component, normalizedName NormalizedComponent, child inMemoryDirectoryChild, reason EntryAddedReason) {
+	c.insert(directory, name, normalizedName, child)
+	if o := directory.subtree.filesystem.getChangeObserver(); o != nil {
+		o.EntryAdded(directory, name, toPrepopulatedDirectoryChild(child), reason)
+	}
+}
+
+// insert adds an entry to the directory contents without reporting it
+// to the ChangeObserver. It is used directly only to load the initial
+// contents of a directory.
+func (c *inMemoryDirectoryContents) insert(directory *inMemoryPrepopulatedDirectory, name path.Component, normalizedName NormalizedComponent, child inMemoryDirectoryChild) {
 	if err := c.mayAttach(normalizedName); err != 0 {
 		panic(fmt.Sprintf("Directory %#v may not be attached: %s", name, err))
 	}
@@ -133,28 +163,35 @@ func (c *inMemoryDirectoryContents) attach(subtree *inMemorySubtree, name path.C
 	c.entriesMap[normalizedName] = entry
 	entry.previous.next = entry
 	entry.next.previous = entry
-	c.touch(subtree)
+	c.touch(directory.subtree)
 }
 
 // attachDirectory adds a new directory to the directory contents. The
 // initial contents of this new directory may be specified in the form
 // of an InitialContentsFetcher, which gets evaluated lazily.
-func (c *inMemoryDirectoryContents) attachNewDirectory(subtree *inMemorySubtree, name path.Component, normalizedName NormalizedComponent, initialContentsFetcher InitialContentsFetcher) *inMemoryPrepopulatedDirectory {
-	newDirectory := subtree.createNewDirectory(initialContentsFetcher)
-	c.attach(subtree, name, normalizedName, inMemoryDirectoryChild{}.FromDirectory(newDirectory))
+func (c *inMemoryDirectoryContents) attachNewDirectory(directory *inMemoryPrepopulatedDirectory, name path.Component, normalizedName NormalizedComponent, initialContentsFetcher InitialContentsFetcher) *inMemoryPrepopulatedDirectory {
+	newDirectory := directory.subtree.createNewDirectory(initialContentsFetcher)
+	c.attach(directory, name, normalizedName, inMemoryDirectoryChild{}.FromDirectory(newDirectory), EntryCreated)
 	return newDirectory
 }
 
-// Detach the entry from the directory. Clear the entry to prevent
+// Detach the entry from the directory and report it to the
+// ChangeObserver. moved is set when the child is moved elsewhere in the
+// same directory hierarchy, as opposed to being removed, replaced or
+// moved into another hierarchy. Clear the entry to prevent
 // foot-shooting. This allows VirtualReadDir() to detect that iteration
 // was interrupted.
-func (c *inMemoryDirectoryContents) detach(subtree *inMemorySubtree, entry *inMemoryDirectoryEntry) {
+func (c *inMemoryDirectoryContents) detach(directory *inMemoryPrepopulatedDirectory, entry *inMemoryDirectoryEntry, moved bool) {
+	name, child := entry.name, entry.child
 	delete(c.entriesMap, entry.normalizedName)
 	entry.previous.next = entry.next
 	entry.next.previous = entry.previous
 	entry.previous = nil
 	entry.next = nil
-	c.touch(subtree)
+	c.touch(directory.subtree)
+	if o := directory.subtree.filesystem.getChangeObserver(); o != nil {
+		o.EntryRemoved(directory, name, toPrepopulatedDirectoryChild(child), moved)
+	}
 }
 
 func (c *inMemoryDirectoryContents) mayAttach(name NormalizedComponent) syscall.Errno {
@@ -191,7 +228,11 @@ func (c *inMemoryDirectoryContents) isDeletable(hiddenFilesMatcher StringMatcher
 	return true
 }
 
-func (c *inMemoryDirectoryContents) createChildren(subtree *inMemorySubtree, children map[path.Component]InitialChild) {
+// createChildren adds initial children to the directory contents. They
+// are reported to the ChangeObserver only if report is set, which is not
+// the case when a directory's initial contents are loaded.
+func (c *inMemoryDirectoryContents) createChildren(directory *inMemoryPrepopulatedDirectory, children map[path.Component]InitialChild, report bool) {
+	subtree := directory.subtree
 	// Either sort or shuffle the children before inserting them
 	// into the directory. This either makes VirtualReadDir() behave
 	// deterministically, or not, based on preference.
@@ -203,10 +244,16 @@ func (c *inMemoryDirectoryContents) createChildren(subtree *inMemorySubtree, chi
 
 	for _, name := range namesList {
 		normalizedName := subtree.filesystem.normalizer.Normalize(name)
-		if directory, leaf := children[name].GetPair(); directory != nil {
-			c.attachNewDirectory(subtree, name, normalizedName, directory)
+		var child inMemoryDirectoryChild
+		if initialContentsFetcher, leaf := children[name].GetPair(); initialContentsFetcher != nil {
+			child = inMemoryDirectoryChild{}.FromDirectory(subtree.createNewDirectory(initialContentsFetcher))
 		} else {
-			c.attach(subtree, name, normalizedName, inMemoryDirectoryChild{}.FromLeaf(leaf))
+			child = inMemoryDirectoryChild{}.FromLeaf(leaf)
+		}
+		if report {
+			c.attach(directory, name, normalizedName, child, EntryCreated)
+		} else {
+			c.insert(directory, name, normalizedName, child)
 		}
 	}
 }
@@ -306,7 +353,7 @@ func (i *inMemoryPrepopulatedDirectory) getContents() (*inMemoryDirectoryContent
 		}
 		i.initialContentsFetcher = nil
 		i.contents.initialize()
-		i.contents.createChildren(i.subtree, children)
+		i.contents.createChildren(i, children, false)
 	}
 	return &i.contents, nil
 }
@@ -326,7 +373,7 @@ func (i *inMemoryPrepopulatedDirectory) markDeleted() {
 		// removed entirely?
 		for i.contents.entriesList.next != &i.contents.entriesList {
 			entry := i.contents.entriesList.next
-			i.contents.detach(i.subtree, entry)
+			i.contents.detach(i, entry, false)
 			_, leaf := entry.child.GetPair()
 			leaf.Unlink()
 		}
@@ -348,12 +395,7 @@ func (i *inMemoryPrepopulatedDirectory) LookupChild(name path.Component) (Prepop
 
 	normalizedName := i.subtree.filesystem.normalizer.Normalize(name)
 	if entry, ok := contents.entriesMap[normalizedName]; ok {
-		child := &entry.child
-		directory, leaf := child.GetPair()
-		if directory != nil {
-			return PrepopulatedDirectoryChild{}.FromDirectory(directory), nil
-		}
-		return PrepopulatedDirectoryChild{}.FromLeaf(leaf), nil
+		return toPrepopulatedDirectoryChild(entry.child), nil
 	}
 	return PrepopulatedDirectoryChild{}, syscall.ENOENT
 }
@@ -439,7 +481,7 @@ func (i *inMemoryPrepopulatedDirectory) Remove(name path.Component) error {
 			// that name. Perform an unlink().
 			leaf.Unlink()
 		}
-		contents.detach(i.subtree, entry)
+		contents.detach(i, entry, false)
 		lockPile.UnlockAll()
 		i.handle.NotifyRemoval(name)
 		return nil
@@ -459,7 +501,7 @@ func (i *inMemoryPrepopulatedDirectory) RemoveAll(name path.Component) error {
 
 	normalizedName := i.subtree.filesystem.normalizer.Normalize(name)
 	if entry, ok := contents.entriesMap[normalizedName]; ok {
-		contents.detach(i.subtree, entry)
+		contents.detach(i, entry, false)
 		i.lock.Unlock()
 		i.handle.NotifyRemoval(name)
 		if directory, leaf := entry.child.GetPair(); directory != nil {
@@ -489,9 +531,14 @@ func (i *inMemoryPrepopulatedDirectory) removeAllChildren(deleteSelf bool) {
 		// The directory has not been initialized. Instead of
 		// initializing it as intended and removing all
 		// contents, forcefully initialize it as an empty
-		// directory.
+		// directory. Directories that were created empty have
+		// no initial contents to discard.
+		hadInitialContents := i.initialContentsFetcher != EmptyInitialContentsFetcher
 		i.initialContentsFetcher = nil
 		i.contents.initialize()
+		if o := i.subtree.filesystem.getChangeObserver(); o != nil && hadInitialContents {
+			o.InitialContentsDiscarded(i)
+		}
 		if deleteSelf {
 			i.markDeleted()
 		}
@@ -501,7 +548,7 @@ func (i *inMemoryPrepopulatedDirectory) removeAllChildren(deleteSelf bool) {
 		var entries *inMemoryDirectoryEntry
 		for i.contents.entriesList.next != &i.contents.entriesList {
 			entry := i.contents.entriesList.next
-			i.contents.detach(i.subtree, entry)
+			i.contents.detach(i, entry, false)
 			entry.previous = entries
 			entries = entry
 		}
@@ -527,6 +574,16 @@ func (i *inMemoryPrepopulatedDirectory) postRemoveChildren(entries *inMemoryDire
 			leaf.Unlink()
 		}
 	}
+}
+
+// SetChangeObserver installs a ChangeObserver that is notified of
+// changes to the directories in the hierarchy this directory belongs
+// to. It should be called before the hierarchy is changed.
+func (i *inMemoryPrepopulatedDirectory) SetChangeObserver(observer ChangeObserver) {
+	i.lock.Lock()
+	filesystem := i.subtree.filesystem
+	i.lock.Unlock()
+	filesystem.changeObserver.Store(&observer)
 }
 
 func (i *inMemoryPrepopulatedDirectory) InstallHooks(fileAllocator FileAllocator, symlinkFactory SymlinkFactory, errorLogger util.ErrorLogger, defaultAttributesSetter DefaultAttributesSetter, namedAttributesFactory NamedAttributesFactory) {
@@ -562,7 +619,7 @@ func (i *inMemoryPrepopulatedDirectory) CreateChildren(children map[path.Compone
 		for name := range children {
 			normalizedName := i.subtree.filesystem.normalizer.Normalize(name)
 			if entry, ok := contents.entriesMap[normalizedName]; ok {
-				contents.detach(i.subtree, entry)
+				contents.detach(i, entry, false)
 				entry.previous = overwrittenEntries
 				overwrittenEntries = entry
 			}
@@ -577,7 +634,7 @@ func (i *inMemoryPrepopulatedDirectory) CreateChildren(children map[path.Compone
 		}
 	}
 
-	contents.createChildren(i.subtree, children)
+	contents.createChildren(i, children, true)
 	i.lock.Unlock()
 
 	i.postRemoveChildren(overwrittenEntries)
@@ -602,9 +659,9 @@ func (i *inMemoryPrepopulatedDirectory) CreateAndEnterPrepopulatedDirectory(name
 			return directory, nil
 		}
 		// Not a directory. Replace it.
-		contents.detach(i.subtree, entry)
+		contents.detach(i, entry, false)
 		leaf.Unlink()
-		newChild := contents.attachNewDirectory(i.subtree, name, normalizedName, EmptyInitialContentsFetcher)
+		newChild := contents.attachNewDirectory(i, name, normalizedName, EmptyInitialContentsFetcher)
 		i.lock.Unlock()
 		i.handle.NotifyRemoval(name)
 		return newChild, nil
@@ -613,7 +670,7 @@ func (i *inMemoryPrepopulatedDirectory) CreateAndEnterPrepopulatedDirectory(name
 	if contents.isDeleted {
 		return nil, syscall.ENOENT
 	}
-	child := contents.attachNewDirectory(i.subtree, name, normalizedName, EmptyInitialContentsFetcher)
+	child := contents.attachNewDirectory(i, name, normalizedName, EmptyInitialContentsFetcher)
 	i.lock.Unlock()
 	return child, nil
 }
@@ -732,7 +789,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualOpenChild(ctx context.Context, na
 
 	// Attach file to the directory.
 	changeIDBefore := contents.changeID
-	contents.attach(i.subtree, name, normalizedName, inMemoryDirectoryChild{}.FromLeaf(leaf))
+	contents.attach(i, name, normalizedName, inMemoryDirectoryChild{}.FromLeaf(leaf), EntryCreated)
 	leaf.VirtualGetAttributes(ctx, requested, openedFileAttributes)
 	return leaf, respected, ChangeInfo{
 		Before: changeIDBefore,
@@ -804,7 +861,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualLink(ctx context.Context, name pa
 		return ChangeInfo{}, s
 	}
 	changeIDBefore := contents.changeID
-	contents.attach(i.subtree, name, normalizedName, inMemoryDirectoryChild{}.FromLeaf(child))
+	contents.attach(i, name, normalizedName, inMemoryDirectoryChild{}.FromLeaf(child), EntryLinked)
 
 	child.VirtualGetAttributes(ctx, requested, out)
 	return ChangeInfo{
@@ -867,7 +924,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualMkdir(ctx context.Context, name p
 		return nil, ChangeInfo{}, s
 	}
 	changeIDBefore := contents.changeID
-	child := contents.attachNewDirectory(i.subtree, name, normalizedName, EmptyInitialContentsFetcher)
+	child := contents.attachNewDirectory(i, name, normalizedName, EmptyInitialContentsFetcher)
 
 	// Even though the child directory is not locked explicitly, the
 	// following is safe, as the directory has not been returned yet.
@@ -923,7 +980,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualMknod(ctx context.Context, name p
 	}
 
 	changeIDBefore := contents.changeID
-	contents.attach(i.subtree, name, normalizedName, inMemoryDirectoryChild{}.FromLeaf(child))
+	contents.attach(i, name, normalizedName, inMemoryDirectoryChild{}.FromLeaf(child), EntryCreated)
 
 	child.VirtualGetAttributes(ctx, requested, out)
 	return child, ChangeInfo{
@@ -991,6 +1048,11 @@ func (i *inMemoryPrepopulatedDirectory) VirtualRename(ctx context.Context, oldNa
 	lockPile := re_sync.LockPile{}
 	defer lockPile.UnlockAll()
 	lockPile.Lock(&iOld.lock, &iNew.lock)
+	fromOtherHierarchy := iOld.subtree.filesystem != iNew.subtree.filesystem
+	addedReason := EntryMoved
+	if fromOtherHierarchy {
+		addedReason = EntryMovedFromOtherHierarchy
+	}
 
 	oldContents, s := iOld.virtualGetContents()
 	if s != StatusOK {
@@ -1032,13 +1094,13 @@ func (i *inMemoryPrepopulatedDirectory) VirtualRename(ctx context.Context, oldNa
 				if !newChildContents.isDeletable(i.subtree.filesystem.hiddenFilesMatcher) {
 					return ChangeInfo{}, ChangeInfo{}, StatusErrNotEmpty
 				}
-				oldContents.detach(i.subtree, oldEntry)
+				oldContents.detach(iOld, oldEntry, true)
 				// TODO: Pick up an interlock and check for
 				// potential creation of cyclic directory
 				// structures.
-				newContents.detach(i.subtree, newEntry)
+				newContents.detach(iNew, newEntry, false)
 				newDirectory.markDeleted()
-				newContents.attach(i.subtree, newName, normalizedNewName, oldChild)
+				newContents.attach(iNew, newName, normalizedNewName, oldChild, EntryMoved)
 			}
 		} else {
 			// Renaming to a location at which a leaf
@@ -1051,10 +1113,10 @@ func (i *inMemoryPrepopulatedDirectory) VirtualRename(ctx context.Context, oldNa
 			// sequence of commands, both "a" and "b" should
 			// still exist: "touch a; ln a b; mv a b".
 			if newLeaf != oldLeaf {
-				oldContents.detach(i.subtree, oldEntry)
-				newContents.detach(i.subtree, newEntry)
+				oldContents.detach(iOld, oldEntry, !fromOtherHierarchy)
+				newContents.detach(iNew, newEntry, false)
 				newLeaf.Unlink()
-				newContents.attach(i.subtree, newName, normalizedNewName, oldChild)
+				newContents.attach(iNew, newName, normalizedNewName, oldChild, addedReason)
 			}
 		}
 	} else {
@@ -1072,8 +1134,8 @@ func (i *inMemoryPrepopulatedDirectory) VirtualRename(ctx context.Context, oldNa
 				return ChangeInfo{}, ChangeInfo{}, StatusErrXDev
 			}
 		}
-		oldContents.detach(i.subtree, oldEntry)
-		newContents.attach(i.subtree, newName, normalizedNewName, oldChild)
+		oldContents.detach(iOld, oldEntry, !fromOtherHierarchy)
+		newContents.attach(iNew, newName, normalizedNewName, oldChild, addedReason)
 	}
 	return ChangeInfo{
 		Before: oldChangeIDBefore,
@@ -1115,7 +1177,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualRemove(ctx context.Context, name 
 			leaf.Unlink()
 		}
 		changeIDBefore := contents.changeID
-		contents.detach(i.subtree, entry)
+		contents.detach(i, entry, false)
 		return ChangeInfo{
 			Before: changeIDBefore,
 			After:  contents.changeID,

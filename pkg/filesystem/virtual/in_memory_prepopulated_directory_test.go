@@ -542,6 +542,231 @@ func TestInMemoryPrepopulatedDirectoryFilterChildren(t *testing.T) {
 	require.NoError(t, d.FilterChildren(childFilter4.Call))
 }
 
+// recordingChangeObserver records the calls made against a
+// ChangeObserver as strings.
+type recordingChangeObserver struct {
+	names  map[virtual.PrepopulatedDirectory]string
+	events []string
+}
+
+func newRecordingChangeObserver() *recordingChangeObserver {
+	return &recordingChangeObserver{names: map[virtual.PrepopulatedDirectory]string{}}
+}
+
+func (o *recordingChangeObserver) name(d virtual.PrepopulatedDirectory) string {
+	if name, ok := o.names[d]; ok {
+		return name
+	}
+	return "?"
+}
+
+func (o *recordingChangeObserver) EntryAdded(directory virtual.PrepopulatedDirectory, name path.Component, child virtual.PrepopulatedDirectoryChild, reason virtual.EntryAddedReason) {
+	event := "add " + o.name(directory) + "/" + name.String()
+	switch reason {
+	case virtual.EntryLinked:
+		event += " linked"
+	case virtual.EntryMoved:
+		event += " moved"
+	case virtual.EntryMovedFromOtherHierarchy:
+		event += " from other hierarchy"
+	}
+	o.events = append(o.events, event)
+}
+
+func (o *recordingChangeObserver) EntryRemoved(directory virtual.PrepopulatedDirectory, name path.Component, child virtual.PrepopulatedDirectoryChild, moved bool) {
+	event := "remove " + o.name(directory) + "/" + name.String()
+	if moved {
+		event += " moved"
+	}
+	o.events = append(o.events, event)
+}
+
+func (o *recordingChangeObserver) InitialContentsDiscarded(directory virtual.PrepopulatedDirectory) {
+	o.events = append(o.events, "discard "+o.name(directory))
+}
+
+func (o *recordingChangeObserver) takeEvents() []string {
+	events := o.events
+	o.events = nil
+	return events
+}
+
+func TestInMemoryPrepopulatedDirectoryChangeObserver(t *testing.T) {
+	ctrl := gomock.NewController(t)
+
+	fileAllocator := mock.NewMockFileAllocator(ctrl)
+	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
+	errorLogger := mock.NewMockErrorLogger(ctrl)
+	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	observer := newRecordingChangeObserver()
+	observer.names[d] = "root"
+	d.(virtual.ChangeObservingDirectory).SetChangeObserver(observer)
+
+	// Creating children is reported.
+	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	subdirectoryFetcher := mock.NewMockInitialContentsFetcher(ctrl)
+	leaf := mock.NewMockLinkableLeaf(ctrl)
+	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
+		path.MustNewComponent("subdirectory"): virtual.InitialChild{}.FromDirectory(subdirectoryFetcher),
+		path.MustNewComponent("file"):         virtual.InitialChild{}.FromLeaf(leaf),
+	}, false))
+	require.ElementsMatch(t, []string{"add root/file", "add root/subdirectory"}, observer.takeEvents())
+
+	// Loading the initial contents of a directory is not.
+	nestedLeaf := mock.NewMockLinkableLeaf(ctrl)
+	subdirectoryFetcher.EXPECT().FetchContents(gomock.Any()).Return(map[path.Component]virtual.InitialChild{
+		path.MustNewComponent("nested"): virtual.InitialChild{}.FromLeaf(nestedLeaf),
+	}, nil)
+	child, err := d.LookupChild(path.MustNewComponent("subdirectory"))
+	require.NoError(t, err)
+	subdirectory, _ := child.GetPair()
+	require.NotNil(t, subdirectory)
+	observer.names[subdirectory] = "subdirectory"
+	nested, err := subdirectory.LookupChild(path.MustNewComponent("nested"))
+	require.NoError(t, err)
+	require.Equal(t, virtual.PrepopulatedDirectoryChild{}.FromLeaf(nestedLeaf), nested)
+	require.Empty(t, observer.takeEvents())
+
+	// Changes anywhere in the hierarchy are reported, with the
+	// directory in which they are made.
+	require.NoError(t, subdirectory.CreateChildren(map[path.Component]virtual.InitialChild{
+		path.MustNewComponent("added"): virtual.InitialChild{}.FromLeaf(mock.NewMockLinkableLeaf(ctrl)),
+	}, false))
+	require.Equal(t, []string{"add subdirectory/added"}, observer.takeEvents())
+
+	// Removing a child is reported.
+	leaf.EXPECT().Unlink()
+	dHandle.EXPECT().NotifyRemoval(path.MustNewComponent("file"))
+	require.NoError(t, d.Remove(path.MustNewComponent("file")))
+	require.Equal(t, []string{"remove root/file"}, observer.takeEvents())
+}
+
+func TestInMemoryPrepopulatedDirectoryChangeObserverUnloadedContentsDiscarded(t *testing.T) {
+	ctrl := gomock.NewController(t)
+
+	fileAllocator := mock.NewMockFileAllocator(ctrl)
+	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
+	errorLogger := mock.NewMockErrorLogger(ctrl)
+	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
+	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	observer := newRecordingChangeObserver()
+	observer.names[d] = "root"
+	d.(virtual.ChangeObservingDirectory).SetChangeObserver(observer)
+
+	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
+		path.MustNewComponent("tree"): virtual.InitialChild{}.FromDirectory(mock.NewMockInitialContentsFetcher(ctrl)),
+	}, false))
+	observer.takeEvents()
+
+	// Remove the contents of a directory whose initial contents
+	// were never loaded, as bb_clientd does with a tree artifact
+	// whose Tree is no longer present in the CAS. The directory
+	// loses its children without them being reported one by one.
+	require.NoError(t, d.FilterChildren(func(node virtual.InitialChild, remove virtual.ChildRemover) bool {
+		if directory, _ := node.GetPair(); directory != nil {
+			require.NoError(t, remove())
+		}
+		return true
+	}))
+	// The directory has no name in the observer, as naming it
+	// would require loading it.
+	require.Equal(t, []string{"discard ?"}, observer.takeEvents())
+
+	child, err := d.LookupChild(path.MustNewComponent("tree"))
+	require.NoError(t, err)
+	tree, _ := child.GetPair()
+	directories, leaves, err := tree.LookupAllChildren()
+	require.NoError(t, err)
+	require.Empty(t, directories)
+	require.Empty(t, leaves)
+}
+
+func TestInMemoryPrepopulatedDirectoryChangeObserverRename(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	newDirectory := func() virtual.PrepopulatedDirectory {
+		handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
+		inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+		return virtual.NewInMemoryPrepopulatedDirectory(mock.NewMockFileAllocator(ctrl), mock.NewMockSymlinkFactory(ctrl), mock.NewMockErrorLogger(ctrl), handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, mock.NewMockDefaultAttributesSetter(ctrl).Call, virtual.NoNamedAttributesFactory)
+	}
+	d1 := newDirectory()
+	d2 := newDirectory()
+	observer1 := newRecordingChangeObserver()
+	observer1.names[d1] = "d1"
+	d1.(virtual.ChangeObservingDirectory).SetChangeObserver(observer1)
+	observer2 := newRecordingChangeObserver()
+	observer2.names[d2] = "d2"
+	d2.(virtual.ChangeObservingDirectory).SetChangeObserver(observer2)
+
+	replaced := mock.NewMockLinkableLeaf(ctrl)
+	require.NoError(t, d2.CreateChildren(map[path.Component]virtual.InitialChild{
+		path.MustNewComponent("replaced"): virtual.InitialChild{}.FromLeaf(replaced),
+	}, false))
+	require.NoError(t, d1.CreateChildren(map[path.Component]virtual.InitialChild{
+		path.MustNewComponent("a"): virtual.InitialChild{}.FromLeaf(mock.NewMockLinkableLeaf(ctrl)),
+		path.MustNewComponent("b"): virtual.InitialChild{}.FromLeaf(mock.NewMockLinkableLeaf(ctrl)),
+		path.MustNewComponent("c"): virtual.InitialChild{}.FromLeaf(mock.NewMockLinkableLeaf(ctrl)),
+	}, false))
+	observer1.takeEvents()
+	observer2.takeEvents()
+
+	// A rename within a hierarchy is reported as a move.
+	_, _, s := d1.VirtualRename(ctx, path.MustNewComponent("c"), d1, path.MustNewComponent("renamed"))
+	require.Equal(t, virtual.StatusOK, s)
+	require.Equal(t, []string{"remove d1/c moved", "add d1/renamed moved"}, observer1.takeEvents())
+
+	// Moving a file into another hierarchy is reported to the
+	// observers of both, each with its own side of the change.
+	_, _, s = d1.VirtualRename(ctx, path.MustNewComponent("a"), d2, path.MustNewComponent("added"))
+	require.Equal(t, virtual.StatusOK, s)
+	// The file is gone from the first hierarchy, so it is reported
+	// there as removed, not as moved.
+	require.Equal(t, []string{"remove d1/a"}, observer1.takeEvents())
+	require.Equal(t, []string{"add d2/added from other hierarchy"}, observer2.takeEvents())
+
+	// The same holds when the file replaces another one, which is
+	// reported as removed.
+	replaced.EXPECT().Unlink()
+	_, _, s = d1.VirtualRename(ctx, path.MustNewComponent("b"), d2, path.MustNewComponent("replaced"))
+	require.Equal(t, virtual.StatusOK, s)
+	require.Equal(t, []string{"remove d1/b"}, observer1.takeEvents())
+	require.Equal(t, []string{"remove d2/replaced", "add d2/replaced from other hierarchy"}, observer2.takeEvents())
+}
+
+func TestInMemoryPrepopulatedDirectoryChangeObserverLink(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
+	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	d := virtual.NewInMemoryPrepopulatedDirectory(mock.NewMockFileAllocator(ctrl), mock.NewMockSymlinkFactory(ctrl), mock.NewMockErrorLogger(ctrl), handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, mock.NewMockDefaultAttributesSetter(ctrl).Call, virtual.NoNamedAttributesFactory)
+	observer := newRecordingChangeObserver()
+	observer.names[d] = "d"
+	d.(virtual.ChangeObservingDirectory).SetChangeObserver(observer)
+
+	// A hard link may refer to a leaf of any hierarchy, so it is
+	// reported as linked, not as created.
+	leaf := mock.NewMockLinkableLeaf(ctrl)
+	leaf.EXPECT().Link().Return(virtual.StatusOK)
+	leaf.EXPECT().VirtualGetAttributes(gomock.Any(), gomock.Any(), gomock.Any())
+	var out virtual.Attributes
+	_, s := d.VirtualLink(ctx, path.MustNewComponent("link"), leaf, 0, &out)
+	require.Equal(t, virtual.StatusOK, s)
+	require.Equal(t, []string{"add d/link linked"}, observer.takeEvents())
+
+	// Operations that fail report nothing.
+	_, _, s = d.VirtualRename(ctx, path.MustNewComponent("nonexistent"), d, path.MustNewComponent("renamed"))
+	require.Equal(t, virtual.StatusErrNoEnt, s)
+	_, s = d.VirtualLink(ctx, path.MustNewComponent("link"), leaf, 0, &out)
+	require.Equal(t, virtual.StatusErrExist, s)
+	require.Empty(t, observer.takeEvents())
+}
+
 func TestInMemoryPrepopulatedDirectoryCaseInsensitive(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
@@ -1800,4 +2025,198 @@ func TestInMemoryPrepopulatedDirectoryVirtualRemove(t *testing.T) {
 			After:  8,
 		}, changeInfo)
 	})
+}
+
+func newChangeObserverTestDirectory(ctrl *gomock.Controller, handleAllocator *mock.MockStatefulHandleAllocator) virtual.PrepopulatedDirectory {
+	return virtual.NewInMemoryPrepopulatedDirectory(mock.NewMockFileAllocator(ctrl), mock.NewMockSymlinkFactory(ctrl), mock.NewMockErrorLogger(ctrl), handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, func(virtual.AttributesMask, *virtual.Attributes) {}, virtual.NoNamedAttributesFactory)
+}
+
+// A directory created with VirtualMkdir() has no initial contents, so
+// removing it before it is ever read reports no discarded contents.
+func TestInMemoryPrepopulatedDirectoryChangeObserverMkdirThenRemoveAllReportsNoDiscard(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
+	rootHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	d := newChangeObserverTestDirectory(ctrl, handleAllocator)
+	observer := newRecordingChangeObserver()
+	observer.names[d] = "root"
+	d.(virtual.ChangeObservingDirectory).SetChangeObserver(observer)
+
+	childHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	childHandle.EXPECT().GetAttributes(gomock.Any(), gomock.Any()).AnyTimes()
+	var out virtual.Attributes
+	_, _, s := d.VirtualMkdir(ctx, path.MustNewComponent("empty"), &virtual.Attributes{}, 0, &out)
+	require.Equal(t, virtual.StatusOK, s)
+	require.Equal(t, []string{"add root/empty"}, observer.takeEvents())
+
+	rootHandle.EXPECT().NotifyRemoval(path.MustNewComponent("empty"))
+	childHandle.EXPECT().Release()
+	require.NoError(t, d.RemoveAll(path.MustNewComponent("empty")))
+	require.Equal(t, []string{"remove root/empty"}, observer.takeEvents())
+}
+
+// The same holds for CreateAndEnterPrepopulatedDirectory() and
+// RemoveAllChildren().
+func TestInMemoryPrepopulatedDirectoryChangeObserverCreateAndEnterThenRemoveAllChildrenReportsNoDiscard(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
+	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	d := newChangeObserverTestDirectory(ctrl, handleAllocator)
+	observer := newRecordingChangeObserver()
+	observer.names[d] = "root"
+	d.(virtual.ChangeObservingDirectory).SetChangeObserver(observer)
+
+	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	child, err := d.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("out"))
+	require.NoError(t, err)
+	observer.names[child] = "out"
+	require.Equal(t, []string{"add root/out"}, observer.takeEvents())
+
+	require.NoError(t, child.RemoveAllChildren(false))
+	require.Empty(t, observer.takeEvents())
+}
+
+// Renaming a directory over an empty one reports the replaced directory
+// and the hidden files it still contained as removed.
+func TestInMemoryPrepopulatedDirectoryChangeObserverRenameDirectoryOverDirectory(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
+	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	d := newChangeObserverTestDirectory(ctrl, handleAllocator)
+	observer := newRecordingChangeObserver()
+	observer.names[d] = "root"
+	d.(virtual.ChangeObservingDirectory).SetChangeObserver(observer)
+
+	// Children are created in sorted order: "dst", then "src".
+	dstHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	hidden := mock.NewMockLinkableLeaf(ctrl)
+	dstFetcher := mock.NewMockInitialContentsFetcher(ctrl)
+	dstFetcher.EXPECT().FetchContents(gomock.Any()).Return(map[path.Component]virtual.InitialChild{
+		path.MustNewComponent("._hidden"): virtual.InitialChild{}.FromLeaf(hidden),
+	}, nil)
+	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
+		path.MustNewComponent("src"): virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
+		path.MustNewComponent("dst"): virtual.InitialChild{}.FromDirectory(dstFetcher),
+	}, false))
+	dstChild, err := d.LookupChild(path.MustNewComponent("dst"))
+	require.NoError(t, err)
+	dst, _ := dstChild.GetPair()
+	observer.names[dst] = "dst"
+	observer.takeEvents()
+
+	hidden.EXPECT().Unlink()
+	dstHandle.EXPECT().Release()
+	_, _, s := d.VirtualRename(ctx, path.MustNewComponent("src"), d, path.MustNewComponent("dst"))
+	require.Equal(t, virtual.StatusOK, s)
+	require.Equal(t, []string{"remove root/src moved", "remove root/dst", "remove dst/._hidden", "add root/dst moved"}, observer.takeEvents())
+}
+
+// Renames that fail or change nothing report nothing.
+func TestInMemoryPrepopulatedDirectoryChangeObserverRenameFailuresAndNoOps(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+	handleAllocator1 := mock.NewMockStatefulHandleAllocator(ctrl)
+	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator1)
+	d1 := newChangeObserverTestDirectory(ctrl, handleAllocator1)
+	handleAllocator2 := mock.NewMockStatefulHandleAllocator(ctrl)
+	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator2)
+	d2 := newChangeObserverTestDirectory(ctrl, handleAllocator2)
+	observer1 := newRecordingChangeObserver()
+	d1.(virtual.ChangeObservingDirectory).SetChangeObserver(observer1)
+	observer2 := newRecordingChangeObserver()
+	d2.(virtual.ChangeObservingDirectory).SetChangeObserver(observer2)
+
+	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator1)
+	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator1)
+	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator2)
+	fileLeaf := mock.NewMockLinkableLeaf(ctrl)
+	require.NoError(t, d1.CreateChildren(map[path.Component]virtual.InitialChild{
+		path.MustNewComponent("dir"): virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
+		path.MustNewComponent("full"): virtual.InitialChild{}.FromDirectory(&changeObserverTestFetcher{children: map[path.Component]virtual.InitialChild{
+			path.MustNewComponent("x"): virtual.InitialChild{}.FromLeaf(mock.NewMockLinkableLeaf(ctrl)),
+		}}),
+		path.MustNewComponent("file"): virtual.InitialChild{}.FromLeaf(fileLeaf),
+	}, false))
+	require.NoError(t, d2.CreateChildren(map[path.Component]virtual.InitialChild{
+		path.MustNewComponent("other"): virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
+	}, false))
+	observer1.takeEvents()
+	observer2.takeEvents()
+
+	for _, c := range []struct {
+		oldName string
+		newDir  virtual.PrepopulatedDirectory
+		newName string
+		status  virtual.Status
+	}{
+		{"dir", d2, "moved", virtual.StatusErrXDev},
+		{"dir", d2, "other", virtual.StatusErrXDev},
+		{"dir", d1, "full", virtual.StatusErrNotEmpty},
+		{"file", d1, "dir", virtual.StatusErrIsDir},
+		{"dir", d1, "file", virtual.StatusErrNotDir},
+		{"dir", d1, "dir", virtual.StatusOK},
+		{"file", d1, "file", virtual.StatusOK},
+	} {
+		_, _, s := d1.VirtualRename(ctx, path.MustNewComponent(c.oldName), c.newDir, path.MustNewComponent(c.newName))
+		require.Equal(t, c.status, s, "%s -> %s", c.oldName, c.newName)
+		require.Empty(t, observer1.takeEvents(), "%s -> %s", c.oldName, c.newName)
+		require.Empty(t, observer2.takeEvents(), "%s -> %s", c.oldName, c.newName)
+	}
+
+	// "touch a; ln a b; mv a b" changes nothing.
+	fileLeaf.EXPECT().Link().Return(virtual.StatusOK)
+	fileLeaf.EXPECT().VirtualGetAttributes(gomock.Any(), gomock.Any(), gomock.Any())
+	var out virtual.Attributes
+	_, s := d1.VirtualLink(ctx, path.MustNewComponent("link"), fileLeaf, 0, &out)
+	require.Equal(t, virtual.StatusOK, s)
+	observer1.takeEvents()
+	_, _, s = d1.VirtualRename(ctx, path.MustNewComponent("file"), d1, path.MustNewComponent("link"))
+	require.Equal(t, virtual.StatusOK, s)
+	require.Empty(t, observer1.takeEvents())
+}
+
+type changeObserverTestFetcher struct {
+	children map[path.Component]virtual.InitialChild
+}
+
+func (f *changeObserverTestFetcher) FetchContents(virtual.FileReadMonitorFactory) (map[path.Component]virtual.InitialChild, error) {
+	return f.children, nil
+}
+
+func (f *changeObserverTestFetcher) VirtualApply(data any) bool { return false }
+
+// CreateChildren() with overwrite set reports the replaced directory and
+// the new entry, followed by the contents of the replaced directory.
+func TestInMemoryPrepopulatedDirectoryChangeObserverCreateChildrenOverwrite(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
+	rootHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	d := newChangeObserverTestDirectory(ctrl, handleAllocator)
+	observer := newRecordingChangeObserver()
+	observer.names[d] = "root"
+	d.(virtual.ChangeObservingDirectory).SetChangeObserver(observer)
+
+	oldHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	inner := mock.NewMockLinkableLeaf(ctrl)
+	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
+		path.MustNewComponent("x"): virtual.InitialChild{}.FromDirectory(&changeObserverTestFetcher{children: map[path.Component]virtual.InitialChild{
+			path.MustNewComponent("inner"): virtual.InitialChild{}.FromLeaf(inner),
+		}}),
+	}, false))
+	oldChild, err := d.LookupChild(path.MustNewComponent("x"))
+	require.NoError(t, err)
+	oldDir, _ := oldChild.GetPair()
+	_, _, err = oldDir.LookupAllChildren()
+	require.NoError(t, err)
+	observer.names[oldDir] = "oldx"
+	observer.takeEvents()
+
+	rootHandle.EXPECT().NotifyRemoval(path.MustNewComponent("x"))
+	oldHandle.EXPECT().NotifyRemoval(path.MustNewComponent("inner"))
+	oldHandle.EXPECT().Release()
+	inner.EXPECT().Unlink()
+	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
+		path.MustNewComponent("x"): virtual.InitialChild{}.FromLeaf(mock.NewMockLinkableLeaf(ctrl)),
+	}, true))
+	require.Equal(t, []string{"remove root/x", "add root/x", "remove oldx/inner"}, observer.takeEvents())
 }
