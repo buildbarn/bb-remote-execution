@@ -2462,6 +2462,105 @@ func TestNFS40ProgramCompound_OP_LINK(t *testing.T) {
 	})
 }
 
+func TestNFS40ProgramCompound_OP_LOCK(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
+	rootDirectory.EXPECT().VirtualGetAttributes(gomock.Any(), virtual.AttributesMaskFileHandle, gomock.Any()).
+		Do(func(ctx context.Context, requested virtual.AttributesMask, attributes *virtual.Attributes) {
+			attributes.SetFileHandle([]byte{0x17, 0x7e, 0x65, 0xc0, 0x10, 0xaf, 0x8c, 0x24})
+		})
+	handleResolver := mock.NewMockHandleResolver(ctrl)
+	randomNumberGenerator := mock.NewMockSingleThreadedGenerator(ctrl)
+	rebootVerifier := nfsv4_xdr.Verifier4{0x4d, 0x0d, 0xc1, 0xca, 0xd9, 0xeb, 0x73, 0xc9}
+	stateIDOtherPrefix := [...]byte{0x2c, 0xa4, 0xce, 0xdc}
+	clock := mock.NewMockClock(ctrl)
+	clock.EXPECT().Now().Return(time.Unix(1000, 0)).AnyTimes()
+	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+
+	shortClientID := nfsv4_xdr.Clientid4(0xc14e56bbe220a24e)
+	setClientIDForTesting(ctx, t, randomNumberGenerator, program, shortClientID)
+
+	// Open the same file using two different open-owners.
+	leaf := mock.NewMockVirtualLeaf(ctrl)
+	fileHandle := nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a}
+	openStateID1 := [...]byte{0x2c, 0xa4, 0xce, 0xdc, 0xfd, 0x2b, 0x5f, 0x18, 0xe7, 0x2d, 0xf9, 0x61}
+	openUnconfirmedFileForTesting(ctx, t, randomNumberGenerator, program, rootDirectory, leaf, fileHandle, shortClientID, 100, openStateID1)
+	openConfirmForTesting(ctx, t, randomNumberGenerator, program, fileHandle, 101, openStateID1)
+	openStateID2 := [...]byte{0x2c, 0xa4, 0xce, 0xdc, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00, 0x11}
+	rootDirectory.EXPECT().VirtualOpenChild(ctx, path.MustNewComponent("Hello"), virtual.ShareMaskRead, nil, &virtual.OpenExistingOptions{}, virtual.AttributesMaskFileHandle, gomock.Any()).
+		DoAndReturn(func(ctx context.Context, name path.Component, shareAccess virtual.ShareMask, createAttributes *virtual.Attributes, existingOptions *virtual.OpenExistingOptions, requested virtual.AttributesMask, openedFileAttributes *virtual.Attributes) (virtual.Leaf, virtual.AttributesMask, virtual.ChangeInfo, virtual.Status) {
+			openedFileAttributes.SetFileHandle(fileHandle)
+			return leaf, 0, virtual.ChangeInfo{}, virtual.StatusOK
+		})
+	randomNumberGeneratorExpectRead(randomNumberGenerator, openStateID2[4:])
+	res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+		Tag: "open",
+		Argarray: []nfsv4_xdr.NfsArgop4{
+			&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
+			&nfsv4_xdr.NfsArgop4_OP_OPEN{
+				Opopen: nfsv4_xdr.Open4args{
+					Seqid:       200,
+					ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
+					ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+					Owner: nfsv4_xdr.OpenOwner4{
+						Clientid: shortClientID,
+						Owner:    []byte{0xd5, 0x96, 0x61, 0x7c, 0xb6, 0xfd, 0x9f, 0x3d},
+					},
+					Openhow: &nfsv4_xdr.Openflag4_default{},
+					Claim: &nfsv4_xdr.OpenClaim4_CLAIM_NULL{
+						File: "Hello",
+					},
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, nfsv4_xdr.NFS4_OK, res.Status)
+	openConfirmForTesting(ctx, t, randomNumberGenerator, program, fileHandle, 201, openStateID2)
+
+	// Attempt to lock the file through both of them, using the same
+	// lock-owner. Only the first attempt should succeed.
+	lock := func(openStateID [nfsv4_xdr.NFS4_OTHER_SIZE]byte, openSeqID, lockSeqID nfsv4_xdr.Seqid4) nfsv4_xdr.Nfsstat4 {
+		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+			Tag: "lock",
+			Argarray: []nfsv4_xdr.NfsArgop4{
+				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4args{
+						Object: fileHandle,
+					},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_LOCK{
+					Oplock: nfsv4_xdr.Lock4args{
+						Locktype: nfsv4_xdr.WRITE_LT,
+						Offset:   100,
+						Length:   100,
+						Locker: &nfsv4_xdr.Locker4_TRUE{
+							OpenOwner: nfsv4_xdr.OpenToLockOwner4{
+								OpenSeqid: openSeqID,
+								OpenStateid: nfsv4_xdr.Stateid4{
+									Seqid: 2,
+									Other: openStateID,
+								},
+								LockSeqid: lockSeqID,
+								LockOwner: nfsv4_xdr.LockOwner4{
+									Clientid: shortClientID,
+									Owner:    []byte{0x33, 0xee, 0xa6, 0xdb, 0xdd, 0xb8, 0x8c, 0xeb},
+								},
+							},
+						},
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+		return res.Status
+	}
+	randomNumberGeneratorExpectRead(randomNumberGenerator, []byte{0x38, 0x51, 0x33, 0xcc, 0x1c, 0x67, 0x79, 0xb5})
+	require.Equal(t, nfsv4_xdr.NFS4_OK, lock(openStateID1, 102, 300))
+	require.Equal(t, nfsv4_xdr.NFS4ERR_BAD_SEQID, lock(openStateID2, 202, 301))
+}
+
 func TestNFS40ProgramCompound_OP_LOOKUP(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(context.Background(), t)
 
