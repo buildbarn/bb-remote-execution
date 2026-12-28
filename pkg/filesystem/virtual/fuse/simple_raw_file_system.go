@@ -176,9 +176,12 @@ func populateAttr(attributes *virtual.Attributes, out *fuse.Attr) {
 	out.Mode = toFUSEFileType(attributes.GetFileType())
 
 	if lastDataModificationTime, ok := attributes.GetLastDataModificationTime(); ok {
-		nanos := lastDataModificationTime.UnixNano()
-		out.Mtime = uint64(nanos / 1e9)
-		out.Mtimensec = uint32(nanos % 1e9)
+		// The kernel interprets the seconds as a signed
+		// integer and requires the nanoseconds to be
+		// non-negative, which is what Unix() and Nanosecond()
+		// provide for times before 1970 as well.
+		out.Mtime = uint64(lastDataModificationTime.Unix())
+		out.Mtimensec = uint32(lastDataModificationTime.Nanosecond())
 	}
 
 	permissions, ok := attributes.GetPermissions()
@@ -402,6 +405,23 @@ func (rfs *simpleRawFileSystem) SetAttr(cancel <-chan struct{}, input *fuse.SetA
 	}
 	if input.Valid&fuse.FATTR_SIZE != 0 {
 		attributesIn.SetSizeBytes(input.Size)
+	}
+	// With the writeback cache enabled, the kernel maintains the
+	// modification time of regular files and sends it to us when
+	// writing back the inode. Store it, so that it is retained when
+	// the kernel evicts the inode. FATTR_MTIME_NOW is translated to
+	// the zero time, meaning the server's current time.
+	//
+	// TODO: Let Write() update the modification time if the kernel
+	// did not grant the writeback cache. This requires extending
+	// RawFileSystem.Init(), which only receives fs.ServerCallbacks,
+	// to provide access to the capabilities negotiated during INIT.
+	if input.Valid&fuse.FATTR_MTIME != 0 {
+		if input.Valid&fuse.FATTR_MTIME_NOW != 0 {
+			attributesIn.SetLastDataModificationTime(time.Time{})
+		} else {
+			attributesIn.SetLastDataModificationTime(time.Unix(int64(input.Mtime), int64(input.Mtimensec)))
+		}
 	}
 
 	var attributesOut virtual.Attributes
@@ -802,7 +822,12 @@ func (rfs *simpleRawFileSystem) Write(cancel <-chan struct{}, input *fuse.WriteI
 	i := rfs.getLeafLocked(input.NodeId)
 	rfs.nodeLock.RUnlock()
 
-	n, vs := i.VirtualWrite(ctx, data, input.Offset)
+	n, vs := i.VirtualWrite(
+		ctx,
+		data,
+		input.Offset,
+		/* updateLastDataModificationTime = */ false,
+	)
 	return uint32(n), toFUSEStatus(vs)
 }
 

@@ -499,6 +499,7 @@ func TestWinFSPFileSystemWrite(t *testing.T) {
 			gomock.Any(),
 			fileContent,
 			uint64(0), // offset
+			false,     // updateLastDataModificationTime
 		).Return(len(fileContent), virtual.StatusOK)
 
 		// Expect the file attributes to be queried after write

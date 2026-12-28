@@ -5,17 +5,24 @@ package fuse_test
 
 import (
 	"context"
+	"sort"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/buildbarn/bb-remote-execution/internal/mock"
+	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/pool"
 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual"
 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual/fuse"
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
+	"github.com/buildbarn/bb-storage/pkg/random"
+	"github.com/buildbarn/bb-storage/pkg/util"
 	go_fuse "github.com/hanwen/go-fuse/v2/fuse"
 	"github.com/stretchr/testify/require"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"go.uber.org/mock/gomock"
 )
@@ -410,6 +417,185 @@ func TestSimpleRawFileSystemSetAttr(t *testing.T) {
 			},
 		}, attrOut)
 	})
+
+	t.Run("ModificationTime", func(t *testing.T) {
+		// When the writeback cache is enabled, the kernel
+		// sends the modification time of regular files to the
+		// server. Times before 1970 have negative seconds, but
+		// non-negative nanoseconds. These should be both
+		// forwarded and returned properly.
+		rootDirectory.EXPECT().VirtualSetAttributes(
+			gomock.Any(),
+			(&virtual.Attributes{}).SetLastDataModificationTime(time.Unix(-2, 300)),
+			fuse.AttributesMaskForFUSEAttr,
+			gomock.Any(),
+		).DoAndReturn(func(ctx context.Context, in *virtual.Attributes, requested virtual.AttributesMask, out *virtual.Attributes) virtual.Status {
+			out.SetFileType(filesystem.FileTypeRegularFile)
+			out.SetInodeNumber(9001)
+			out.SetLastDataModificationTime(time.Unix(-2, 300))
+			out.SetLinkCount(1)
+			out.SetPermissions(virtual.PermissionsRead | virtual.PermissionsWrite)
+			out.SetSizeBytes(42)
+			return virtual.StatusOK
+		})
+
+		minusTwo := int64(-2)
+		var attrOut go_fuse.AttrOut
+		require.Equal(t, go_fuse.OK, rfs.SetAttr(nil, &go_fuse.SetAttrIn{
+			SetAttrInCommon: go_fuse.SetAttrInCommon{
+				InHeader: go_fuse.InHeader{
+					NodeId: go_fuse.FUSE_ROOT_ID,
+				},
+				Valid:     go_fuse.FATTR_MTIME | go_fuse.FATTR_ATIME | go_fuse.FATTR_CTIME,
+				Atime:     1000,
+				Mtime:     uint64(minusTwo),
+				Ctime:     1001,
+				Mtimensec: 300,
+			},
+		}, &attrOut))
+		require.Equal(t, go_fuse.AttrOut{
+			Attr: go_fuse.Attr{
+				Mode:      go_fuse.S_IFREG | 0o666,
+				Ino:       9001,
+				Nlink:     1,
+				Size:      42,
+				Mtime:     uint64(minusTwo),
+				Mtimensec: 300,
+			},
+		}, attrOut)
+	})
+
+	t.Run("ModificationTimeNow", func(t *testing.T) {
+		// FATTR_MTIME_NOW should be translated to the zero
+		// time, indicating that the server's current time is
+		// to be used.
+		rootDirectory.EXPECT().VirtualSetAttributes(
+			gomock.Any(),
+			(&virtual.Attributes{}).SetLastDataModificationTime(time.Time{}),
+			fuse.AttributesMaskForFUSEAttr,
+			gomock.Any(),
+		).Return(virtual.StatusErrPerm)
+
+		var attrOut go_fuse.AttrOut
+		require.Equal(t, go_fuse.EPERM, rfs.SetAttr(nil, &go_fuse.SetAttrIn{
+			SetAttrInCommon: go_fuse.SetAttrInCommon{
+				InHeader: go_fuse.InHeader{
+					NodeId: go_fuse.FUSE_ROOT_ID,
+				},
+				Valid: go_fuse.FATTR_MTIME | go_fuse.FATTR_MTIME_NOW,
+				Mtime: 12345,
+			},
+		}, &attrOut))
+	})
+}
+
+func TestSimpleRawFileSystemModificationTimeAfterEviction(t *testing.T) {
+	ctrl := gomock.NewController(t)
+
+	// Instead of using mocks, let SimpleRawFileSystem be backed by
+	// an actual directory hierarchy. This allows us to test that
+	// state is retained after the kernel evicts inodes.
+	filePool := mock.NewMockFilePool(ctrl)
+	clock := mock.NewMockClock(ctrl)
+	clock.EXPECT().Now().Return(time.Unix(1000, 0)).AnyTimes()
+	handleAllocator := virtual.NewFUSEHandleAllocator(random.FastThreadSafeGenerator)
+	defaultAttributesSetter := func(requested virtual.AttributesMask, attributes *virtual.Attributes) {}
+	rootDirectory := virtual.NewInMemoryPrepopulatedDirectory(
+		virtual.NewHandleAllocatingFileAllocator(
+			virtual.NewPoolBackedFileAllocator(
+				filePool,
+				util.DefaultErrorLogger,
+				clock,
+				defaultAttributesSetter,
+				virtual.NoNamedAttributesFactory,
+			),
+			handleAllocator,
+		),
+		virtual.NewErrorSymlinkFactory(status.Error(codes.PermissionDenied, "Symlinks not supported")),
+		util.DefaultErrorLogger,
+		handleAllocator,
+		sort.Sort,
+		func(s string) bool { return false },
+		clock,
+		virtual.CaseSensitiveComponentNormalizer,
+		defaultAttributesSetter,
+		virtual.NoNamedAttributesFactory,
+	)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, handleAllocator.RegisterRemovalNotifier, fuse.AllowAuthenticator)
+
+	// Create a file. Its modification time should be the time
+	// at which it was created.
+	underlyingFile := mock.NewMockFileReadWriter(ctrl)
+	filePool.EXPECT().NewFile(pool.ZeroHoleSource, uint64(0)).Return(underlyingFile, nil)
+	var createOut go_fuse.CreateOut
+	require.Equal(t, go_fuse.OK, rfs.Create(nil, &go_fuse.CreateIn{
+		InHeader: go_fuse.InHeader{
+			NodeId: go_fuse.FUSE_ROOT_ID,
+		},
+		Flags: syscall.O_CREAT | syscall.O_WRONLY,
+		Mode:  0o644,
+	}, "out.o", &createOut))
+	require.Equal(t, uint64(1000), createOut.Mtime)
+	nodeID := createOut.NodeId
+
+	// Write data into the file. With the writeback cache enabled,
+	// the kernel maintains the file's modification time and sends
+	// it to us when writing back the inode.
+	underlyingFile.EXPECT().WriteAt([]byte("Hello"), int64(0)).Return(5, nil)
+	n, s := rfs.Write(nil, &go_fuse.WriteIn{
+		InHeader: go_fuse.InHeader{
+			NodeId: nodeID,
+		},
+	}, []byte("Hello"))
+	require.Equal(t, go_fuse.OK, s)
+	require.Equal(t, uint32(5), n)
+
+	var attrOut go_fuse.AttrOut
+	require.Equal(t, go_fuse.OK, rfs.SetAttr(nil, &go_fuse.SetAttrIn{
+		SetAttrInCommon: go_fuse.SetAttrInCommon{
+			InHeader: go_fuse.InHeader{
+				NodeId: nodeID,
+			},
+			Valid:     go_fuse.FATTR_MTIME | go_fuse.FATTR_CTIME,
+			Mtime:     1320937200,
+			Mtimensec: 500,
+			Ctime:     1320937200,
+		},
+	}, &attrOut))
+	require.Equal(t, uint64(1320937200), attrOut.Mtime)
+	require.Equal(t, uint32(500), attrOut.Mtimensec)
+
+	// Writes of dirty pages may still arrive after the kernel has
+	// sent the modification time. These should not alter it.
+	underlyingFile.EXPECT().WriteAt([]byte("World"), int64(5)).Return(5, nil)
+	n, s = rfs.Write(nil, &go_fuse.WriteIn{
+		InHeader: go_fuse.InHeader{
+			NodeId: nodeID,
+		},
+		Offset: 5,
+	}, []byte("World"))
+	require.Equal(t, go_fuse.OK, s)
+	require.Equal(t, uint32(5), n)
+
+	// Close the file and let the kernel evict the inode.
+	rfs.Release(nil, &go_fuse.ReleaseIn{
+		InHeader: go_fuse.InHeader{
+			NodeId: nodeID,
+		},
+		Flags: syscall.O_WRONLY,
+	})
+	rfs.Forget(nodeID, 1)
+
+	// Looking up the file again should yield the modification
+	// time that was provided by the kernel.
+	var entryOut go_fuse.EntryOut
+	require.Equal(t, go_fuse.OK, rfs.Lookup(nil, &go_fuse.InHeader{
+		NodeId: go_fuse.FUSE_ROOT_ID,
+	}, "out.o", &entryOut))
+	require.Equal(t, nodeID, entryOut.NodeId)
+	require.Equal(t, uint64(10), entryOut.Size)
+	require.Equal(t, uint64(1320937200), entryOut.Mtime)
+	require.Equal(t, uint32(500), entryOut.Mtimensec)
 }
 
 func TestSimpleRawFileSystemMknod(t *testing.T) {

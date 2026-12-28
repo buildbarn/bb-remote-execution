@@ -92,6 +92,7 @@ func (d *virtualBuildDirectory) InstallHooks(filePool pool.FilePool, errorLogger
 			virtual.NewPoolBackedFileAllocator(
 				filePool,
 				errorLogger,
+				do.clock,
 				do.defaultAttributesSetter,
 				virtual.InNamedAttributeDirectoryNamedAttributesFactory,
 			),
@@ -107,6 +108,7 @@ func (d *virtualBuildDirectory) InstallHooks(filePool pool.FilePool, errorLogger
 			virtual.NewPoolBackedFileAllocator(
 				filePool,
 				errorLogger,
+				do.clock,
 				do.defaultAttributesSetter,
 				namedAttributesFactory,
 			),

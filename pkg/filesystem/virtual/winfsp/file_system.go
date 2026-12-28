@@ -16,7 +16,6 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/filesystem/windowsext"
 	"github.com/buildbarn/bb-storage/pkg/util"
 	ffi "github.com/winfsp/go-winfsp"
-	"github.com/winfsp/go-winfsp/filetime"
 
 	"golang.org/x/sys/windows"
 )
@@ -119,9 +118,6 @@ const unsupportedCreateOptions = windows.FILE_CREATE_TREE_CONNECTION |
 
 const fileAndDirectoryFlag = windows.FILE_DIRECTORY_FILE | windows.FILE_NON_DIRECTORY_FILE
 
-// The Unix Epoch as a Windows FILETIME.
-const unixEpochAsFiletime = 116444736000000000
-
 var (
 	// Stores the current processes' uid and gid, calculated once.
 	currentUserID  *windows.SID
@@ -220,13 +216,6 @@ func toShareMask(grantedAccess uint32) virtual.ShareMask {
 	return shareMask
 }
 
-// Convert FILETIME to a time.Time object.
-func filetimeToTime(ft uint64) time.Time {
-	nanoseconds := int64(ft-unixEpochAsFiletime) * 100
-	result := time.Unix(0, nanoseconds).UTC()
-	return result
-}
-
 func toVirtualAttributes(leaf virtual.DirectoryChild, attribute uint32, newAttributes *virtual.Attributes, attributesMask *virtual.AttributesMask) error {
 	if attribute != windows.INVALID_FILE_ATTRIBUTES {
 		// Attributes the VFS can't represent are ignored rather than rejected
@@ -284,14 +273,14 @@ func toWinFSPFileInfo(attributes *virtual.Attributes, info *ffi.FSP_FSCTL_FILE_I
 		info.AllocationSize = ((sizeBytes + 4095) / 4096) * 4096
 	}
 
-	info.ChangeTime = filetime.Timestamp(filesystem.DeterministicFileModificationTimestamp)
-	info.CreationTime = filetime.Timestamp(filesystem.DeterministicFileModificationTimestamp)
-	info.LastAccessTime = filetime.Timestamp(filesystem.DeterministicFileModificationTimestamp)
+	info.ChangeTime = timeToFiletime(filesystem.DeterministicFileModificationTimestamp)
+	info.CreationTime = timeToFiletime(filesystem.DeterministicFileModificationTimestamp)
+	info.LastAccessTime = timeToFiletime(filesystem.DeterministicFileModificationTimestamp)
 	lastWriteTime, present := attributes.GetLastDataModificationTime()
 	if !present {
 		lastWriteTime = filesystem.DeterministicFileModificationTimestamp
 	}
-	info.LastWriteTime = filetime.Timestamp(lastWriteTime)
+	info.LastWriteTime = timeToFiletime(lastWriteTime)
 }
 
 const (
@@ -894,7 +883,15 @@ func (fs *FileSystem) Write(ref *ffi.FileSystemRef, handle uintptr, buf []byte, 
 		}
 	}
 
-	written, status := file.VirtualWrite(ctx, buf, offset)
+	// WinFSP requests that the modification time is updated by
+	// setting FspCleanupSetLastWriteTime when calling Cleanup(),
+	// unless it has been set explicitly.
+	written, status := file.VirtualWrite(
+		ctx,
+		buf,
+		offset,
+		/* updateLastDataModificationTime = */ false,
+	)
 	if status != virtual.StatusOK {
 		return written, toNTStatus(status)
 	}

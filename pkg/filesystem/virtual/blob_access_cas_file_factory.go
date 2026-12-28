@@ -175,10 +175,15 @@ func (blobAccessCASFile) virtualSetAttributesCommon(in *Attributes) Status {
 	if _, ok := in.GetSizeBytes(); ok {
 		return StatusErrAccess
 	}
+	// TODO: Modification times are accepted, but not stored. With
+	// the FUSE writeback cache enabled, the kernel reports the time
+	// that was set until it evicts the inode, and the default time
+	// afterwards. Return StatusErrPerm instead? That would cause
+	// touch(1) on input files to fail.
 	return StatusOK
 }
 
-func (blobAccessCASFile) VirtualWrite(ctx context.Context, buf []byte, off uint64) (int, Status) {
+func (blobAccessCASFile) VirtualWrite(ctx context.Context, buf []byte, off uint64, updateLastDataModificationTime bool) (int, Status) {
 	panic("Request to write to read-only file should have been intercepted")
 }
 
