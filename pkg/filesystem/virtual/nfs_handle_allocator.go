@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"io"
 	"sync"
+	"sync/atomic"
 
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 	"github.com/buildbarn/bb-storage/pkg/random"
@@ -223,8 +224,8 @@ func (hn *nfsStatefulHandleAllocation) AsLinkableLeaf(underlyingLeaf LinkableLea
 		LinkableLeaf: underlyingLeaf,
 		pool:         hp,
 		fileHandle:   fileHandle[:],
-		linkCount:    1,
 	}
+	leaf.linkCountAndChangeID.Store(1)
 	hp.statefulLeaves[inodeNumber] = leaf
 	hp.lock.Unlock()
 
@@ -421,6 +422,21 @@ func (d *nfsStatelessDirectory) VirtualSetAttributes(ctx context.Context, in *At
 	return StatusOK
 }
 
+const (
+	// nfsStatefulLinkableLeafLinkCountMask is the mask of the bits
+	// of nfsStatefulLinkableLeaf.linkCountAndChangeID that store
+	// the link count.
+	nfsStatefulLinkableLeafLinkCountMask = 1<<32 - 1
+	// nfsStatefulLinkableLeafLinkCountIncrement is the value to add
+	// to nfsStatefulLinkableLeaf.linkCountAndChangeID to increment
+	// the link count.
+	nfsStatefulLinkableLeafLinkCountIncrement = 1
+	// nfsStatefulLinkableLeafChangeIDIncrement is the value to add
+	// to nfsStatefulLinkableLeaf.linkCountAndChangeID to increment
+	// the change ID.
+	nfsStatefulLinkableLeafChangeIDIncrement = 1 << 32
+)
+
 // nfsStatefulLinkableLeaf is a decorator for LinkableLeaf that augments
 // the results of VirtualGetAttributes() to contain a file handle, inode
 // number and link count. Link() and Unlink() calls are intercepted, and
@@ -430,39 +446,65 @@ type nfsStatefulLinkableLeaf struct {
 	pool       *nfsHandlePool
 	fileHandle []byte
 
-	// Protected by pool.lock.
-	linkCount uint32
-	changeID  uint64
+	// The link count in the lower 32 bits, and the change ID in the
+	// upper 32 bits. Storing both in a single integer permits
+	// VirtualGetAttributes() to obtain them atomically without
+	// picking up pool.lock, which is shared by all files. The
+	// change ID wraps around after 2^32 calls to Link() and
+	// Unlink(), which clients won't observe between two GETATTR
+	// operations.
+	//
+	// Once the link count drops to zero, it is never incremented
+	// again. The transition to zero is performed while holding
+	// pool.lock, so that the file can no longer be resolved
+	// through its file handle afterwards.
+	linkCountAndChangeID atomic.Uint64
 }
 
 func (l *nfsStatefulLinkableLeaf) Link() Status {
-	hp := l.pool
-	hp.lock.Lock()
-	defer hp.lock.Unlock()
-
-	if l.linkCount == 0 {
-		return StatusErrStale
+	for {
+		current := l.linkCountAndChangeID.Load()
+		switch current & nfsStatefulLinkableLeafLinkCountMask {
+		case 0:
+			return StatusErrStale
+		case nfsStatefulLinkableLeafLinkCountMask:
+			// Incrementing the link count any further would
+			// cause it to overflow into the change ID. There
+			// is no status corresponding to EMLINK.
+			return StatusErrInval
+		}
+		if l.linkCountAndChangeID.CompareAndSwap(current, current+nfsStatefulLinkableLeafChangeIDIncrement+nfsStatefulLinkableLeafLinkCountIncrement) {
+			return StatusOK
+		}
 	}
-	l.linkCount++
-	l.changeID++
-	return StatusOK
 }
 
 func (l *nfsStatefulLinkableLeaf) Unlink() {
-	inodeNumber := fileHandleToInodeNumber(l.fileHandle)
+	for {
+		current := l.linkCountAndChangeID.Load()
+		linkCount := current & nfsStatefulLinkableLeafLinkCountMask
+		if linkCount == 0 {
+			panic("Attempted to unlink file with link count zero")
+		}
+		updated := current + nfsStatefulLinkableLeafChangeIDIncrement - nfsStatefulLinkableLeafLinkCountIncrement
+		if linkCount > 1 {
+			if l.linkCountAndChangeID.CompareAndSwap(current, updated) {
+				return
+			}
+			continue
+		}
 
-	hp := l.pool
-	hp.lock.Lock()
-	if l.linkCount == 0 {
-		panic("Attempted to unlink file with link count zero")
-	}
-	l.linkCount--
-	l.changeID++
-	if l.linkCount == 0 {
-		delete(hp.statefulLeaves, inodeNumber)
-		hp.lock.Unlock()
-		l.LinkableLeaf.Unlink()
-	} else {
+		// Removing the last link. Remove the file from the pool
+		// as well, so that it can no longer be resolved.
+		inodeNumber := fileHandleToInodeNumber(l.fileHandle)
+		hp := l.pool
+		hp.lock.Lock()
+		if l.linkCountAndChangeID.CompareAndSwap(current, updated) {
+			delete(hp.statefulLeaves, inodeNumber)
+			hp.lock.Unlock()
+			l.LinkableLeaf.Unlink()
+			return
+		}
 		hp.lock.Unlock()
 	}
 }
@@ -470,13 +512,11 @@ func (l *nfsStatefulLinkableLeaf) Unlink() {
 func (l *nfsStatefulLinkableLeaf) injectAttributes(requested AttributesMask, attributes *Attributes) {
 	setAttributesForFileHandle(l.fileHandle, requested, attributes)
 	if requested&(AttributesMaskChangeID|AttributesMaskLinkCount) != 0 {
-		hp := l.pool
-		hp.lock.RLock()
+		linkCountAndChangeID := l.linkCountAndChangeID.Load()
 		if requested&AttributesMaskChangeID != 0 {
-			attributes.SetChangeID(attributes.GetChangeID() + l.changeID)
+			attributes.SetChangeID(attributes.GetChangeID() + linkCountAndChangeID>>32)
 		}
-		attributes.SetLinkCount(l.linkCount)
-		hp.lock.RUnlock()
+		attributes.SetLinkCount(uint32(linkCountAndChangeID & nfsStatefulLinkableLeafLinkCountMask))
 	}
 }
 
