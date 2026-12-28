@@ -133,9 +133,10 @@ func (d *virtualBuildDirectory) MergeDirectoryContents(ctx context.Context, erro
 		ctx,
 		re_cas.NewDecomposedDirectoryWalker(d.options.directoryFetcher, digest),
 		virtual.NewStatelessHandleAllocatingCASFileFactory(
-			virtual.NewBlobAccessCASFileFactory(
+			virtual.NewModificationTimeRetainingBlobAccessCASFileFactory(
 				ctx,
 				d.options.readInfo,
+				d.options.clock,
 				errorLogger,
 			),
 			d.options.handleAllocator.New(),

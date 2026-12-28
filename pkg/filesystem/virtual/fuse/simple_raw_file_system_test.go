@@ -10,10 +10,13 @@ import (
 	"testing"
 	"time"
 
+	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"github.com/buildbarn/bb-remote-execution/internal/mock"
 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/pool"
 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual"
 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual/fuse"
+	"github.com/buildbarn/bb-storage/pkg/cas"
+	"github.com/buildbarn/bb-storage/pkg/digest"
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 	"github.com/buildbarn/bb-storage/pkg/random"
@@ -596,6 +599,113 @@ func TestSimpleRawFileSystemModificationTimeAfterEviction(t *testing.T) {
 	require.Equal(t, uint64(10), entryOut.Size)
 	require.Equal(t, uint64(1320937200), entryOut.Mtime)
 	require.Equal(t, uint32(500), entryOut.Mtimensec)
+}
+
+func TestSimpleRawFileSystemCASFileModificationTimeAfterEviction(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	// Create two build directories, each containing two read-only
+	// files backed by the Content Addressable Storage that have the
+	// same contents. Each build directory uses its own file factory
+	// and handle allocation, as bb_worker does.
+	clock := mock.NewMockClock(ctrl)
+	clock.EXPECT().Now().Return(time.Unix(1000, 0)).AnyTimes()
+	handleAllocator := virtual.NewFUSEHandleAllocator(random.FastThreadSafeGenerator)
+	defaultAttributesSetter := func(requested virtual.AttributesMask, attributes *virtual.Attributes) {}
+	rootDirectory := virtual.NewInMemoryPrepopulatedDirectory(
+		virtual.NewHandleAllocatingFileAllocator(
+			virtual.NewPoolBackedFileAllocator(
+				pool.EmptyFilePool,
+				util.DefaultErrorLogger,
+				clock,
+				defaultAttributesSetter,
+				virtual.NoNamedAttributesFactory,
+			),
+			handleAllocator,
+		),
+		virtual.NewErrorSymlinkFactory(status.Error(codes.PermissionDenied, "Symlinks not supported")),
+		util.DefaultErrorLogger,
+		handleAllocator,
+		sort.Sort,
+		func(s string) bool { return false },
+		clock,
+		virtual.CaseSensitiveComponentNormalizer,
+		defaultAttributesSetter,
+		virtual.NoNamedAttributesFactory,
+	)
+	fileDigest := digest.MustNewDigest("example", remoteexecution.DigestFunction_MD5, "8b1a9953c4611296a827abf8c47804d7", 123)
+	for _, buildDirectoryName := range []string{"build1", "build2"} {
+		buildDirectory, err := rootDirectory.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent(buildDirectoryName))
+		require.NoError(t, err)
+		casFileFactory := virtual.NewStatelessHandleAllocatingCASFileFactory(
+			virtual.NewModificationTimeRetainingBlobAccessCASFileFactory(ctx, cas.ReadInfo{}, clock, util.DefaultErrorLogger),
+			handleAllocator.New(),
+		)
+		require.NoError(t, buildDirectory.CreateChildren(map[path.Component]virtual.InitialChild{
+			path.MustNewComponent("a.c"): virtual.InitialChild{}.FromLeaf(casFileFactory.LookupFile(fileDigest, false, nil)),
+			path.MustNewComponent("b.c"): virtual.InitialChild{}.FromLeaf(casFileFactory.LookupFile(fileDigest, false, nil)),
+		}, false))
+	}
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, handleAllocator.RegisterRemovalNotifier, fuse.AllowAuthenticator)
+
+	lookup := func(directoryNodeID uint64, name string) *go_fuse.EntryOut {
+		var entryOut go_fuse.EntryOut
+		require.Equal(t, go_fuse.OK, rfs.Lookup(nil, &go_fuse.InHeader{
+			NodeId: directoryNodeID,
+		}, name, &entryOut))
+		return &entryOut
+	}
+	build1NodeID := lookup(go_fuse.FUSE_ROOT_ID, "build1").NodeId
+	build2NodeID := lookup(go_fuse.FUSE_ROOT_ID, "build2").NodeId
+
+	// Set the modification time of a.c, as touch(1) does. As the
+	// file is read-only, setting its size should still fail.
+	fileNodeID := lookup(build1NodeID, "a.c").NodeId
+	var attrOut go_fuse.AttrOut
+	require.Equal(t, go_fuse.EACCES, rfs.SetAttr(nil, &go_fuse.SetAttrIn{
+		SetAttrInCommon: go_fuse.SetAttrInCommon{
+			InHeader: go_fuse.InHeader{
+				NodeId: fileNodeID,
+			},
+			Valid: go_fuse.FATTR_SIZE | go_fuse.FATTR_MTIME,
+			Mtime: 1234,
+		},
+	}, &attrOut))
+	var getAttrOut go_fuse.AttrOut
+	require.Equal(t, go_fuse.OK, rfs.GetAttr(nil, &go_fuse.GetAttrIn{
+		InHeader: go_fuse.InHeader{
+			NodeId: fileNodeID,
+		},
+	}, &getAttrOut))
+	require.Equal(t, uint64(0), getAttrOut.Mtime)
+	require.Equal(t, go_fuse.OK, rfs.SetAttr(nil, &go_fuse.SetAttrIn{
+		SetAttrInCommon: go_fuse.SetAttrInCommon{
+			InHeader: go_fuse.InHeader{
+				NodeId: fileNodeID,
+			},
+			Valid:     go_fuse.FATTR_MTIME,
+			Mtime:     1320937200,
+			Mtimensec: 500,
+		},
+	}, &attrOut))
+	require.Equal(t, uint64(1320937200), attrOut.Mtime)
+
+	// Let the kernel evict the inode. Looking up the file again
+	// should yield the time that was set. b.c has the same inode
+	// number, meaning it must report the same time.
+	rfs.Forget(fileNodeID, 1)
+	for _, name := range []string{"a.c", "b.c"} {
+		entryOut := lookup(build1NodeID, name)
+		require.Equal(t, fileNodeID, entryOut.NodeId)
+		require.Equal(t, uint64(1320937200), entryOut.Mtime)
+		require.Equal(t, uint32(500), entryOut.Mtimensec)
+	}
+
+	// The time must not leak into the other build directory,
+	// where the same file has a different inode number.
+	entryOut := lookup(build2NodeID, "a.c")
+	require.NotEqual(t, fileNodeID, entryOut.NodeId)
+	require.Equal(t, uint64(0), entryOut.Mtime)
 }
 
 func TestSimpleRawFileSystemMknod(t *testing.T) {

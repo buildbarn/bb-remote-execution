@@ -2,12 +2,16 @@ package virtual
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	re_cas "github.com/buildbarn/bb-remote-execution/pkg/cas"
 	"github.com/buildbarn/bb-remote-execution/pkg/proto/bazeloutputservice"
 	bazeloutputservicerev2 "github.com/buildbarn/bb-remote-execution/pkg/proto/bazeloutputservice/rev2"
 	"github.com/buildbarn/bb-storage/pkg/cas"
+	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/digest"
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/util"
@@ -18,21 +22,133 @@ import (
 )
 
 type blobAccessCASFileFactory struct {
-	context     context.Context
-	readInfo    cas.ReadInfo
-	errorLogger util.ErrorLogger
+	context                   context.Context
+	readInfo                  cas.ReadInfo
+	errorLogger               util.ErrorLogger
+	lastDataModificationTimes lastDataModificationTimeStore
 }
 
 // NewBlobAccessCASFileFactory creates a CASFileFactory that can be used
-// to create FUSE files that are directly backed by BlobAccess. Files
-// created by this factory are entirely immutable; it is only possible
-// to read their contents.
+// to create FUSE files that are directly backed by BlobAccess. The
+// contents of files created by this factory are immutable; it is only
+// possible to read them.
+//
+// Requests to set the modification time of files are accepted, but the
+// time is discarded. This makes this factory suitable for being shared
+// by many file system views for an indefinite amount of time.
 func NewBlobAccessCASFileFactory(ctx context.Context, readInfo cas.ReadInfo, errorLogger util.ErrorLogger) CASFileFactory {
+	return &blobAccessCASFileFactory{
+		context:                   ctx,
+		readInfo:                  readInfo,
+		errorLogger:               errorLogger,
+		lastDataModificationTimes: discardingLastDataModificationTimeStore{},
+	}
+}
+
+// NewModificationTimeRetainingBlobAccessCASFileFactory is identical to
+// NewBlobAccessCASFileFactory, except that modification times that are
+// set on files are retained.
+//
+// Files created by this factory that have the same digest and
+// executable bit share their modification time, as they share an inode
+// number when this factory is wrapped by a single stateless or
+// resolvable handle allocation. Each factory should therefore be
+// wrapped by exactly one handle allocation, and vice versa, and a
+// separate factory should be used for every set of files that should
+// not share modification times (e.g., every build directory). Memory is
+// only used for files whose modification time has been set, and is
+// released when the factory is.
+func NewModificationTimeRetainingBlobAccessCASFileFactory(ctx context.Context, readInfo cas.ReadInfo, clock clock.Clock, errorLogger util.ErrorLogger) CASFileFactory {
 	return &blobAccessCASFileFactory{
 		context:     ctx,
 		readInfo:    readInfo,
 		errorLogger: errorLogger,
+		lastDataModificationTimes: &retainingLastDataModificationTimeStore{
+			clock: clock,
+		},
 	}
+}
+
+// blobAccessCASFileKey identifies all files created by a
+// blobAccessCASFileFactory that share the same modification time.
+type blobAccessCASFileKey struct {
+	digest       digest.Digest
+	isExecutable bool
+}
+
+// blobAccessCASFileLastDataModificationTime is a modification time
+// that has been set on files created by a blobAccessCASFileFactory,
+// and the change ID that is reported along with it. Instances are
+// immutable, so that they can be read without picking up locks.
+type blobAccessCASFileLastDataModificationTime struct {
+	time     time.Time
+	changeID uint64
+}
+
+// lastDataModificationTimeStore is used by blobAccessCASFileFactory to
+// store modification times that are set on files.
+type lastDataModificationTimeStore interface {
+	get(key blobAccessCASFileKey) *blobAccessCASFileLastDataModificationTime
+	set(key blobAccessCASFileKey, t time.Time)
+}
+
+// discardingLastDataModificationTimeStore is an implementation of
+// lastDataModificationTimeStore that discards all modification times.
+type discardingLastDataModificationTimeStore struct{}
+
+func (discardingLastDataModificationTimeStore) get(key blobAccessCASFileKey) *blobAccessCASFileLastDataModificationTime {
+	return nil
+}
+
+func (discardingLastDataModificationTimeStore) set(key blobAccessCASFileKey, t time.Time) {}
+
+// retainingLastDataModificationTimeStore is an implementation of
+// lastDataModificationTimeStore that retains all modification times.
+type retainingLastDataModificationTimeStore struct {
+	clock clock.Clock
+
+	// Whether times is non-empty. This permits get() to skip
+	// looking up the file in the common case where no modification
+	// times have been set.
+	hasTimes atomic.Bool
+
+	// Serializes calls to set(), so that change IDs are incremented
+	// properly. Calls to get() don't need to pick up this lock.
+	lock sync.Mutex
+	// Modification times that have been set, having keys of type
+	// blobAccessCASFileKey and values of type
+	// *blobAccessCASFileLastDataModificationTime.
+	times sync.Map
+}
+
+func (s *retainingLastDataModificationTimeStore) get(key blobAccessCASFileKey) *blobAccessCASFileLastDataModificationTime {
+	if !s.hasTimes.Load() {
+		return nil
+	}
+	value, ok := s.times.Load(key)
+	if !ok {
+		return nil
+	}
+	return value.(*blobAccessCASFileLastDataModificationTime)
+}
+
+func (s *retainingLastDataModificationTimeStore) set(key blobAccessCASFileKey, t time.Time) {
+	// A zero time indicates that the current time should be used
+	// (e.g., utimensat() with UTIME_NOW).
+	if t.IsZero() {
+		t = s.clock.Now()
+	}
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	changeID := uint64(1)
+	if previous := s.get(key); previous != nil {
+		changeID += previous.changeID
+	}
+	s.times.Store(key, &blobAccessCASFileLastDataModificationTime{
+		time:     t,
+		changeID: changeID,
+	})
+	s.hasTimes.Store(true)
 }
 
 func (cff *blobAccessCASFileFactory) LookupFile(blobDigest digest.Digest, isExecutable bool, readMonitor FileReadMonitor) LinkableLeaf {
@@ -107,8 +223,18 @@ func (f *blobAccessCASFile) virtualApplyCommon(data any) bool {
 	return true
 }
 
-func (f *blobAccessCASFile) virtualGetAttributesCommon(attributes *Attributes) {
-	attributes.SetChangeID(0)
+func (f *blobAccessCASFile) virtualGetAttributesCommon(requested AttributesMask, isExecutable bool, attributes *Attributes) {
+	changeID := uint64(0)
+	if requested&(AttributesMaskChangeID|AttributesMaskLastDataModificationTime) != 0 {
+		if lastDataModificationTime := f.factory.lastDataModificationTimes.get(blobAccessCASFileKey{
+			digest:       f.digest,
+			isExecutable: isExecutable,
+		}); lastDataModificationTime != nil {
+			attributes.SetLastDataModificationTime(lastDataModificationTime.time)
+			changeID = lastDataModificationTime.changeID
+		}
+	}
+	attributes.SetChangeID(changeID)
 	attributes.SetFileType(filesystem.FileTypeRegularFile)
 	attributes.SetHasNamedAttributes(false)
 	attributes.SetIsInNamedAttributeDirectory(false)
@@ -154,7 +280,7 @@ func (f *blobAccessCASFile) VirtualRead(ctx context.Context, buf []byte, off uin
 
 func (blobAccessCASFile) VirtualClose(shareAccess ShareMask) {}
 
-func (blobAccessCASFile) virtualSetAttributesCommon(in *Attributes) Status {
+func (f *blobAccessCASFile) virtualSetAttributesCommon(in *Attributes, isExecutable bool) Status {
 	// TODO: chmod() calls against CAS backed files should not be
 	// permitted. Unfortunately, we allowed it in the past. When
 	// using bb_clientd's Bazel Output Service, we see Bazel
@@ -175,11 +301,16 @@ func (blobAccessCASFile) virtualSetAttributesCommon(in *Attributes) Status {
 	if _, ok := in.GetSizeBytes(); ok {
 		return StatusErrAccess
 	}
-	// TODO: Modification times are accepted, but not stored. With
-	// the FUSE writeback cache enabled, the kernel reports the time
-	// that was set until it evicts the inode, and the default time
-	// afterwards. Return StatusErrPerm instead? That would cause
-	// touch(1) on input files to fail.
+	// Even though the contents of the file are immutable, the
+	// owner of a read-only file may set its modification time.
+	// Store it if requested, so that it is retained when the kernel
+	// evicts the inode.
+	if t, ok := in.GetLastDataModificationTime(); ok {
+		f.factory.lastDataModificationTimes.set(blobAccessCASFileKey{
+			digest:       f.digest,
+			isExecutable: isExecutable,
+		}, t)
+	}
 	return StatusOK
 }
 
@@ -215,7 +346,7 @@ func (f *regularBlobAccessCASFile) VirtualApply(data any) bool {
 }
 
 func (f *regularBlobAccessCASFile) VirtualGetAttributes(ctx context.Context, requested AttributesMask, attributes *Attributes) {
-	f.virtualGetAttributesCommon(attributes)
+	f.virtualGetAttributesCommon(requested, false, attributes)
 	attributes.SetPermissions(PermissionsRead)
 }
 
@@ -228,7 +359,7 @@ func (f *regularBlobAccessCASFile) VirtualOpenSelf(ctx context.Context, shareAcc
 }
 
 func (f *regularBlobAccessCASFile) VirtualSetAttributes(ctx context.Context, in *Attributes, requested AttributesMask, out *Attributes) Status {
-	if s := f.virtualSetAttributesCommon(in); s != StatusOK {
+	if s := f.virtualSetAttributesCommon(in, false); s != StatusOK {
 		return s
 	}
 	f.VirtualGetAttributes(ctx, requested, out)
@@ -256,7 +387,7 @@ func (f *executableBlobAccessCASFile) VirtualApply(data any) bool {
 }
 
 func (f *executableBlobAccessCASFile) VirtualGetAttributes(ctx context.Context, requested AttributesMask, attributes *Attributes) {
-	f.virtualGetAttributesCommon(attributes)
+	f.virtualGetAttributesCommon(requested, true, attributes)
 	attributes.SetPermissions(PermissionsRead | PermissionsExecute)
 }
 
@@ -269,7 +400,7 @@ func (f *executableBlobAccessCASFile) VirtualOpenSelf(ctx context.Context, share
 }
 
 func (f *executableBlobAccessCASFile) VirtualSetAttributes(ctx context.Context, in *Attributes, requested AttributesMask, out *Attributes) Status {
-	if s := f.virtualSetAttributesCommon(in); s != StatusOK {
+	if s := f.virtualSetAttributesCommon(in, true); s != StatusOK {
 		return s
 	}
 	f.VirtualGetAttributes(ctx, requested, out)

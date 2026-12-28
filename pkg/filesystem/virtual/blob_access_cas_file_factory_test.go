@@ -3,6 +3,7 @@ package virtual_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"github.com/buildbarn/bb-remote-execution/internal/mock"
@@ -387,4 +388,143 @@ func TestBlobAccessCASFileFactoryAppendOutputPathPersistencyDirectoryNode(t *tes
 			},
 		},
 	}, &directory)
+}
+
+func TestBlobAccessCASFileFactoryLastDataModificationTime(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	clock := mock.NewMockClock(ctrl)
+	errorLogger := mock.NewMockErrorLogger(ctrl)
+	casFileFactory1 := virtual.NewModificationTimeRetainingBlobAccessCASFileFactory(ctx, cas.ReadInfo{}, clock, errorLogger)
+	casFileFactory2 := virtual.NewModificationTimeRetainingBlobAccessCASFileFactory(ctx, cas.ReadInfo{}, clock, errorLogger)
+
+	// Files having the same digest and executable bit are assigned
+	// the same inode number by handle allocators, meaning they
+	// should share the same modification time. Files with a
+	// different executable bit or created by another factory (e.g.,
+	// belonging to another build directory) should not.
+	fileDigest := digest.MustNewDigest("example", remoteexecution.DigestFunction_MD5, "8b1a9953c4611296a827abf8c47804d7", 123)
+	file1 := casFileFactory1.LookupFile(fileDigest, false, nil)
+	file2 := casFileFactory1.LookupFile(fileDigest, false, nil)
+	executableFile := casFileFactory1.LookupFile(fileDigest, true, nil)
+	otherFactoryFile := casFileFactory2.LookupFile(fileDigest, false, nil)
+
+	const requested = virtual.AttributesMaskChangeID | virtual.AttributesMaskLastDataModificationTime
+	requireLastDataModificationTime := func(t *testing.T, f virtual.Leaf, expectedChangeID uint64, expectedTime *time.Time) {
+		var attributes virtual.Attributes
+		f.VirtualGetAttributes(ctx, requested, &attributes)
+		require.Equal(t, expectedChangeID, attributes.GetChangeID())
+		lastDataModificationTime, ok := attributes.GetLastDataModificationTime()
+		if expectedTime == nil {
+			require.False(t, ok)
+		} else {
+			require.True(t, ok)
+			require.Equal(t, *expectedTime, lastDataModificationTime)
+		}
+	}
+
+	t.Run("Initial", func(t *testing.T) {
+		// Without a modification time set, files should not
+		// report one, so that the default is used.
+		requireLastDataModificationTime(t, file1, 0, nil)
+	})
+
+	t.Run("ExplicitTime", func(t *testing.T) {
+		explicitTime := time.Unix(-1, 500)
+		var out virtual.Attributes
+		require.Equal(t, virtual.StatusOK, file1.VirtualSetAttributes(
+			ctx,
+			(&virtual.Attributes{}).SetLastDataModificationTime(explicitTime),
+			requested,
+			&out,
+		))
+		require.Equal(t, uint64(1), out.GetChangeID())
+		lastDataModificationTime, ok := out.GetLastDataModificationTime()
+		require.True(t, ok)
+		require.Equal(t, explicitTime, lastDataModificationTime)
+
+		requireLastDataModificationTime(t, file1, 1, &explicitTime)
+		requireLastDataModificationTime(t, file2, 1, &explicitTime)
+		requireLastDataModificationTime(t, executableFile, 0, nil)
+		requireLastDataModificationTime(t, otherFactoryFile, 0, nil)
+	})
+
+	t.Run("CurrentTime", func(t *testing.T) {
+		// The zero time indicates that the current time should
+		// be used, as is done by utimensat() with UTIME_NOW.
+		currentTime := time.Unix(1000, 0)
+		clock.EXPECT().Now().Return(currentTime)
+		require.Equal(t, virtual.StatusOK, file2.VirtualSetAttributes(
+			ctx,
+			(&virtual.Attributes{}).SetLastDataModificationTime(time.Time{}),
+			0,
+			&virtual.Attributes{},
+		))
+
+		requireLastDataModificationTime(t, file1, 2, &currentTime)
+		requireLastDataModificationTime(t, file2, 2, &currentTime)
+	})
+
+	t.Run("Truncate", func(t *testing.T) {
+		// The contents of the file remain immutable. A request
+		// that also attempts to truncate the file should fail
+		// without altering the modification time.
+		require.Equal(t, virtual.StatusErrAccess, file1.VirtualSetAttributes(
+			ctx,
+			(&virtual.Attributes{}).
+				SetLastDataModificationTime(time.Unix(2000, 0)).
+				SetSizeBytes(0),
+			0,
+			&virtual.Attributes{},
+		))
+
+		currentTime := time.Unix(1000, 0)
+		requireLastDataModificationTime(t, file1, 2, &currentTime)
+	})
+
+	t.Run("Chown", func(t *testing.T) {
+		// Ownership cannot be changed. This should also not
+		// cause the modification time to be altered.
+		require.Equal(t, virtual.StatusErrPerm, file1.VirtualSetAttributes(
+			ctx,
+			(&virtual.Attributes{}).
+				SetLastDataModificationTime(time.Unix(2000, 0)).
+				SetOwnerUserID(1000),
+			0,
+			&virtual.Attributes{},
+		))
+
+		currentTime := time.Unix(1000, 0)
+		requireLastDataModificationTime(t, file1, 2, &currentTime)
+	})
+}
+
+func TestBlobAccessCASFileFactoryLastDataModificationTimeDiscarded(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	// Factories created through NewBlobAccessCASFileFactory()
+	// may be shared indefinitely. Requests to set modification
+	// times should be accepted, but the times should be discarded.
+	errorLogger := mock.NewMockErrorLogger(ctrl)
+	casFileFactory := virtual.NewBlobAccessCASFileFactory(ctx, cas.ReadInfo{}, errorLogger)
+	fileDigest := digest.MustNewDigest("example", remoteexecution.DigestFunction_MD5, "8b1a9953c4611296a827abf8c47804d7", 123)
+	f := casFileFactory.LookupFile(fileDigest, false, nil)
+
+	const requested = virtual.AttributesMaskChangeID | virtual.AttributesMaskLastDataModificationTime
+	var out virtual.Attributes
+	require.Equal(t, virtual.StatusOK, f.VirtualSetAttributes(
+		ctx,
+		(&virtual.Attributes{}).SetLastDataModificationTime(time.Unix(1000, 0)),
+		requested,
+		&out,
+	))
+	require.Equal(t, uint64(0), out.GetChangeID())
+	_, ok := out.GetLastDataModificationTime()
+	require.False(t, ok)
+
+	var attributes virtual.Attributes
+	casFileFactory.LookupFile(fileDigest, false, nil).VirtualGetAttributes(ctx, requested, &attributes)
+	require.Equal(t, uint64(0), attributes.GetChangeID())
+	_, ok = attributes.GetLastDataModificationTime()
+	require.False(t, ok)
 }
