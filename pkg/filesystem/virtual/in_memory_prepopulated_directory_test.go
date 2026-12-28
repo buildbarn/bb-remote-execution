@@ -580,7 +580,7 @@ func TestInMemoryPrepopulatedDirectoryCaseInsensitive(t *testing.T) {
 	t.Run("CreateChildrenCollision", func(t *testing.T) {
 		// Existing children should be left in place, even if
 		// overwriting is enabled.
-		require.Equal(t, syscall.EEXIST, d.CreateChildren(map[path.Component]virtual.InitialChild{
+		testutil.RequireEqualStatus(t, status.Error(codes.InvalidArgument, "Children \"MyFile\" and \"myfile\" have the same name on this file system"), d.CreateChildren(map[path.Component]virtual.InitialChild{
 			path.MustNewComponent("MyFile"): virtual.InitialChild{}.FromLeaf(mock.NewMockLinkableLeaf(ctrl)),
 			path.MustNewComponent("myfile"): virtual.InitialChild{}.FromLeaf(mock.NewMockLinkableLeaf(ctrl)),
 		}, true))
@@ -610,7 +610,7 @@ func TestInMemoryPrepopulatedDirectoryCaseInsensitive(t *testing.T) {
 		leaf2.EXPECT().Unlink()
 
 		_, err = childDirectory.ReadDir()
-		require.Equal(t, syscall.EEXIST, err)
+		testutil.RequireEqualStatus(t, status.Error(codes.InvalidArgument, "Children \"Foo\" and \"foo\" have the same name on this file system"), err)
 	})
 }
 

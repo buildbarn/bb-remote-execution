@@ -14,6 +14,9 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 	"github.com/buildbarn/bb-storage/pkg/util"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // StringMatcher is a function type that has the same signature as
@@ -66,15 +69,20 @@ func newInMemorySubtree(fileAllocator FileAllocator, symlinkFactory SymlinkFacto
 	}
 }
 
-// checkNamesUnique returns EEXIST if two or more children have the same
-// name after normalization.
+// checkNamesUnique returns an error if two or more children have the
+// same name after normalization.
 func (s *inMemorySubtree) checkNamesUnique(children map[path.Component]InitialChild) error {
-	normalizedNames := make(map[NormalizedComponent]struct{}, len(children))
+	names := make(map[NormalizedComponent]string, len(children))
 	for name := range children {
-		normalizedNames[s.filesystem.normalizer.Normalize(name)] = struct{}{}
-	}
-	if len(normalizedNames) != len(children) {
-		return syscall.EEXIST
+		normalizedName := s.filesystem.normalizer.Normalize(name)
+		name1 := name.String()
+		if name2, ok := names[normalizedName]; ok {
+			if name1 > name2 {
+				name1, name2 = name2, name1
+			}
+			return status.Errorf(codes.InvalidArgument, "Children %#v and %#v have the same name on this file system", name1, name2)
+		}
+		names[normalizedName] = name1
 	}
 	return nil
 }
