@@ -66,6 +66,19 @@ func newInMemorySubtree(fileAllocator FileAllocator, symlinkFactory SymlinkFacto
 	}
 }
 
+// checkNamesUnique returns EEXIST if two or more children have the same
+// name after normalization.
+func (s *inMemorySubtree) checkNamesUnique(children map[path.Component]InitialChild) error {
+	normalizedNames := make(map[NormalizedComponent]struct{}, len(children))
+	for name := range children {
+		normalizedNames[s.filesystem.normalizer.Normalize(name)] = struct{}{}
+	}
+	if len(normalizedNames) != len(children) {
+		return syscall.EEXIST
+	}
+	return nil
+}
+
 func (s *inMemorySubtree) createNewDirectory(initialContentsFetcher InitialContentsFetcher) *inMemoryPrepopulatedDirectory {
 	d := &inMemoryPrepopulatedDirectory{
 		NamedAttributes:        s.namedAttributesFactory.NewNamedAttributes(),
@@ -302,6 +315,14 @@ func (i *inMemoryPrepopulatedDirectory) getContents() (*inMemoryDirectoryContent
 	if i.initialContentsFetcher != nil {
 		children, err := i.initialContentsFetcher.FetchContents(func(name path.Component) FileReadMonitor { return nil })
 		if err != nil {
+			return nil, err
+		}
+		if err := i.subtree.checkNamesUnique(children); err != nil {
+			for _, child := range children {
+				if _, leaf := child.GetPair(); leaf != nil {
+					leaf.Unlink()
+				}
+			}
 			return nil, err
 		}
 		i.initialContentsFetcher = nil
@@ -554,6 +575,11 @@ func (i *inMemoryPrepopulatedDirectory) CreateChildren(children map[path.Compone
 	if contents.isDeleted {
 		i.lock.Unlock()
 		return syscall.ENOENT
+	}
+
+	if err := i.subtree.checkNamesUnique(children); err != nil {
+		i.lock.Unlock()
+		return err
 	}
 
 	// Remove entries that are about to be overwritten.
