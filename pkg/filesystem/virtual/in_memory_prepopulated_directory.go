@@ -72,6 +72,10 @@ func newInMemorySubtree(fileAllocator FileAllocator, symlinkFactory SymlinkFacto
 // checkNamesUnique returns an error if two or more children have the
 // same name after normalization.
 func (s *inMemorySubtree) checkNamesUnique(children map[path.Component]InitialChild) error {
+	if s.filesystem.normalizer == CaseSensitiveComponentNormalizer {
+		// Names are already unique.
+		return nil
+	}
 	names := make(map[NormalizedComponent]string, len(children))
 	for name := range children {
 		normalizedName := s.filesystem.normalizer.Normalize(name)
