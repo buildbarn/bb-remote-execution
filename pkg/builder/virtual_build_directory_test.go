@@ -10,7 +10,6 @@ import (
 	"github.com/buildbarn/bb-remote-execution/pkg/builder"
 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual"
 	"github.com/buildbarn/bb-storage/pkg/cas"
-	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/digest"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 	"github.com/buildbarn/bb-storage/pkg/random"
@@ -37,6 +36,15 @@ func TestVirtualBuildDirectoryMergeDirectoryContentsFailure(t *testing.T) {
 	rootDigest := digest.MustNewDigest("hello", remoteexecution.DigestFunction_MD5, "8b1a9953c4611296a827abf8c47804d7", 5)
 	directoryFetcher := mock.NewMockDirectoryFetcher(ctrl)
 	directoryFetcher.EXPECT().GetDirectory(ctx, rootDigest).Return(&remoteexecution.Directory{
+		Directories: []*remoteexecution.DirectoryNode{
+			{
+				Name: "directory",
+				Digest: &remoteexecution.Digest{
+					Hash:      "6fc422233a40a75a1f028e11c3cd1140",
+					SizeBytes: 7,
+				},
+			},
+		},
 		Symlinks: []*remoteexecution.SymlinkNode{
 			{Name: "symlink", Target: "target"},
 		},
@@ -55,7 +63,7 @@ func TestVirtualBuildDirectoryMergeDirectoryContentsFailure(t *testing.T) {
 		/* characterDeviceFactory = */ nil,
 		virtual.NewFUSEHandleAllocator(random.FastThreadSafeGenerator),
 		/* defaultAttributesSetter = */ nil,
-		clock.SystemClock,
+		/* clock = */ nil,
 	)
 	require.Equal(t, syscall.EEXIST, buildDirectory.MergeDirectoryContents(ctx, mock.NewMockErrorLogger(ctrl), rootDigest, nil))
 }
