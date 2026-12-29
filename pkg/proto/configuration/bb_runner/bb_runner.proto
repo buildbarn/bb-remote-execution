@@ -30,6 +30,9 @@ message ApplicationConfiguration {
   bool set_tmpdir_environment_variable = 5;
 
   // Optional helper process for resolving /tmp.
+  //
+  // All commands share a single /tmp, so commands are rejected while
+  // another one is running.
   buildbarn.configuration.grpc.ClientConfiguration
       temporary_directory_installer = 6;
 
