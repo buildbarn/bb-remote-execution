@@ -3482,10 +3482,9 @@ func nfsv4NewComponent(name string) (path.Component, nfsv4.Nfsstat4) {
 
 // timeToNfstime4 converts a timestamp to its NFSv4 equivalent.
 func timeToNfstime4(t time.Time) nfsv4.Nfstime4 {
-	nanos := t.UnixNano()
 	return nfsv4.Nfstime4{
-		Seconds:  nanos / 1e9,
-		Nseconds: uint32(nanos % 1e9),
+		Seconds:  t.Unix(),
+		Nseconds: uint32(t.Nanosecond()),
 	}
 }
 

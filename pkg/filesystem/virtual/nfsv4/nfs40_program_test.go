@@ -1870,6 +1870,72 @@ func TestNFS40ProgramCompound_OP_GETATTR(t *testing.T) {
 		}, res)
 	})
 
+	t.Run("TimestampRange", func(t *testing.T) {
+		// Timestamps prior to 1970 must be encoded with a
+		// negative number of seconds, and a non-negative number
+		// of nanoseconds. Timestamps that are too far away from
+		// 1970 to be represented as a 64-bit number of
+		// nanoseconds should also be supported.
+		for _, expected := range []nfsv4_xdr.Nfstime4{
+			{Seconds: -2, Nseconds: 500000000},
+			{Seconds: -1, Nseconds: 0},
+			{Seconds: 0, Nseconds: 999999999},
+			{Seconds: -62135596800, Nseconds: 1},
+			{Seconds: 32503680000, Nseconds: 123456789},
+		} {
+			rootDirectory.EXPECT().VirtualGetAttributes(
+				ctx,
+				virtual.AttributesMaskLastDataModificationTime,
+				gomock.Any(),
+			).Do(func(ctx context.Context, requested virtual.AttributesMask, attributes *virtual.Attributes) {
+				attributes.SetLastDataModificationTime(time.Unix(expected.Seconds, int64(expected.Nseconds)))
+			})
+
+			res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+				Tag: "getattr",
+				Argarray: []nfsv4_xdr.NfsArgop4{
+					&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
+					&nfsv4_xdr.NfsArgop4_OP_GETATTR{
+						Opgetattr: nfsv4_xdr.Getattr4args{
+							AttrRequest: nfsv4_xdr.Bitmap4{
+								0,
+								1 << (nfsv4_xdr.FATTR4_TIME_MODIFY - 32),
+							},
+						},
+					},
+				},
+			})
+			require.NoError(t, err)
+			attrVals := bytes.NewBuffer(nil)
+			_, err = expected.WriteTo(attrVals)
+			require.NoError(t, err)
+			require.Equal(t, &nfsv4_xdr.Compound4res{
+				Tag: "getattr",
+				Resarray: []nfsv4_xdr.NfsResop4{
+					&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
+						Opputrootfh: nfsv4_xdr.Putrootfh4res{
+							Status: nfsv4_xdr.NFS4_OK,
+						},
+					},
+					&nfsv4_xdr.NfsResop4_OP_GETATTR{
+						Opgetattr: &nfsv4_xdr.Getattr4res_NFS4_OK{
+							Resok4: nfsv4_xdr.Getattr4resok{
+								ObjAttributes: nfsv4_xdr.Fattr4{
+									Attrmask: nfsv4_xdr.Bitmap4{
+										0,
+										1 << (nfsv4_xdr.FATTR4_TIME_MODIFY - 32),
+									},
+									AttrVals: attrVals.Bytes(),
+								},
+							},
+						},
+					},
+				},
+				Status: nfsv4_xdr.NFS4_OK,
+			}, res)
+		}
+	})
+
 	t.Run("NamedAttributeDirectory", func(t *testing.T) {
 		// Even though a named attribute directory reports file
 		// type filesystem.FileTypeDirectory, at the NFSv4
