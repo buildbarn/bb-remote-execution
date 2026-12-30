@@ -182,6 +182,19 @@ func TestLocalRunnerRun(t *testing.T) {
 		require.Empty(t, stderr)
 	})
 
+	t.Run("InvalidEnvironmentVariableName", func(t *testing.T) {
+		localRunner := runner.NewLocalRunner(buildDirectory, buildDirectoryPathBuilder, runner.NewPlainCommandCreator(&syscall.SysProcAttr{}), false)
+		_, err := localRunner.Run(context.Background(), &runner_pb.RunRequest{
+			Arguments:            runner.NewPlainStringTemplates(getEnvCommand),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{"A=B": "C"}),
+			StdoutPath:           "InvalidEnvironmentVariableName/stdout",
+			StderrPath:           "InvalidEnvironmentVariableName/stderr",
+			InputRootDirectory:   "InvalidEnvironmentVariableName/root",
+			TemporaryDirectory:   "InvalidEnvironmentVariableName/tmp",
+		})
+		testutil.RequireEqualStatus(t, status.Error(codes.InvalidArgument, "Environment variable \"A=B\" has an invalid name"), err)
+	})
+
 	t.Run("BuildDirectoryAbsolutePath", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			return
