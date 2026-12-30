@@ -47,6 +47,70 @@ type PrepopulatedDirectoryChild = Child[PrepopulatedDirectory, LinkableLeaf, Nod
 // such as the owner user/group ID.
 type DefaultAttributesSetter func(requested AttributesMask, attributes *Attributes)
 
+// EntryAddedReason describes why an entry appeared in a directory, as
+// reported to ChangeObserver.EntryAdded().
+type EntryAddedReason int
+
+const (
+	// EntryCreated means that the child was created in the
+	// directory.
+	EntryCreated EntryAddedReason = iota
+	// EntryLinked means that a hard link to an existing leaf was
+	// created. The leaf may belong to any directory hierarchy,
+	// including one that has another ChangeObserver or none.
+	EntryLinked
+	// EntryMoved means that the child was moved here from
+	// elsewhere in the same directory hierarchy.
+	EntryMoved
+	// EntryMovedFromOtherHierarchy means that the child was moved
+	// here from another directory hierarchy, which may have
+	// another ChangeObserver, the same one, or none.
+	EntryMovedFromOtherHierarchy
+)
+
+// ChangeObserver is notified of changes to the directories in a
+// hierarchy of PrepopulatedDirectory objects, for example to track
+// whether files that are expected to be present are still there.
+// Loading the initial contents of a directory is not reported.
+//
+// Calls are made while the locks of up to three directories are held
+// (a rename holds those of the source, the target and a directory it
+// replaces), and may be made for different directories at the same
+// time. Implementations must therefore not call into the hierarchy,
+// except to obtain the attributes of a leaf that is passed in, and must
+// not block on anything that a thread inside the hierarchy may hold,
+// such as a lock of their own that is also held while calling into it.
+type ChangeObserver interface {
+	// EntryAdded is called after a child has been created in,
+	// linked into or moved into a directory.
+	EntryAdded(directory PrepopulatedDirectory, name path.Component, child PrepopulatedDirectoryChild, reason EntryAddedReason)
+
+	// EntryRemoved is called after a child has been removed from a
+	// directory, or replaced. moved is set if the child was moved
+	// elsewhere in the same hierarchy, in which case EntryAdded is
+	// called for its new location with EntryMoved, and a directory
+	// keeps its contents. A child that is moved into another
+	// hierarchy is reported as removed.
+	// When a directory and its contents are removed, the contents
+	// may be reported before or after the directory itself. A leaf
+	// may or may not have been unlinked already, so its link count
+	// is not meaningful.
+	EntryRemoved(directory PrepopulatedDirectory, name path.Component, child PrepopulatedDirectoryChild, moved bool)
+
+	// InitialContentsDiscarded is called when the initial contents
+	// of a directory are discarded without ever having been loaded.
+	// It is not called for a directory that was created empty.
+	// This may happen after the directory itself was reported as
+	// removed.
+	InitialContentsDiscarded(directory PrepopulatedDirectory)
+}
+
+// ChangeObservingDirectory is implemented by PrepopulatedDirectory
+// implementations that can report changes to a ChangeObserver.
+type ChangeObservingDirectory interface {
+	SetChangeObserver(observer ChangeObserver)
+}
+
 // PrepopulatedDirectory is a Directory that is writable and can contain
 // files of type LinkableLeaf.
 //
