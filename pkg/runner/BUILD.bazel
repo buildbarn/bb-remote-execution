@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "apple_xcode_resolving_runner.go",
         "clean_runner.go",
+        "concurrency_rejecting_runner.go",
         "local_runner.go",
         "local_runner_darwin.go",
         "local_runner_rss_bytes.go",
@@ -70,6 +71,7 @@ go_test(
     srcs = [
         "apple_xcode_resolving_runner_test.go",
         "clean_runner_test.go",
+        "concurrency_rejecting_runner_test.go",
         "local_runner_test.go",
         "path_existence_checking_runner_test.go",
         "string_template_test.go",

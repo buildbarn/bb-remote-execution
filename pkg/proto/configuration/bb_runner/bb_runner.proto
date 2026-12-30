@@ -30,6 +30,9 @@ message ApplicationConfiguration {
   bool set_tmpdir_environment_variable = 5;
 
   // Optional helper process for resolving /tmp.
+  //
+  // All commands share a single /tmp, so commands are rejected while
+  // another one is running.
   buildbarn.configuration.grpc.ClientConfiguration
       temporary_directory_installer = 6;
 
@@ -73,8 +76,8 @@ message ApplicationConfiguration {
   // easier to apply resource limits to disk consumption of build
   // actions, especially when bb_worker is configured to use FUSE.
   //
-  // It is only safe to enable this option when this runner executes
-  // only up to a single command concurrently.
+  // All commands share these symbolic links, so commands are rejected
+  // while another one is running.
   repeated string symlink_temporary_directories = 12;
 
   // Run a clean command with arguments. This option allows a custom clean
