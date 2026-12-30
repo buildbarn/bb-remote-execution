@@ -162,9 +162,6 @@ func (r *localRunner) Run(ctx context.Context, request *runner.RunRequest) (*run
 	}
 	environmentVariables := make(map[string]string, len(request.EnvironmentVariables))
 	for name, value := range request.EnvironmentVariables {
-		if strings.ContainsRune(name, '=') {
-			return nil, status.Errorf(codes.InvalidArgument, "Environment variable %#v has an invalid name", name)
-		}
 		expandedValue, err := ExpandStringTemplate(value, buildDirectoryAbsolutePath)
 		if err != nil {
 			return nil, util.StatusWrapf(err, "Invalid value of environment variable %#v", name)
@@ -193,6 +190,9 @@ func (r *localRunner) Run(ctx context.Context, request *runner.RunRequest) (*run
 		}
 	}
 	for name, value := range environmentVariables {
+		if strings.ContainsRune(name, '=') {
+			return nil, status.Errorf(codes.InvalidArgument, "Environment variable %#v has an invalid name", name)
+		}
 		cmd.Env = append(cmd.Env, name+"="+value)
 	}
 
