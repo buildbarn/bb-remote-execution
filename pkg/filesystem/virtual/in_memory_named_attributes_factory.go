@@ -42,7 +42,7 @@ func (naf *inMemoryNamedAttributesFactory) NewNamedAttributes() NamedAttributes 
 
 type inMemoryNamedAttributes struct {
 	subtree   *inMemorySubtree
-	directory atomic.Pointer[inMemoryPrepopulatedDirectory]
+	directory atomic.Pointer[namedAttributeDirectory]
 }
 
 func (na *inMemoryNamedAttributes) VirtualGetAttributes(requested AttributesMask, attributes *Attributes) {
@@ -54,7 +54,8 @@ func (na *inMemoryNamedAttributes) VirtualGetAttributes(requested AttributesMask
 			// against this node. Check whether the named
 			// attribute directory is non-empty.
 			existingDirectory.lock.Lock()
-			hasNamedAttributes = existingDirectory.contents.entriesList.next != &existingDirectory.contents.entriesList
+			entries := &existingDirectory.contents.entriesList
+			hasNamedAttributes = entries.next != nil && entries.next != entries
 			existingDirectory.lock.Unlock()
 		}
 		attributes.SetHasNamedAttributes(hasNamedAttributes)
@@ -74,17 +75,17 @@ func (na *inMemoryNamedAttributes) VirtualOpenNamedAttributes(ctx context.Contex
 		}
 
 		// Create a new named attribute directory and attach it.
-		newDirectory := na.subtree.createNewDirectory(EmptyInitialContentsFetcher)
+		newDirectory := newNamedAttributeDirectory(na.subtree)
 		if na.directory.CompareAndSwap(nil, newDirectory) {
 			newDirectory.VirtualGetAttributes(ctx, requested, attributes)
 			return newDirectory, StatusOK
 		}
-		newDirectory.removeAllChildren(true)
+		newDirectory.release()
 	}
 }
 
 func (na *inMemoryNamedAttributes) Release() {
 	if existingDirectory := na.directory.Load(); existingDirectory != nil {
-		existingDirectory.removeAllChildren(true)
+		existingDirectory.release()
 	}
 }

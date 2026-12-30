@@ -91,8 +91,8 @@ func (s *inMemorySubtree) checkNamesUnique(children map[path.Component]InitialCh
 	return nil
 }
 
-func (s *inMemorySubtree) createNewDirectory(initialContentsFetcher InitialContentsFetcher) *inMemoryPrepopulatedDirectory {
-	d := &inMemoryPrepopulatedDirectory{
+func (s *inMemorySubtree) createNewDirectoryWithoutHandle(initialContentsFetcher InitialContentsFetcher) *inMemoryPrepopulatedDirectory {
+	return &inMemoryPrepopulatedDirectory{
 		NamedAttributes:        s.namedAttributesFactory.NewNamedAttributes(),
 		subtree:                s,
 		initialContentsFetcher: initialContentsFetcher,
@@ -100,6 +100,10 @@ func (s *inMemorySubtree) createNewDirectory(initialContentsFetcher InitialConte
 			lastDataModificationTime: s.filesystem.clock.Now(),
 		},
 	}
+}
+
+func (s *inMemorySubtree) createNewDirectory(initialContentsFetcher InitialContentsFetcher) *inMemoryPrepopulatedDirectory {
+	d := s.createNewDirectoryWithoutHandle(initialContentsFetcher)
 	d.handle = s.filesystem.statefulHandleAllocator.New().AsStatefulDirectory(d)
 	return d
 }
