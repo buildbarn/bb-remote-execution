@@ -19,31 +19,56 @@ const (
 	ByteRangeLockTypeLockedShared
 )
 
+// ByteRangeLockOwnerFile is the state through which an owner acquired a
+// lock. An owner may lock the same file through multiple of these (e.g.,
+// by opening the file repeatedly).
+type ByteRangeLockOwnerFile interface {
+	comparable
+
+	// AdjustLockCount is invoked by ByteRangeLockSet when the
+	// number of entries in the set belonging to this owner file
+	// increases (positive) or decreases (negative).
+	AdjustLockCount(delta int)
+}
+
 // ByteRangeLock holds information on a lock held on a non-empty range
-// of bytes. Each lock has an owner associated with it. This field is
-// only checked for equality, allowing it to merge adjacent or
-// overlapping locks held by the same owner.
-type ByteRangeLock[Owner comparable] struct {
+// of bytes.
+//
+// Each lock has an owner associated with it, which is used to determine
+// whether locks conflict, and which existing locks need to be replaced.
+// It also has an owner file, which is the state through which the lock
+// was acquired. Adjacent or overlapping locks are only merged if both
+// of these are equal.
+type ByteRangeLock[Owner comparable, OwnerFile ByteRangeLockOwnerFile] struct {
 	Start uint64
 	End   uint64
 	Owner Owner
-	Type  ByteRangeLockType
+	// OwnerFile is ignored by Test(), and by Set() if Type is
+	// ByteRangeLockTypeUnlocked.
+	OwnerFile OwnerFile
+	Type      ByteRangeLockType
 }
 
-type byteRangeLockEntry[Owner comparable] struct {
-	previous *byteRangeLockEntry[Owner]
-	next     *byteRangeLockEntry[Owner]
-	lock     ByteRangeLock[Owner]
+// canMerge returns whether two locks held by the same owner can be
+// represented by a single entry if they are adjacent or overlap.
+func (l *ByteRangeLock[Owner, OwnerFile]) canMerge(other *ByteRangeLock[Owner, OwnerFile]) bool {
+	return l.Type == other.Type && l.OwnerFile == other.OwnerFile
 }
 
-func (le *byteRangeLockEntry[Owner]) insertBefore(leNew *byteRangeLockEntry[Owner]) {
+type byteRangeLockEntry[Owner comparable, OwnerFile ByteRangeLockOwnerFile] struct {
+	previous *byteRangeLockEntry[Owner, OwnerFile]
+	next     *byteRangeLockEntry[Owner, OwnerFile]
+	lock     ByteRangeLock[Owner, OwnerFile]
+}
+
+func (le *byteRangeLockEntry[Owner, OwnerFile]) insertBefore(leNew *byteRangeLockEntry[Owner, OwnerFile]) {
 	leNew.previous = le.previous
 	leNew.next = le
 	leNew.previous.next = leNew
 	le.previous = leNew
 }
 
-func (le *byteRangeLockEntry[Owner]) remove() {
+func (le *byteRangeLockEntry[Owner, OwnerFile]) remove() {
 	le.previous.next = le.next
 	le.next.previous = le.previous
 	le.previous = nil
@@ -54,13 +79,13 @@ func (le *byteRangeLockEntry[Owner]) remove() {
 // file. The set is modeled as a linked list, where entries are sorted
 // by starting address. All entries describe disjoint non-empty ranges
 // of bytes, except for shared locks with distinct owners.
-type ByteRangeLockSet[Owner comparable] struct {
-	list byteRangeLockEntry[Owner]
+type ByteRangeLockSet[Owner comparable, OwnerFile ByteRangeLockOwnerFile] struct {
+	list byteRangeLockEntry[Owner, OwnerFile]
 }
 
 // Initialize the ByteRangeLockSet, so that it does not contain any
 // locks.
-func (ls *ByteRangeLockSet[Owner]) Initialize() {
+func (ls *ByteRangeLockSet[Owner, OwnerFile]) Initialize() {
 	ls.list.previous = &ls.list
 	ls.list.next = &ls.list
 }
@@ -69,17 +94,19 @@ func (ls *ByteRangeLockSet[Owner]) Initialize() {
 // be preceded by calls to Test(), as it is assumed the lock to be
 // inserted does not conflict with the locks that are currently held.
 //
-// This method returns the increase (positive) or decrease (negative) of
-// the number of entries in the set. This can be used by the caller to
-// determine when the owner of the lock can be released.
-func (ls *ByteRangeLockSet[Owner]) Set(lProvided *ByteRangeLock[Owner]) int {
-	leNew := &byteRangeLockEntry[Owner]{
+// Any locks in the range held by the same owner are replaced, regardless
+// of the owner file through which they were acquired. The lock counts of
+// all owner files whose number of entries in the set changes are
+// adjusted. This can be used by the caller to determine when an owner
+// file can be released.
+func (ls *ByteRangeLockSet[Owner, OwnerFile]) Set(lProvided *ByteRangeLock[Owner, OwnerFile]) {
+	leNew := &byteRangeLockEntry[Owner, OwnerFile]{
 		lock: *lProvided,
 	}
 	lNew := &leNew.lock
 
 	// Find the spot where to insert the new entry.
-	var leTrailing *byteRangeLockEntry[Owner]
+	var leTrailing *byteRangeLockEntry[Owner, OwnerFile]
 	leSearch := ls.list.next
 	for {
 		lSearch := &leSearch.lock
@@ -91,32 +118,35 @@ func (ls *ByteRangeLockSet[Owner]) Set(lProvided *ByteRangeLock[Owner]) int {
 
 		// The new entry starts after the existing entry.
 		if lSearch.Owner == lNew.Owner {
-			if lNew.Type == lSearch.Type {
+			if lNew.canMerge(lSearch) {
 				if lNew.Start <= lSearch.End {
 					// Beginning of the new entry touches
 					// or overlaps with an entry of the
-					// same type. Grow the entry and
-					// insert it, so it gets combined.
+					// same type and owner file. Grow the
+					// entry and insert it, so it gets
+					// combined.
 					lNew.Start = lSearch.Start
 					break
 				}
 			} else {
 				if lNew.Start < lSearch.End {
 					// Beginning of the new entry overlaps
-					// with an entry of a different type.
-					// Truncate the existing entry.
+					// with an entry of a different type
+					// or owner file. Truncate the
+					// existing entry.
 					if lNew.End < lSearch.End {
 						// New entry punches a hole in
 						// the existing entry. Split it.
 						if leTrailing != nil {
 							panic("New entry has multiple trailing overlapping entries, which is impossible")
 						}
-						leTrailing = &byteRangeLockEntry[Owner]{
-							lock: ByteRangeLock[Owner]{
-								Start: lNew.End,
-								End:   lSearch.End,
-								Owner: lSearch.Owner,
-								Type:  lSearch.Type,
+						leTrailing = &byteRangeLockEntry[Owner, OwnerFile]{
+							lock: ByteRangeLock[Owner, OwnerFile]{
+								Start:     lNew.End,
+								End:       lSearch.End,
+								Owner:     lSearch.Owner,
+								OwnerFile: lSearch.OwnerFile,
+								Type:      lSearch.Type,
 							},
 						}
 						lSearch.End = lNew.Start
@@ -129,10 +159,9 @@ func (ls *ByteRangeLockSet[Owner]) Set(lProvided *ByteRangeLock[Owner]) int {
 	}
 
 	// Insert the new entry, except if we're unlocking.
-	delta := 0
 	if lNew.Type != ByteRangeLockTypeUnlocked {
 		leSearch.insertBefore(leNew)
-		delta++
+		lNew.OwnerFile.AdjustLockCount(1)
 	}
 
 	// Merge successive entries into the new entry.
@@ -151,29 +180,31 @@ func (ls *ByteRangeLockSet[Owner]) Set(lProvided *ByteRangeLock[Owner]) int {
 				// existing entry. Remove the existing
 				// entry.
 				leSearch.remove()
-				delta--
+				lSearch.OwnerFile.AdjustLockCount(-1)
 			} else {
-				if lNew.Type == lSearch.Type {
+				if lNew.canMerge(lSearch) {
 					// End of new entry touches or
 					// overlaps with an entry of the
-					// same type. Combine them.
+					// same type and owner file.
+					// Combine them.
 					lNew.End = lSearch.End
 					leSearch.remove()
-					delta--
+					lSearch.OwnerFile.AdjustLockCount(-1)
 				} else {
 					// End of new entry touches or
 					// overlaps with an entry of a
-					// different type. Remove the
-					// leading part of the entry and
-					// move it to a location further
-					// down the list.
+					// different type or owner file.
+					// Remove the leading part of
+					// the entry and move it to a
+					// location further down the
+					// list.
 					if leTrailing != nil {
 						panic("New entry has multiple trailing overlapping entries, which is impossible")
 					}
 					leTrailing = leSearch
 					lSearch.Start = lNew.End
 					leSearch.remove()
-					delta--
+					lSearch.OwnerFile.AdjustLockCount(-1)
 				}
 			}
 		}
@@ -184,14 +215,29 @@ func (ls *ByteRangeLockSet[Owner]) Set(lProvided *ByteRangeLock[Owner]) int {
 	// overwritten, or in which a hole got punched.
 	if leTrailing != nil {
 		leSearch.insertBefore(leTrailing)
-		delta++
+		leTrailing.lock.OwnerFile.AdjustLockCount(1)
 	}
-	return delta
+}
+
+// RemoveOwnerFile removes all locks that were acquired through a given
+// owner file. Locks that the same owner acquired through other owner
+// files are left in place.
+func (ls *ByteRangeLockSet[Owner, OwnerFile]) RemoveOwnerFile(ownerFile OwnerFile) {
+	delta := 0
+	for le := ls.list.next; le != &ls.list; {
+		leNext := le.next
+		if le.lock.OwnerFile == ownerFile {
+			le.remove()
+			delta++
+		}
+		le = leNext
+	}
+	ownerFile.AdjustLockCount(-delta)
 }
 
 // Test whether a new lock to be inserted does not conflict with any of
 // the other locks registered in the set.
-func (ls *ByteRangeLockSet[Owner]) Test(lTest *ByteRangeLock[Owner]) *ByteRangeLock[Owner] {
+func (ls *ByteRangeLockSet[Owner, OwnerFile]) Test(lTest *ByteRangeLock[Owner, OwnerFile]) *ByteRangeLock[Owner, OwnerFile] {
 	leSearch := ls.list.next
 	for {
 		lSearch := &leSearch.lock

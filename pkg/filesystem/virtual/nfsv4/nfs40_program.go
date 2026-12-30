@@ -1326,7 +1326,7 @@ func (s *compoundState) txLockInitial(args *nfsv4.Lock4args, openStateID nfs40Re
 	// lock-owner file. This may also remove the lock-owner if it
 	// references no other files.
 	if response.GetStatus() != nfsv4.NFS4_OK {
-		if lofs.lockCount > 0 {
+		if lofs.lockCount.count > 0 {
 			panic("Failed to acquire lock on a newly created lock-owner file, yet its lock count is non-zero")
 		}
 		lofs.remove(p, nil)
@@ -1343,13 +1343,8 @@ func (s *compoundState) txLockSuccessive(args *nfsv4.Lock4args, lockStateID nfs4
 }
 
 func (s *compoundState) txLockCommon(args *nfsv4.Lock4args, lofs *nfs40LockOwnerFileState) nfsv4.Lock4res {
-	lockCount, res := lofs.openOwnerFile.openedFile.Lock(&lofs.lockOwner.owner, args.Offset, args.Length, args.Locktype)
-	if res != nil {
+	if res := lofs.openOwnerFile.openedFile.Lock(&lofs.lockOwner.owner, &lofs.lockCount, args.Offset, args.Length, args.Locktype); res != nil {
 		return res
-	}
-	lofs.lockCount += lockCount
-	if lofs.lockCount < 0 {
-		panic("Negative lock count")
 	}
 	lofs.stateID.seqID = nextSeqID(lofs.stateID.seqID)
 	p := s.program
@@ -1428,13 +1423,8 @@ func (s *compoundState) txLocku(args *nfsv4.Locku4args, lockStateID nfs40Regular
 	if st != nfsv4.NFS4_OK {
 		return &nfsv4.Locku4res_default{Status: st}
 	}
-	lockCountDelta, st := lofs.openOwnerFile.openedFile.Unlock(&lofs.lockOwner.owner, args.Offset, args.Length)
-	if st != nfsv4.NFS4_OK {
+	if st := lofs.openOwnerFile.openedFile.Unlock(&lofs.lockOwner.owner, args.Offset, args.Length); st != nfsv4.NFS4_OK {
 		return &nfsv4.Locku4res_default{Status: st}
-	}
-	lofs.lockCount += lockCountDelta
-	if lofs.lockCount < 0 {
-		panic("Negative lock count")
 	}
 	lofs.stateID.seqID = nextSeqID(lofs.stateID.seqID)
 	p := s.program
@@ -2020,7 +2010,7 @@ func (s *compoundState) opReleaseLockowner(args *nfsv4.ReleaseLockowner4args) nf
 		//
 		// More details: RFC 7530, section 16.37.4, last sentence.
 		for _, lofs := range los.files {
-			if lofs.lockCount > 0 {
+			if lofs.lockCount.count > 0 {
 				return nfsv4.ReleaseLockowner4res{Status: nfsv4.NFS4ERR_LOCKS_HELD}
 			}
 		}
@@ -3055,16 +3045,16 @@ type nfs40LockOwnerFileState struct {
 	// Variable fields.
 	lockOwnerIndex int
 	stateID        nfs40RegularStateID
-	lockCount      int
+	lockCount      LockCount
 }
 
 func (lofs *nfs40LockOwnerFileState) remove(p *nfs40Program, ll *leavesToClose) {
-	if lofs.lockCount > 0 {
-		// Lock-owner still has one or more locks held on this
-		// file. Issue an unlock operation that spans the full
-		// range of the file to release all locks at once.
-		lofs.lockCount += lofs.openOwnerFile.openedFile.UnlockAll(&lofs.lockOwner.owner)
-		if lofs.lockCount != 0 {
+	if lofs.lockCount.count > 0 {
+		// Lock-owner still has one or more locks held through
+		// this lock-owner file. Release all of them at once.
+		// Locks acquired through other open-owners remain.
+		lofs.openOwnerFile.openedFile.UnlockAll(&lofs.lockCount)
+		if lofs.lockCount.count != 0 {
 			panic("Failed to release locks")
 		}
 	}
