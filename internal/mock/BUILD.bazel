@@ -446,16 +446,6 @@ gomock(
 )
 
 gomock(
-    name = "tmp_installer",
-    out = "tmp_installer.go",
-    interfaces = ["TemporaryDirectoryInstallerClient"],
-    library = "//pkg/proto/tmp_installer",
-    mockgen_model_library = "@org_uber_go_mock//mockgen/model",
-    mockgen_tool = "@org_uber_go_mock//mockgen",
-    package = "mock",
-)
-
-gomock(
     name = "trace",
     out = "trace.go",
     interfaces = [
@@ -509,7 +499,6 @@ go_library(
         ":storage_chunk.go",
         ":storage_util.go",
         ":sync.go",
-        ":tmp_installer.go",
         ":trace.go",
         ":trace_wrap.go",
     ] + select({
@@ -542,7 +531,6 @@ go_library(
         "//pkg/proto/remoteactionrouter",
         "//pkg/proto/remoteworker",
         "//pkg/proto/runner",
-        "//pkg/proto/tmp_installer",
         "//pkg/scheduler/initialsizeclass",
         "//pkg/scheduler/invocation",
         "//pkg/scheduler/platform",

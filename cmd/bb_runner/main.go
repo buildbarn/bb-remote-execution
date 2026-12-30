@@ -138,6 +138,11 @@ func main() {
 			)
 		}
 
+		// Commands would otherwise replace each other's /tmp.
+		if configuration.TemporaryDirectoryInstaller != nil || len(configuration.SymlinkTemporaryDirectories) > 0 {
+			r = runner.NewConcurrencyRejectingRunner(r)
+		}
+
 		// Paths that need to be present for the worker to be healthy.
 		if len(configuration.ReadinessCheckingPathnames) > 0 {
 			r = runner.NewPathExistenceCheckingRunner(r, configuration.ReadinessCheckingPathnames)
