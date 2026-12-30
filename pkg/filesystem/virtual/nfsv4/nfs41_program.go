@@ -2429,7 +2429,7 @@ func (s *sequenceState) opOpenAttr(ctx context.Context, args *nfsv4.Openattr4arg
 }
 
 func (s *sequenceState) opOpenDowngrade(args *nfsv4.OpenDowngrade4args) nfsv4.OpenDowngrade4res {
-	shareAccess, st := nfs40ShareAccessToShareMask(args.ShareAccess)
+	shareAccess, st := nfs41ShareAccessToShareMask(args.ShareAccess)
 	if st != nfsv4.NFS4_OK {
 		return &nfsv4.OpenDowngrade4res_default{Status: st}
 	}
