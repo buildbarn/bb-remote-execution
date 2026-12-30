@@ -534,3 +534,21 @@ func TestByteRangeLockingRepeatedOpenToLockOwner(t *testing.T) {
 	f.close(0)
 	f.close(1)
 }
+
+// Lock state IDs can't be freed while locks are still held.
+//
+// More details: RFC 8881, section 18.38.3.
+func TestByteRangeLockingFreeStateIDLocksHeld(t *testing.T) {
+	f := newLockingFixture(t, 1)
+	f.lock(0, nfsv4_xdr.WRITE_LT, 0, 100)
+	require.Equal(t, nfsv4_xdr.NFS4ERR_LOCKS_HELD, f.freeStateID(0))
+
+	// The failed attempt should not have any effect on the lock or
+	// its state ID.
+	f.requireLocked(nfsv4_xdr.WRITE_LT, 0, 100)
+	f.unlock(0, 0, 100)
+	require.Equal(t, nfsv4_xdr.NFS4_OK, f.freeStateID(0))
+
+	f.close(0)
+	f.close(1)
+}
