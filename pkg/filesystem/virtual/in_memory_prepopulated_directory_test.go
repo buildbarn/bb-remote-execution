@@ -475,6 +475,27 @@ func TestInMemoryPrepopulatedDirectoryInstallHooks(t *testing.T) {
 	require.Equal(t, virtual.StatusErrIO, s)
 }
 
+func TestInMemoryPrepopulatedDirectoryCreateAndEnterPrepopulatedDirectoryDeleted(t *testing.T) {
+	ctrl := gomock.NewController(t)
+
+	fileAllocator := mock.NewMockFileAllocator(ctrl)
+	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
+	errorLogger := mock.NewMockErrorLogger(ctrl)
+	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	dHandle.EXPECT().Release()
+	require.NoError(t, d.RemoveAllChildren(true))
+
+	// The second call would deadlock if the first one failed to
+	// release locks.
+	for i := 0; i < 2; i++ {
+		_, err := d.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("dir"))
+		require.Equal(t, syscall.ENOENT, err)
+	}
+}
+
 func TestInMemoryPrepopulatedDirectoryFilterChildren(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
