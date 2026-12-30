@@ -3278,6 +3278,100 @@ func TestNFS40ProgramCompound_OP_OPEN(t *testing.T) {
 		})
 	})
 
+	t.Run("RetransmissionSuccess", func(t *testing.T) {
+		// If the client doesn't receive the response, it may
+		// send the same request once more. OPEN should not open
+		// the file again, but return the cached response. The
+		// current file handle must still be set to that of the
+		// opened file, as clients tend to place operations like
+		// GETFH and GETATTR after OPEN.
+		clock.EXPECT().Now().Return(time.Unix(1100, 0)).Times(3)
+		leaf := mock.NewMockVirtualLeaf(ctrl)
+		fileHandle := nfsv4_xdr.NfsFh4{0x71, 0xc2, 0x0e, 0x5d, 0xb4, 0x98, 0x3f, 0x26}
+		rootDirectory.EXPECT().VirtualOpenChild(
+			ctx,
+			path.MustNewComponent("Hello"),
+			virtual.ShareMaskRead,
+			nil,
+			&virtual.OpenExistingOptions{},
+			virtual.AttributesMaskFileHandle,
+			gomock.Any(),
+		).DoAndReturn(func(ctx context.Context, name path.Component, shareAccess virtual.ShareMask, createAttributes *virtual.Attributes, existingOptions *virtual.OpenExistingOptions, requested virtual.AttributesMask, openedFileAttributes *virtual.Attributes) (virtual.Leaf, virtual.AttributesMask, virtual.ChangeInfo, virtual.Status) {
+			openedFileAttributes.SetFileHandle(fileHandle)
+			return leaf, 0, virtual.ChangeInfo{
+				Before: 0x8f1c1ea3c9b9c3a1,
+				After:  0x8f1c1ea3c9b9c3a2,
+			}, virtual.StatusOK
+		})
+		randomNumberGeneratorExpectRead(randomNumberGenerator, []byte{0x4b, 0x0f, 0xd7, 0x62, 0xe8, 0x35, 0x91, 0xac})
+
+		for i := 0; i < 2; i++ {
+			res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+				Tag: "open",
+				Argarray: []nfsv4_xdr.NfsArgop4{
+					&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
+					&nfsv4_xdr.NfsArgop4_OP_OPEN{
+						Opopen: nfsv4_xdr.Open4args{
+							Seqid:       7201,
+							ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
+							ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+							Owner: nfsv4_xdr.OpenOwner4{
+								Clientid: 0xc9beea1ca8ba0be3,
+								Owner:    []byte{0x2d, 0x84, 0xf6, 0x13, 0x5e, 0xc9, 0x70, 0xbb},
+							},
+							Openhow: &nfsv4_xdr.Openflag4_default{},
+							Claim: &nfsv4_xdr.OpenClaim4_CLAIM_NULL{
+								File: "Hello",
+							},
+						},
+					},
+					&nfsv4_xdr.NfsArgop4_OP_GETFH{},
+				},
+			})
+			require.NoError(t, err)
+			require.Equal(t, &nfsv4_xdr.Compound4res{
+				Tag: "open",
+				Resarray: []nfsv4_xdr.NfsResop4{
+					&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
+						Opputrootfh: nfsv4_xdr.Putrootfh4res{
+							Status: nfsv4_xdr.NFS4_OK,
+						},
+					},
+					&nfsv4_xdr.NfsResop4_OP_OPEN{
+						Opopen: &nfsv4_xdr.Open4res_NFS4_OK{
+							Resok4: nfsv4_xdr.Open4resok{
+								Stateid: nfsv4_xdr.Stateid4{
+									Seqid: 1,
+									Other: [...]byte{
+										0x5c, 0x71, 0xa6, 0x0d,
+										0x4b, 0x0f, 0xd7, 0x62,
+										0xe8, 0x35, 0x91, 0xac,
+									},
+								},
+								Cinfo: nfsv4_xdr.ChangeInfo4{
+									Atomic: true,
+									Before: 0x8f1c1ea3c9b9c3a1,
+									After:  0x8f1c1ea3c9b9c3a2,
+								},
+								Rflags:     nfsv4_xdr.OPEN4_RESULT_CONFIRM | nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX,
+								Attrset:    nfsv4_xdr.Bitmap4{},
+								Delegation: &nfsv4_xdr.OpenDelegation4_OPEN_DELEGATE_NONE{},
+							},
+						},
+					},
+					&nfsv4_xdr.NfsResop4_OP_GETFH{
+						Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
+							Resok4: nfsv4_xdr.Getfh4resok{
+								Object: fileHandle,
+							},
+						},
+					},
+				},
+				Status: nfsv4_xdr.NFS4_OK,
+			}, res)
+		}
+	})
+
 	// TODO: We're missing testing coverage for CLAIM_NULL,
 	// EXCLUSIVE4, etc.
 }

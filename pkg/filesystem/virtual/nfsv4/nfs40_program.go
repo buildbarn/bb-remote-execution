@@ -1512,7 +1512,27 @@ func (s *compoundState) opOpen(ctx context.Context, args *nfsv4.Open4args) nfsv4
 	transaction, lastResponse, st := oos.startTransaction(p, args.Seqid, &ll, unconfirmedOpenOwnerPolicyReinitialize)
 	if st != nfsv4.NFS4_OK {
 		if r, ok := lastResponse.(nfsv4.Open4res); ok {
-			// Last call was also an OPEN. Return cached response.
+			// Last call was also an OPEN. Return cached
+			// response. As a successful OPEN also changes
+			// the current file handle, restore it as well.
+			// Otherwise any subsequent operations in the
+			// same COMPOUND would be applied against the
+			// parent directory.
+			//
+			// The state ID in the response is guaranteed to
+			// be resolvable, as closing the file would have
+			// caused the cached response to be discarded.
+			if okResponse, ok := r.(*nfsv4.Open4res_NFS4_OK); ok {
+				openStateID, st := p.internalizeRegularStateID(&okResponse.Resok4.Stateid)
+				if st != nfsv4.NFS4_OK {
+					panic("Cached OPEN response contains an invalid state ID")
+				}
+				openedFile := p.openOwnerFilesByOther[openStateID.other].openedFile
+				s.currentFileHandle = nfs40FileHandle{
+					handle: openedFile.GetHandle(),
+					node:   virtual.DirectoryChild{}.FromLeaf(openedFile.GetLeaf()),
+				}
+			}
 			return r
 		}
 		return &nfsv4.Open4res_default{Status: st}
