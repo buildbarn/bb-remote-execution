@@ -5,6 +5,9 @@ import (
 	"sync"
 
 	"github.com/buildbarn/go-xdr/pkg/protocols/nfsv4"
+	"github.com/buildbarn/go-xdr/pkg/protocols/rpcv2"
+	"github.com/buildbarn/go-xdr/pkg/rpcserver"
+	"github.com/buildbarn/go-xdr/pkg/wire"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -23,17 +26,14 @@ var (
 	programCompoundOperationsOK map[nfsv4.NfsOpnum4]prometheus.Counter
 )
 
-type metricsProgram struct {
-	nfsv4.Nfs4Program
-}
-
-// NewMetricsProgram creates a decorator for nfsv4.Nfs4Program that
-// exposes Prometheus metrics for all compound operations called.
+// NewMetricsService creates a decorator for an RPC service providing the
+// NFSv4 program that exposes Prometheus metrics for all compound
+// operations called.
 //
 // Right now it only provides counters for the number of operations
 // called. Timing of operation is not exposed, as it can only be
 // computed at the procedure level, which isn't meaningful in practice.
-func NewMetricsProgram(base nfsv4.Nfs4Program) nfsv4.Nfs4Program {
+func NewMetricsService(base rpcserver.Service) rpcserver.Service {
 	programPrometheusMetrics.Do(func() {
 		prometheus.MustRegister(programCompoundOperations)
 
@@ -46,21 +46,36 @@ func NewMetricsProgram(base nfsv4.Nfs4Program) nfsv4.Nfs4Program {
 		}
 	})
 
-	return &metricsProgram{
-		Nfs4Program: base,
+	return func(ctx context.Context, vers, proc uint32, parameters []byte, replyData *wire.Encoder) error {
+		start := replyData.Len()
+		if err := base(ctx, vers, proc, parameters, replyData); err != nil {
+			return err
+		}
+		if vers == nfs4Version && proc == nfs4ProcedureCompound {
+			countCompoundOperations(replyData.Bytes()[start:])
+		}
+		return nil
 	}
 }
 
-func (p *metricsProgram) NfsV4Nfsproc4Compound(ctx context.Context, arguments *nfsv4.Compound4args) (*nfsv4.Compound4res, error) {
-	compoundRes, err := p.Nfs4Program.NfsV4Nfsproc4Compound(ctx, arguments)
-	if err != nil {
-		return nil, err
+// countCompoundOperations increments counters for all operations that
+// are part of an encoded response of a COMPOUND procedure.
+func countCompoundOperations(replyData []byte) {
+	d := wire.NewDecoder(replyData)
+	if rpcv2.DecodeAcceptedReplyData(&d).GetStat() != rpcv2.SUCCESS {
+		return
+	}
+	compoundRes := nfsv4.DecodeCompound4res(&d)
+	if d.Err() != nil {
+		return
 	}
 
-	for i, res := range compoundRes.Resarray {
+	resarray := compoundRes.Resarray
+	for res, ok := resarray.Next(); ok; res, ok = resarray.Next() {
 		operation := res.GetResop()
 		status := nfsv4.NFS4_OK
-		if i == len(compoundRes.Resarray)-1 {
+		if resarray.Len() == 0 {
+			// Only the last operation may fail.
 			status = compoundRes.Status
 		}
 		if status == nfsv4.NFS4_OK {
@@ -82,6 +97,4 @@ func (p *metricsProgram) NfsV4Nfsproc4Compound(ctx context.Context, arguments *n
 		}
 		programCompoundOperations.WithLabelValues(operationStr, statusStr).Inc()
 	}
-
-	return compoundRes, nil
 }

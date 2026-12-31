@@ -3,6 +3,7 @@ package nfsv4_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/buildbarn/bb-remote-execution/internal/mock"
@@ -16,47 +17,35 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-func exchangeIDAndCreateSessionForTesting(ctx context.Context, t *testing.T, serverOwner nfsv4_xdr.ServerOwner4, serverScope []byte, randomNumberGenerator *mock.MockSingleThreadedGenerator, program nfsv4_xdr.Nfs4Program, sessionID nfsv4_xdr.Sessionid4) {
+func exchangeIDAndCreateSessionForTesting(ctx context.Context, t *testing.T, serverOwner nfsv4_xdr.ServerOwner4, serverScope []byte, randomNumberGenerator *mock.MockSingleThreadedGenerator, program *testProgram, sessionID nfsv4_xdr.Sessionid4) {
 	randomNumberGenerator.EXPECT().Uint64().Return(uint64(0xa103edeb4dd51d2a))
 	randomNumberGenerator.EXPECT().Uint32().Return(uint32(0x501590ad))
 
-	res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag:          "exchange_id",
-		Minorversion: 1,
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_EXCHANGE_ID{
-				OpexchangeId: nfsv4_xdr.ExchangeId4args{
-					EiaClientowner: nfsv4_xdr.ClientOwner4{
-						CoVerifier: nfsv4_xdr.Verifier4{0x34, 0xe0, 0x62, 0xbb, 0x0c, 0x77, 0x75, 0x97},
-						CoOwnerid:  []byte{0x53, 0x21, 0x05, 0x3f, 0xd5, 0xdd, 0x60, 0xc3},
-					},
-					EiaFlags:        0,
-					EiaStateProtect: &nfsv4_xdr.StateProtect4A_SP4_NONE{},
-				},
-			},
-		},
+	res, err := program.compound(ctx, "exchange_id", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		args := operations.Add().OP_EXCHANGE_ID()
+		args.EiaClientowner().WriteValue(nfsv4_xdr.ClientOwner4{
+			CoVerifier: nfsv4_xdr.Verifier4{0x34, 0xe0, 0x62, 0xbb, 0x0c, 0x77, 0x75, 0x97},
+			CoOwnerid:  []byte{0x53, 0x21, 0x05, 0x3f, 0xd5, 0xdd, 0x60, 0xc3},
+		})
+		afterEiaClientowner := args.AfterEiaClientowner()
+		afterEiaClientowner.SetEiaFlags(0)
+		afterEiaClientowner.EiaStateProtect().SP4_NONE()
+		afterEiaClientowner.AfterEiaStateProtect().EiaClientImplId()
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "exchange_id",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_EXCHANGE_ID{
-				OpexchangeId: &nfsv4_xdr.ExchangeId4res_NFS4_OK{
-					EirResok4: nfsv4_xdr.ExchangeId4resok{
-						EirClientid:     0xa103edeb4dd51d2a,
-						EirSequenceid:   0x501590ae,
-						EirFlags:        nfsv4_xdr.EXCHGID4_FLAG_USE_NON_PNFS,
-						EirStateProtect: &nfsv4_xdr.StateProtect4R_SP4_NONE{},
-						EirServerOwner:  serverOwner,
-						EirServerScope:  serverScope,
-						EirServerImplId: []nfsv4_xdr.NfsImplId4{{
-							NiiDomain: "buildbarn.github.io",
-						}},
-					},
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4_OK,
+	requireResponse(t, nfsv4_xdr.NFS4_OK, "exchange_id", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		resok := results.Add().OP_EXCHANGE_ID().NFS4_OK()
+		resok.SetEirClientid(0xa103edeb4dd51d2a)
+		resok.SetEirSequenceid(0x501590ae)
+		resok.SetEirFlags(nfsv4_xdr.EXCHGID4_FLAG_USE_NON_PNFS)
+		resok.EirStateProtect().SP4_NONE()
+		afterEirStateProtect := resok.AfterEirStateProtect()
+		afterEirStateProtect.EirServerOwner().WriteValue(serverOwner)
+		afterEirServerOwner := afterEirStateProtect.AfterEirServerOwner()
+		afterEirServerOwner.EirServerScope(serverScope)
+		afterEirServerOwner.AfterEirServerScope().EirServerImplId().Add().WriteValue(nfsv4_xdr.NfsImplId4{
+			NiiDomain: []byte("buildbarn.github.io"),
+		})
 	}, res)
 
 	randomNumberGenerator.EXPECT().Read(gomock.Len(nfsv4_xdr.NFS4_SESSIONID_SIZE)).
@@ -64,50 +53,38 @@ func exchangeIDAndCreateSessionForTesting(ctx context.Context, t *testing.T, ser
 			return copy(p, sessionID[:]), nil
 		})
 
-	res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag:          "create_session",
-		Minorversion: 1,
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_CREATE_SESSION{
-				OpcreateSession: nfsv4_xdr.CreateSession4args{
-					CsaClientid: 0xa103edeb4dd51d2a,
-					CsaSequence: 0x501590ae,
-					CsaFlags:    0,
-					CsaForeChanAttrs: nfsv4_xdr.ChannelAttrs4{
-						CaHeaderpadsize:         512,
-						CaMaxrequestsize:        4 * 1024 * 1024,
-						CaMaxresponsesize:       6 * 1024 * 1024,
-						CaMaxresponsesizeCached: 8 * 1024 * 1024,
-						CaMaxoperations:         100000,
-						CaMaxrequests:           1000000,
-					},
-				},
-			},
-		},
+	res, err = program.compound(ctx, "create_session", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		args := operations.Add().OP_CREATE_SESSION()
+		args.SetCsaClientid(0xa103edeb4dd51d2a)
+		args.SetCsaSequence(0x501590ae)
+		args.SetCsaFlags(0)
+		channelAttrs := args.CsaForeChanAttrs()
+		channelAttrs.SetCaHeaderpadsize(512)
+		channelAttrs.SetCaMaxrequestsize(4 * 1024 * 1024)
+		channelAttrs.SetCaMaxresponsesize(6 * 1024 * 1024)
+		channelAttrs.SetCaMaxresponsesizeCached(8 * 1024 * 1024)
+		channelAttrs.SetCaMaxoperations(100000)
+		channelAttrs.SetCaMaxrequests(1000000)
+		channelAttrs.CaRdmaIrd()
+		afterCsaForeChanAttrs := args.AfterCsaForeChanAttrs()
+		afterCsaForeChanAttrs.CsaBackChanAttrs().CaRdmaIrd()
+		afterCsaForeChanAttrs.AfterCsaBackChanAttrs().CsaSecParms()
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "create_session",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_CREATE_SESSION{
-				OpcreateSession: &nfsv4_xdr.CreateSession4res_NFS4_OK{
-					CsrResok4: nfsv4_xdr.CreateSession4resok{
-						CsrSessionid: sessionID,
-						CsrSequence:  0x501590ae,
-						CsrFlags:     0,
-						CsrForeChanAttrs: nfsv4_xdr.ChannelAttrs4{
-							CaHeaderpadsize:         0,
-							CaMaxrequestsize:        1 * 1024 * 1024,
-							CaMaxresponsesize:       2 * 1024 * 1024,
-							CaMaxresponsesizeCached: 64 * 1024,
-							CaMaxoperations:         100,
-							CaMaxrequests:           100,
-						},
-					},
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4_OK,
+	requireResponse(t, nfsv4_xdr.NFS4_OK, "create_session", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		resok := results.Add().OP_CREATE_SESSION().NFS4_OK()
+		resok.SetCsrSessionid(sessionID)
+		resok.SetCsrSequence(0x501590ae)
+		resok.SetCsrFlags(0)
+		channelAttrs := resok.CsrForeChanAttrs()
+		channelAttrs.SetCaHeaderpadsize(0)
+		channelAttrs.SetCaMaxrequestsize(1 * 1024 * 1024)
+		channelAttrs.SetCaMaxresponsesize(2 * 1024 * 1024)
+		channelAttrs.SetCaMaxresponsesizeCached(64 * 1024)
+		channelAttrs.SetCaMaxoperations(100)
+		channelAttrs.SetCaMaxrequests(100)
+		channelAttrs.CaRdmaIrd()
+		resok.AfterCsrForeChanAttrs().CsrBackChanAttrs().CaRdmaIrd()
 	}, res)
 }
 
@@ -128,7 +105,7 @@ func TestNFS41ProgramCompound_OP_CLOSE(t *testing.T) {
 	randomNumberGenerator := mock.NewMockSingleThreadedGenerator(ctrl)
 	rebootVerifier := nfsv4_xdr.Verifier4{0x27, 0xa3, 0x1b, 0x72, 0xab, 0x10, 0xb4, 0xcd}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS41Program(
+	program := newTestProgram(t, 1, nfsv4.NewNFS41Program(
 		rootDirectory,
 		nfsv4.NewOpenedFilesPool(handleResolver.Call),
 		serverOwner,
@@ -147,8 +124,8 @@ func TestNFS41ProgramCompound_OP_CLOSE(t *testing.T) {
 		/* enforcedLeaseTime = */ 2*time.Minute,
 		/* announcedLeaseTime = */ time.Minute,
 		path.UNIXFormat,
-		[]nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}},
-	)
+		[]rpcv2.AuthFlavor{rpcv2.AUTH_NONE},
+	))
 
 	clock.EXPECT().Now().Return(time.Unix(1000, 0)).Times(2)
 	exchangeIDAndCreateSessionForTesting(
@@ -172,71 +149,47 @@ func TestNFS41ProgramCompound_OP_CLOSE(t *testing.T) {
 		leaf := mock.NewMockVirtualLeaf(ctrl)
 		handleResolverExpectCall(t, handleResolver, []byte{0xc1, 0xe2, 0x37, 0xfb, 0xd0, 0xab, 0xe8, 0x7d}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "close",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
-							0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
-						},
-						SaSequenceid:    1,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+					0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
+				},
+				SaSequenceid:    1,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0xc1, 0xe2, 0x37, 0xfb, 0xd0, 0xab, 0xe8, 0x7d},
+			})
+			operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 0,
+					Other: [...]byte{
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0xc1, 0xe2, 0x37, 0xfb, 0xd0, 0xab, 0xe8, 0x7d},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-					Opclose: nfsv4_xdr.Close4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 0,
-							Other: [...]byte{
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
-								0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
-							},
-							SrSequenceid:          1,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_STATEID, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+					0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CLOSE{
-					Opclose: &nfsv4_xdr.Close4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
+				SrSequenceid:          1,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CLOSE().Default(nfsv4_xdr.NFS4ERR_BAD_STATEID)
 		}, res)
 	})
 
@@ -258,85 +211,58 @@ func TestNFS41ProgramCompound_OP_CLOSE(t *testing.T) {
 		}
 
 		clock.EXPECT().Now().Return(time.Unix(1002, 0)).Times(2)
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "open",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
-							0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
-						},
-						SaSequenceid:    nfsv4_xdr.Sequenceid4(i + 2),
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
-					},
+		res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+					0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0xeb, 0x31, 0xdc, 0x69, 0x20, 0x87, 0x71, 0x25},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN{
-					Opopen: nfsv4_xdr.Open4args{
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-						Owner: nfsv4_xdr.OpenOwner4{
-							Owner: []byte{0xc5, 0x0a, 0x91, 0x89, 0xec, 0x49, 0xbf, 0x1f},
-						},
-						Openhow: &nfsv4_xdr.Openflag4_default{
-							Opentype: nfsv4_xdr.OPEN4_NOCREATE,
-						},
-						Claim: &nfsv4_xdr.OpenClaim4_CLAIM_FH{},
-					},
-				},
-			},
+				SaSequenceid:    nfsv4_xdr.Sequenceid4(i + 2),
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0xeb, 0x31, 0xdc, 0x69, 0x20, 0x87, 0x71, 0x25},
+			})
+			args := operations.Add().OP_OPEN()
+			args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH)
+			args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+			args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+				Owner: []byte{0xc5, 0x0a, 0x91, 0x89, 0xec, 0x49, 0xbf, 0x1f},
+			})
+			afterOwner := args.AfterOwner()
+			afterOwner.Openhow().Default(nfsv4_xdr.OPEN4_NOCREATE)
+			afterOwner.AfterOpenhow().Claim().CLAIM_FH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
-								0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
-							},
-							SrSequenceid:          nfsv4_xdr.Sequenceid4(i + 2),
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+					0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+				SrSequenceid:          nfsv4_xdr.Sequenceid4(i + 2),
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok := results.Add().OP_OPEN().NFS4_OK()
+			resok.SetStateid(nfsv4_xdr.Stateid4{
+				Seqid: uint32(i + 1),
+				Other: [...]byte{
+					0x01, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
 				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN{
-					Opopen: &nfsv4_xdr.Open4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Open4resok{
-							Stateid: nfsv4_xdr.Stateid4{
-								Seqid: uint32(i + 1),
-								Other: [...]byte{
-									0x01, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-							Cinfo:      nfsv4_xdr.ChangeInfo4{Atomic: true},
-							Rflags:     nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED,
-							Attrset:    nfsv4_xdr.Bitmap4{},
-							Delegation: &nfsv4_xdr.OpenDelegation4_OPEN_DELEGATE_NONE{},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok.SetCinfo(nfsv4_xdr.ChangeInfo4{Atomic: true})
+			resok.SetRflags(nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED)
+			resok.Attrset()
+			resok.AfterAttrset().Delegation().OPEN_DELEGATE_NONE()
 		}, res)
 	}
 
@@ -344,61 +270,41 @@ func TestNFS41ProgramCompound_OP_CLOSE(t *testing.T) {
 		// Calling CLOSE without a file handle should fail.
 		clock.EXPECT().Now().Return(time.Unix(1003, 0)).Times(2)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "close",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
-							0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
-						},
-						SaSequenceid:    12,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+					0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
+				},
+				SaSequenceid:    12,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 10,
+					Other: [...]byte{
+						0x01, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-					Opclose: nfsv4_xdr.Close4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 10,
-							Other: [...]byte{
-								0x01, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
-								0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
-							},
-							SrSequenceid:          12,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+					0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
 				},
-				&nfsv4_xdr.NfsResop4_OP_CLOSE{
-					Opclose: &nfsv4_xdr.Close4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+				SrSequenceid:          12,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_CLOSE().Default(nfsv4_xdr.NFS4ERR_NOFILEHANDLE)
 		}, res)
 	})
 
@@ -406,71 +312,47 @@ func TestNFS41ProgramCompound_OP_CLOSE(t *testing.T) {
 		// Can't call CLOSE on a state ID from the past.
 		clock.EXPECT().Now().Return(time.Unix(1004, 0)).Times(2)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "close",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
-							0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
-						},
-						SaSequenceid:    13,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+					0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
+				},
+				SaSequenceid:    13,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0xeb, 0x31, 0xdc, 0x69, 0x20, 0x87, 0x71, 0x25},
+			})
+			operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 9,
+					Other: [...]byte{
+						0x01, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0xeb, 0x31, 0xdc, 0x69, 0x20, 0x87, 0x71, 0x25},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-					Opclose: nfsv4_xdr.Close4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 9,
-							Other: [...]byte{
-								0x01, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
-								0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
-							},
-							SrSequenceid:          13,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4ERR_OLD_STATEID, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+					0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CLOSE{
-					Opclose: &nfsv4_xdr.Close4res_default{
-						Status: nfsv4_xdr.NFS4ERR_OLD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_OLD_STATEID,
+				SrSequenceid:          13,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CLOSE().Default(nfsv4_xdr.NFS4ERR_OLD_STATEID)
 		}, res)
 	})
 
@@ -479,78 +361,54 @@ func TestNFS41ProgramCompound_OP_CLOSE(t *testing.T) {
 		clock.EXPECT().Now().Return(time.Unix(1005, 0)).Times(2)
 		leaf.EXPECT().VirtualClose(virtual.ShareMaskRead | virtual.ShareMaskWrite)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "close",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
-							0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
-						},
-						SaSequenceid:    14,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+					0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
+				},
+				SaSequenceid:    14,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0xeb, 0x31, 0xdc, 0x69, 0x20, 0x87, 0x71, 0x25},
+			})
+			operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 10,
+					Other: [...]byte{
+						0x01, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0xeb, 0x31, 0xdc, 0x69, 0x20, 0x87, 0x71, 0x25},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-					Opclose: nfsv4_xdr.Close4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 10,
-							Other: [...]byte{
-								0x01, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
-								0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
-							},
-							SrSequenceid:          14,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+					0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+				SrSequenceid:          14,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CLOSE().NFS4_OK(nfsv4_xdr.Stateid4{
+				Seqid: nfsv4_xdr.NFS4_UINT32_MAX,
+				Other: [...]byte{
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
 				},
-				&nfsv4_xdr.NfsResop4_OP_CLOSE{
-					Opclose: &nfsv4_xdr.Close4res_NFS4_OK{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: nfsv4_xdr.NFS4_UINT32_MAX,
-							Other: [...]byte{
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 
@@ -594,252 +452,170 @@ func TestNFS41ProgramCompound_OP_CLOSE(t *testing.T) {
 		})
 		leaf.EXPECT().VirtualClose(virtual.ShareMaskRead)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "openopenclose",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
-							0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
-						},
-						SaSequenceid:    15,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
+		res, err := program.compound(ctx, "openopenclose", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+					0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
+				},
+				SaSequenceid:    15,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_OPEN()
+			args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_READ)
+			args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+			args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+				Owner: []byte{0x2d, 0x51, 0xd4, 0x81, 0xae, 0x8f, 0x66, 0xae},
+			})
+			afterOwner := args.AfterOwner()
+			afterOwner.Openhow().Default(nfsv4_xdr.OPEN4_NOCREATE)
+			afterOwner.AfterOpenhow().Claim().CLAIM_NULL([]byte("a"))
+			operations.Add().OP_GETFH()
+			operations.Add().OP_SAVEFH()
+			operations.Add().OP_PUTROOTFH()
+			args2 := operations.Add().OP_OPEN()
+			args2.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_READ)
+			args2.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+			args2.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+				Owner: []byte{0x2d, 0x51, 0xd4, 0x81, 0xae, 0x8f, 0x66, 0xae},
+			})
+			afterOwner2 := args2.AfterOwner()
+			afterOwner2.Openhow().Default(nfsv4_xdr.OPEN4_NOCREATE)
+			afterOwner2.AfterOpenhow().Claim().CLAIM_NULL([]byte("b"))
+			operations.Add().OP_GETFH()
+			operations.Add().OP_RESTOREFH()
+			operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 1,
+					Other: [...]byte{
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN{
-					Opopen: nfsv4_xdr.Open4args{
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-						Owner: nfsv4_xdr.OpenOwner4{
-							Owner: []byte{0x2d, 0x51, 0xd4, 0x81, 0xae, 0x8f, 0x66, 0xae},
-						},
-						Openhow: &nfsv4_xdr.Openflag4_default{
-							Opentype: nfsv4_xdr.OPEN4_NOCREATE,
-						},
-						Claim: &nfsv4_xdr.OpenClaim4_CLAIM_NULL{
-							File: "a",
-						},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-				&nfsv4_xdr.NfsArgop4_OP_SAVEFH{},
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN{
-					Opopen: nfsv4_xdr.Open4args{
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-						Owner: nfsv4_xdr.OpenOwner4{
-							Owner: []byte{0x2d, 0x51, 0xd4, 0x81, 0xae, 0x8f, 0x66, 0xae},
-						},
-						Openhow: &nfsv4_xdr.Openflag4_default{
-							Opentype: nfsv4_xdr.OPEN4_NOCREATE,
-						},
-						Claim: &nfsv4_xdr.OpenClaim4_CLAIM_NULL{
-							File: "b",
-						},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-				&nfsv4_xdr.NfsArgop4_OP_RESTOREFH{},
-				&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-					Opclose: nfsv4_xdr.Close4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "openopenclose",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
-								0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
-							},
-							SrSequenceid:          15,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4ERR_OLD_STATEID, "openopenclose", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+					0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+				SrSequenceid:          15,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok := results.Add().OP_OPEN().NFS4_OK()
+			resok.SetStateid(nfsv4_xdr.Stateid4{
+				Seqid: 1,
+				Other: [...]byte{
+					0x02, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
 				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN{
-					Opopen: &nfsv4_xdr.Open4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Open4resok{
-							Stateid: nfsv4_xdr.Stateid4{
-								Seqid: 1,
-								Other: [...]byte{
-									0x02, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-							Cinfo: nfsv4_xdr.ChangeInfo4{
-								Atomic: true,
-								Before: 0xf830be6e457fe45c,
-								After:  0x4f86da3294696fb7,
-							},
-							Rflags:     nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED,
-							Attrset:    nfsv4_xdr.Bitmap4{},
-							Delegation: &nfsv4_xdr.OpenDelegation4_OPEN_DELEGATE_NONE{},
-						},
-					},
+			})
+			resok.SetCinfo(nfsv4_xdr.ChangeInfo4{
+				Atomic: true,
+				Before: 0xf830be6e457fe45c,
+				After:  0x4f86da3294696fb7,
+			})
+			resok.SetRflags(nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED)
+			resok.Attrset()
+			resok.AfterAttrset().Delegation().OPEN_DELEGATE_NONE()
+			results.Add().OP_GETFH().NFS4_OK().WriteValue(nfsv4_xdr.Getfh4resok{
+				Object: nfsv4_xdr.NfsFh4{0x4c, 0xa3, 0xde, 0xe3, 0x55, 0x2b, 0x1b, 0x05},
+			})
+			results.Add().OP_SAVEFH(nfsv4_xdr.Savefh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok2 := results.Add().OP_OPEN().NFS4_OK()
+			resok2.SetStateid(nfsv4_xdr.Stateid4{
+				Seqid: 2,
+				Other: [...]byte{
+					0x02, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
 				},
-				&nfsv4_xdr.NfsResop4_OP_GETFH{
-					Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getfh4resok{
-							Object: nfsv4_xdr.NfsFh4{0x4c, 0xa3, 0xde, 0xe3, 0x55, 0x2b, 0x1b, 0x05},
-						},
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_SAVEFH{
-					Opsavefh: nfsv4_xdr.Savefh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN{
-					Opopen: &nfsv4_xdr.Open4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Open4resok{
-							Stateid: nfsv4_xdr.Stateid4{
-								Seqid: 2,
-								Other: [...]byte{
-									0x02, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-							Cinfo: nfsv4_xdr.ChangeInfo4{
-								Atomic: true,
-								Before: 0xe14a85736f0883da,
-								After:  0x4ca3dee3552b1b05,
-							},
-							Rflags:     nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED,
-							Attrset:    nfsv4_xdr.Bitmap4{},
-							Delegation: &nfsv4_xdr.OpenDelegation4_OPEN_DELEGATE_NONE{},
-						},
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_GETFH{
-					Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getfh4resok{
-							Object: nfsv4_xdr.NfsFh4{0x4c, 0xa3, 0xde, 0xe3, 0x55, 0x2b, 0x1b, 0x05},
-						},
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_RESTOREFH{
-					Oprestorefh: nfsv4_xdr.Restorefh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CLOSE{
-					Opclose: &nfsv4_xdr.Close4res_default{
-						Status: nfsv4_xdr.NFS4ERR_OLD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_OLD_STATEID,
+			})
+			resok2.SetCinfo(nfsv4_xdr.ChangeInfo4{
+				Atomic: true,
+				Before: 0xe14a85736f0883da,
+				After:  0x4ca3dee3552b1b05,
+			})
+			resok2.SetRflags(nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED)
+			resok2.Attrset()
+			resok2.AfterAttrset().Delegation().OPEN_DELEGATE_NONE()
+			results.Add().OP_GETFH().NFS4_OK().WriteValue(nfsv4_xdr.Getfh4resok{
+				Object: nfsv4_xdr.NfsFh4{0x4c, 0xa3, 0xde, 0xe3, 0x55, 0x2b, 0x1b, 0x05},
+			})
+			results.Add().OP_RESTOREFH(nfsv4_xdr.Restorefh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CLOSE().Default(nfsv4_xdr.NFS4ERR_OLD_STATEID)
 		}, res)
 
 		clock.EXPECT().Now().Return(time.Unix(1007, 0)).Times(2)
 		leaf.EXPECT().VirtualClose(virtual.ShareMaskRead)
 
-		res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "close",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
-							0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
-						},
-						SaSequenceid:    16,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
+		res, err = program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+					0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
+				},
+				SaSequenceid:    16,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x4c, 0xa3, 0xde, 0xe3, 0x55, 0x2b, 0x1b, 0x05},
+			})
+			operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 2,
+					Other: [...]byte{
+						0x02, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x4c, 0xa3, 0xde, 0xe3, 0x55, 0x2b, 0x1b, 0x05},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-					Opclose: nfsv4_xdr.Close4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 2,
-							Other: [...]byte{
-								0x02, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
-								0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
-							},
-							SrSequenceid:          16,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+					0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+				SrSequenceid:          16,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CLOSE().NFS4_OK(nfsv4_xdr.Stateid4{
+				Seqid: nfsv4_xdr.NFS4_UINT32_MAX,
+				Other: [...]byte{
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
 				},
-				&nfsv4_xdr.NfsResop4_OP_CLOSE{
-					Opclose: &nfsv4_xdr.Close4res_NFS4_OK{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: nfsv4_xdr.NFS4_UINT32_MAX,
-							Other: [...]byte{
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 
@@ -848,34 +624,20 @@ func TestNFS41ProgramCompound_OP_CLOSE(t *testing.T) {
 	// already been closed.
 	clock.EXPECT().Now().Return(time.Unix(10000, 0))
 
-	res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag:          "sequence",
-		Minorversion: 1,
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-				Opsequence: nfsv4_xdr.Sequence4args{
-					SaSessionid: [...]byte{
-						0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
-						0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
-					},
-					SaSequenceid:    15,
-					SaSlotid:        0,
-					SaHighestSlotid: 0,
-				},
+	res, err := program.compound(ctx, "sequence", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+			SaSessionid: [...]byte{
+				0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+				0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
 			},
-		},
+			SaSequenceid:    15,
+			SaSlotid:        0,
+			SaHighestSlotid: 0,
+		})
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "sequence",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-				Opsequence: &nfsv4_xdr.Sequence4res_default{
-					SrStatus: nfsv4_xdr.NFS4ERR_BADSESSION,
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4ERR_BADSESSION,
+	requireResponse(t, nfsv4_xdr.NFS4ERR_BADSESSION, "sequence", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		results.Add().OP_SEQUENCE().Default(nfsv4_xdr.NFS4ERR_BADSESSION)
 	}, res)
 }
 
@@ -896,7 +658,7 @@ func TestNFS41ProgramCompound_OP_CREATE_SESSION(t *testing.T) {
 	randomNumberGenerator := mock.NewMockSingleThreadedGenerator(ctrl)
 	rebootVerifier := nfsv4_xdr.Verifier4{0x62, 0x32, 0xde, 0x8b, 0x43, 0x94, 0x86, 0xc9}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS41Program(
+	program := newTestProgram(t, 1, nfsv4.NewNFS41Program(
 		rootDirectory,
 		nfsv4.NewOpenedFilesPool(handleResolver.Call),
 		serverOwner,
@@ -915,55 +677,42 @@ func TestNFS41ProgramCompound_OP_CREATE_SESSION(t *testing.T) {
 		/* enforcedLeaseTime = */ 2*time.Minute,
 		/* announcedLeaseTime = */ time.Minute,
 		path.UNIXFormat,
-		[]nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}},
-	)
+		[]rpcv2.AuthFlavor{rpcv2.AUTH_NONE},
+	))
 
 	t.Run("NotOnlyOperation", func(t *testing.T) {
 		// If CREATE_SESSION is sent without a preceding
 		// SEQUENCE, then it MUST be the only operation in the
 		// COMPOUND procedure's request. If it is not, the
 		// server MUST return NFS4ERR_NOT_ONLY_OP.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "create_session",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_CREATE_SESSION{
-					OpcreateSession: nfsv4_xdr.CreateSession4args{
-						CsaClientid: 0xafc2db47eaa7358b,
-						CsaSequence: 0x821049b1,
-						CsaFlags:    nfsv4_xdr.CREATE_SESSION4_FLAG_PERSIST,
-						CsaForeChanAttrs: nfsv4_xdr.ChannelAttrs4{
-							CaHeaderpadsize:         512,
-							CaMaxrequestsize:        4 * 1024 * 1024,
-							CaMaxresponsesize:       6 * 1024 * 1024,
-							CaMaxresponsesizeCached: 8 * 1024 * 1024,
-							CaMaxoperations:         100000,
-							CaMaxrequests:           1000000,
-						},
-						CsaBackChanAttrs: nfsv4_xdr.ChannelAttrs4{
-							CaHeaderpadsize:         1024,
-							CaMaxrequestsize:        8 * 1024 * 1024,
-							CaMaxresponsesize:       12 * 1024 * 1024,
-							CaMaxresponsesizeCached: 16 * 1024 * 1024,
-							CaMaxoperations:         100000,
-							CaMaxrequests:           1000000,
-						},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-			},
+		res, err := program.compound(ctx, "create_session", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			args := operations.Add().OP_CREATE_SESSION()
+			args.SetCsaClientid(0xafc2db47eaa7358b)
+			args.SetCsaSequence(0x821049b1)
+			args.SetCsaFlags(nfsv4_xdr.CREATE_SESSION4_FLAG_PERSIST)
+			channelAttrs := args.CsaForeChanAttrs()
+			channelAttrs.SetCaHeaderpadsize(512)
+			channelAttrs.SetCaMaxrequestsize(4 * 1024 * 1024)
+			channelAttrs.SetCaMaxresponsesize(6 * 1024 * 1024)
+			channelAttrs.SetCaMaxresponsesizeCached(8 * 1024 * 1024)
+			channelAttrs.SetCaMaxoperations(100000)
+			channelAttrs.SetCaMaxrequests(1000000)
+			channelAttrs.CaRdmaIrd()
+			afterCsaForeChanAttrs := args.AfterCsaForeChanAttrs()
+			channelAttrs2 := afterCsaForeChanAttrs.CsaBackChanAttrs()
+			channelAttrs2.SetCaHeaderpadsize(1024)
+			channelAttrs2.SetCaMaxrequestsize(8 * 1024 * 1024)
+			channelAttrs2.SetCaMaxresponsesize(12 * 1024 * 1024)
+			channelAttrs2.SetCaMaxresponsesizeCached(16 * 1024 * 1024)
+			channelAttrs2.SetCaMaxoperations(100000)
+			channelAttrs2.SetCaMaxrequests(1000000)
+			channelAttrs2.CaRdmaIrd()
+			afterCsaForeChanAttrs.AfterCsaBackChanAttrs().CsaSecParms()
+			operations.Add().OP_PUTROOTFH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "create_session",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_CREATE_SESSION{
-					OpcreateSession: &nfsv4_xdr.CreateSession4res_default{
-						CsrStatus: nfsv4_xdr.NFS4ERR_NOT_ONLY_OP,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOT_ONLY_OP,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOT_ONLY_OP, "create_session", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_CREATE_SESSION().Default(nfsv4_xdr.NFS4ERR_NOT_ONLY_OP)
 		}, res)
 	})
 
@@ -973,46 +722,33 @@ func TestNFS41ProgramCompound_OP_CREATE_SESSION(t *testing.T) {
 		// client ID shouldn't work.
 		clock.EXPECT().Now().Return(time.Unix(1000, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "create_session",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_CREATE_SESSION{
-					OpcreateSession: nfsv4_xdr.CreateSession4args{
-						CsaClientid: 0xc370efda2a0232c6,
-						CsaSequence: 0x9fdad1d4,
-						CsaFlags:    nfsv4_xdr.CREATE_SESSION4_FLAG_PERSIST,
-						CsaForeChanAttrs: nfsv4_xdr.ChannelAttrs4{
-							CaHeaderpadsize:         512,
-							CaMaxrequestsize:        4 * 1024 * 1024,
-							CaMaxresponsesize:       6 * 1024 * 1024,
-							CaMaxresponsesizeCached: 8 * 1024 * 1024,
-							CaMaxoperations:         100000,
-							CaMaxrequests:           1000000,
-						},
-						CsaBackChanAttrs: nfsv4_xdr.ChannelAttrs4{
-							CaHeaderpadsize:         1024,
-							CaMaxrequestsize:        8 * 1024 * 1024,
-							CaMaxresponsesize:       12 * 1024 * 1024,
-							CaMaxresponsesizeCached: 16 * 1024 * 1024,
-							CaMaxoperations:         100000,
-							CaMaxrequests:           1000000,
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "create_session", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			args := operations.Add().OP_CREATE_SESSION()
+			args.SetCsaClientid(0xc370efda2a0232c6)
+			args.SetCsaSequence(0x9fdad1d4)
+			args.SetCsaFlags(nfsv4_xdr.CREATE_SESSION4_FLAG_PERSIST)
+			channelAttrs := args.CsaForeChanAttrs()
+			channelAttrs.SetCaHeaderpadsize(512)
+			channelAttrs.SetCaMaxrequestsize(4 * 1024 * 1024)
+			channelAttrs.SetCaMaxresponsesize(6 * 1024 * 1024)
+			channelAttrs.SetCaMaxresponsesizeCached(8 * 1024 * 1024)
+			channelAttrs.SetCaMaxoperations(100000)
+			channelAttrs.SetCaMaxrequests(1000000)
+			channelAttrs.CaRdmaIrd()
+			afterCsaForeChanAttrs := args.AfterCsaForeChanAttrs()
+			channelAttrs2 := afterCsaForeChanAttrs.CsaBackChanAttrs()
+			channelAttrs2.SetCaHeaderpadsize(1024)
+			channelAttrs2.SetCaMaxrequestsize(8 * 1024 * 1024)
+			channelAttrs2.SetCaMaxresponsesize(12 * 1024 * 1024)
+			channelAttrs2.SetCaMaxresponsesizeCached(16 * 1024 * 1024)
+			channelAttrs2.SetCaMaxoperations(100000)
+			channelAttrs2.SetCaMaxrequests(1000000)
+			channelAttrs2.CaRdmaIrd()
+			afterCsaForeChanAttrs.AfterCsaBackChanAttrs().CsaSecParms()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "create_session",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_CREATE_SESSION{
-					OpcreateSession: &nfsv4_xdr.CreateSession4res_default{
-						CsrStatus: nfsv4_xdr.NFS4ERR_STALE_CLIENTID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_STALE_CLIENTID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_STALE_CLIENTID, "create_session", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_CREATE_SESSION().Default(nfsv4_xdr.NFS4ERR_STALE_CLIENTID)
 		}, res)
 	})
 
@@ -1021,43 +757,31 @@ func TestNFS41ProgramCompound_OP_CREATE_SESSION(t *testing.T) {
 	randomNumberGenerator.EXPECT().Uint64().Return(uint64(0x3d07dee448db2e68))
 	randomNumberGenerator.EXPECT().Uint32().Return(uint32(0x1e0423a9))
 
-	res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag:          "exchange_id",
-		Minorversion: 1,
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_EXCHANGE_ID{
-				OpexchangeId: nfsv4_xdr.ExchangeId4args{
-					EiaClientowner: nfsv4_xdr.ClientOwner4{
-						CoVerifier: nfsv4_xdr.Verifier4{0x4e, 0x65, 0x5a, 0x19, 0x44, 0x87, 0xdc, 0xa7},
-						CoOwnerid:  []byte{0x23, 0x19, 0x19, 0x4c, 0x52, 0xfa, 0x5a, 0xaa},
-					},
-					EiaFlags:        0,
-					EiaStateProtect: &nfsv4_xdr.StateProtect4A_SP4_NONE{},
-				},
-			},
-		},
+	res, err := program.compound(ctx, "exchange_id", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		args := operations.Add().OP_EXCHANGE_ID()
+		args.EiaClientowner().WriteValue(nfsv4_xdr.ClientOwner4{
+			CoVerifier: nfsv4_xdr.Verifier4{0x4e, 0x65, 0x5a, 0x19, 0x44, 0x87, 0xdc, 0xa7},
+			CoOwnerid:  []byte{0x23, 0x19, 0x19, 0x4c, 0x52, 0xfa, 0x5a, 0xaa},
+		})
+		afterEiaClientowner := args.AfterEiaClientowner()
+		afterEiaClientowner.SetEiaFlags(0)
+		afterEiaClientowner.EiaStateProtect().SP4_NONE()
+		afterEiaClientowner.AfterEiaStateProtect().EiaClientImplId()
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "exchange_id",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_EXCHANGE_ID{
-				OpexchangeId: &nfsv4_xdr.ExchangeId4res_NFS4_OK{
-					EirResok4: nfsv4_xdr.ExchangeId4resok{
-						EirClientid:     0x3d07dee448db2e68,
-						EirSequenceid:   0x1e0423aa,
-						EirFlags:        nfsv4_xdr.EXCHGID4_FLAG_USE_NON_PNFS,
-						EirStateProtect: &nfsv4_xdr.StateProtect4R_SP4_NONE{},
-						EirServerOwner:  serverOwner,
-						EirServerScope:  serverScope,
-						EirServerImplId: []nfsv4_xdr.NfsImplId4{{
-							NiiDomain: "buildbarn.github.io",
-						}},
-					},
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4_OK,
+	requireResponse(t, nfsv4_xdr.NFS4_OK, "exchange_id", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		resok := results.Add().OP_EXCHANGE_ID().NFS4_OK()
+		resok.SetEirClientid(0x3d07dee448db2e68)
+		resok.SetEirSequenceid(0x1e0423aa)
+		resok.SetEirFlags(nfsv4_xdr.EXCHGID4_FLAG_USE_NON_PNFS)
+		resok.EirStateProtect().SP4_NONE()
+		afterEirStateProtect := resok.AfterEirStateProtect()
+		afterEirStateProtect.EirServerOwner().WriteValue(serverOwner)
+		afterEirServerOwner := afterEirStateProtect.AfterEirServerOwner()
+		afterEirServerOwner.EirServerScope(serverScope)
+		afterEirServerOwner.AfterEirServerScope().EirServerImplId().Add().WriteValue(nfsv4_xdr.NfsImplId4{
+			NiiDomain: []byte("buildbarn.github.io"),
+		})
 	}, res)
 
 	t.Run("MisorderedSequence", func(t *testing.T) {
@@ -1069,46 +793,33 @@ func TestNFS41ProgramCompound_OP_CREATE_SESSION(t *testing.T) {
 			if sequenceID != 0x1e0423aa {
 				clock.EXPECT().Now().Return(time.Unix(1002, 0))
 
-				res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-					Tag:          "create_session",
-					Minorversion: 1,
-					Argarray: []nfsv4_xdr.NfsArgop4{
-						&nfsv4_xdr.NfsArgop4_OP_CREATE_SESSION{
-							OpcreateSession: nfsv4_xdr.CreateSession4args{
-								CsaClientid: 0x3d07dee448db2e68,
-								CsaSequence: sequenceID,
-								CsaFlags:    0,
-								CsaForeChanAttrs: nfsv4_xdr.ChannelAttrs4{
-									CaHeaderpadsize:         512,
-									CaMaxrequestsize:        4 * 1024 * 1024,
-									CaMaxresponsesize:       6 * 1024 * 1024,
-									CaMaxresponsesizeCached: 8 * 1024 * 1024,
-									CaMaxoperations:         100000,
-									CaMaxrequests:           1000000,
-								},
-								CsaBackChanAttrs: nfsv4_xdr.ChannelAttrs4{
-									CaHeaderpadsize:         1024,
-									CaMaxrequestsize:        8 * 1024 * 1024,
-									CaMaxresponsesize:       12 * 1024 * 1024,
-									CaMaxresponsesizeCached: 16 * 1024 * 1024,
-									CaMaxoperations:         100000,
-									CaMaxrequests:           1000000,
-								},
-							},
-						},
-					},
+				res, err := program.compound(ctx, "create_session", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+					args := operations.Add().OP_CREATE_SESSION()
+					args.SetCsaClientid(0x3d07dee448db2e68)
+					args.SetCsaSequence(sequenceID)
+					args.SetCsaFlags(0)
+					channelAttrs := args.CsaForeChanAttrs()
+					channelAttrs.SetCaHeaderpadsize(512)
+					channelAttrs.SetCaMaxrequestsize(4 * 1024 * 1024)
+					channelAttrs.SetCaMaxresponsesize(6 * 1024 * 1024)
+					channelAttrs.SetCaMaxresponsesizeCached(8 * 1024 * 1024)
+					channelAttrs.SetCaMaxoperations(100000)
+					channelAttrs.SetCaMaxrequests(1000000)
+					channelAttrs.CaRdmaIrd()
+					afterCsaForeChanAttrs := args.AfterCsaForeChanAttrs()
+					channelAttrs2 := afterCsaForeChanAttrs.CsaBackChanAttrs()
+					channelAttrs2.SetCaHeaderpadsize(1024)
+					channelAttrs2.SetCaMaxrequestsize(8 * 1024 * 1024)
+					channelAttrs2.SetCaMaxresponsesize(12 * 1024 * 1024)
+					channelAttrs2.SetCaMaxresponsesizeCached(16 * 1024 * 1024)
+					channelAttrs2.SetCaMaxoperations(100000)
+					channelAttrs2.SetCaMaxrequests(1000000)
+					channelAttrs2.CaRdmaIrd()
+					afterCsaForeChanAttrs.AfterCsaBackChanAttrs().CsaSecParms()
 				})
 				require.NoError(t, err)
-				require.Equal(t, &nfsv4_xdr.Compound4res{
-					Tag: "create_session",
-					Resarray: []nfsv4_xdr.NfsResop4{
-						&nfsv4_xdr.NfsResop4_OP_CREATE_SESSION{
-							OpcreateSession: &nfsv4_xdr.CreateSession4res_default{
-								CsrStatus: nfsv4_xdr.NFS4ERR_SEQ_MISORDERED,
-							},
-						},
-					},
-					Status: nfsv4_xdr.NFS4ERR_SEQ_MISORDERED,
+				requireResponse(t, nfsv4_xdr.NFS4ERR_SEQ_MISORDERED, "create_session", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+					results.Add().OP_CREATE_SESSION().Default(nfsv4_xdr.NFS4ERR_SEQ_MISORDERED)
 				}, res)
 			}
 		}
@@ -1128,66 +839,52 @@ func TestNFS41ProgramCompound_OP_CREATE_SESSION(t *testing.T) {
 			for j := 0; j < 10; j++ {
 				clock.EXPECT().Now().Return(time.Unix(1003, 0))
 
-				res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-					Tag:          "create_session",
-					Minorversion: 1,
-					Argarray: []nfsv4_xdr.NfsArgop4{
-						&nfsv4_xdr.NfsArgop4_OP_CREATE_SESSION{
-							OpcreateSession: nfsv4_xdr.CreateSession4args{
-								CsaClientid: 0x3d07dee448db2e68,
-								CsaSequence: nfsv4_xdr.Sequenceid4(i) + 0x1e0423aa,
-								CsaFlags:    0,
-								CsaForeChanAttrs: nfsv4_xdr.ChannelAttrs4{
-									CaHeaderpadsize:         512,
-									CaMaxrequestsize:        4 * 1024 * 1024,
-									CaMaxresponsesize:       6 * 1024 * 1024,
-									CaMaxresponsesizeCached: 8 * 1024 * 1024,
-									CaMaxoperations:         100000,
-									CaMaxrequests:           1000000,
-								},
-								CsaBackChanAttrs: nfsv4_xdr.ChannelAttrs4{
-									CaHeaderpadsize:         1024,
-									CaMaxrequestsize:        8 * 1024 * 1024,
-									CaMaxresponsesize:       12 * 1024 * 1024,
-									CaMaxresponsesizeCached: 16 * 1024 * 1024,
-									CaMaxoperations:         100000,
-									CaMaxrequests:           1000000,
-								},
-							},
-						},
-					},
+				res, err := program.compound(ctx, "create_session", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+					args := operations.Add().OP_CREATE_SESSION()
+					args.SetCsaClientid(0x3d07dee448db2e68)
+					args.SetCsaSequence(nfsv4_xdr.Sequenceid4(i) + 0x1e0423aa)
+					args.SetCsaFlags(0)
+					channelAttrs := args.CsaForeChanAttrs()
+					channelAttrs.SetCaHeaderpadsize(512)
+					channelAttrs.SetCaMaxrequestsize(4 * 1024 * 1024)
+					channelAttrs.SetCaMaxresponsesize(6 * 1024 * 1024)
+					channelAttrs.SetCaMaxresponsesizeCached(8 * 1024 * 1024)
+					channelAttrs.SetCaMaxoperations(100000)
+					channelAttrs.SetCaMaxrequests(1000000)
+					channelAttrs.CaRdmaIrd()
+					afterCsaForeChanAttrs := args.AfterCsaForeChanAttrs()
+					channelAttrs2 := afterCsaForeChanAttrs.CsaBackChanAttrs()
+					channelAttrs2.SetCaHeaderpadsize(1024)
+					channelAttrs2.SetCaMaxrequestsize(8 * 1024 * 1024)
+					channelAttrs2.SetCaMaxresponsesize(12 * 1024 * 1024)
+					channelAttrs2.SetCaMaxresponsesizeCached(16 * 1024 * 1024)
+					channelAttrs2.SetCaMaxoperations(100000)
+					channelAttrs2.SetCaMaxrequests(1000000)
+					channelAttrs2.CaRdmaIrd()
+					afterCsaForeChanAttrs.AfterCsaBackChanAttrs().CsaSecParms()
 				})
 				require.NoError(t, err)
-				require.Equal(t, &nfsv4_xdr.Compound4res{
-					Tag: "create_session",
-					Resarray: []nfsv4_xdr.NfsResop4{
-						&nfsv4_xdr.NfsResop4_OP_CREATE_SESSION{
-							OpcreateSession: &nfsv4_xdr.CreateSession4res_NFS4_OK{
-								CsrResok4: nfsv4_xdr.CreateSession4resok{
-									CsrSessionid: [nfsv4_xdr.NFS4_SESSIONID_SIZE]byte{byte(i)},
-									CsrSequence:  nfsv4_xdr.Sequenceid4(i) + 0x1e0423aa,
-									CsrFlags:     0,
-									CsrForeChanAttrs: nfsv4_xdr.ChannelAttrs4{
-										CaHeaderpadsize:         0,
-										CaMaxrequestsize:        1 * 1024 * 1024,
-										CaMaxresponsesize:       2 * 1024 * 1024,
-										CaMaxresponsesizeCached: 64 * 1024,
-										CaMaxoperations:         1000,
-										CaMaxrequests:           10000,
-									},
-									CsrBackChanAttrs: nfsv4_xdr.ChannelAttrs4{
-										CaHeaderpadsize:         1024,
-										CaMaxrequestsize:        8 * 1024 * 1024,
-										CaMaxresponsesize:       12 * 1024 * 1024,
-										CaMaxresponsesizeCached: 16 * 1024 * 1024,
-										CaMaxoperations:         100000,
-										CaMaxrequests:           1000000,
-									},
-								},
-							},
-						},
-					},
-					Status: nfsv4_xdr.NFS4_OK,
+				requireResponse(t, nfsv4_xdr.NFS4_OK, "create_session", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+					resok := results.Add().OP_CREATE_SESSION().NFS4_OK()
+					resok.SetCsrSessionid([nfsv4_xdr.NFS4_SESSIONID_SIZE]byte{byte(i)})
+					resok.SetCsrSequence(nfsv4_xdr.Sequenceid4(i) + 0x1e0423aa)
+					resok.SetCsrFlags(0)
+					channelAttrs := resok.CsrForeChanAttrs()
+					channelAttrs.SetCaHeaderpadsize(0)
+					channelAttrs.SetCaMaxrequestsize(1 * 1024 * 1024)
+					channelAttrs.SetCaMaxresponsesize(2 * 1024 * 1024)
+					channelAttrs.SetCaMaxresponsesizeCached(64 * 1024)
+					channelAttrs.SetCaMaxoperations(1000)
+					channelAttrs.SetCaMaxrequests(10000)
+					channelAttrs.CaRdmaIrd()
+					channelAttrs2 := resok.AfterCsrForeChanAttrs().CsrBackChanAttrs()
+					channelAttrs2.SetCaHeaderpadsize(1024)
+					channelAttrs2.SetCaMaxrequestsize(8 * 1024 * 1024)
+					channelAttrs2.SetCaMaxresponsesize(12 * 1024 * 1024)
+					channelAttrs2.SetCaMaxresponsesizeCached(16 * 1024 * 1024)
+					channelAttrs2.SetCaMaxoperations(100000)
+					channelAttrs2.SetCaMaxrequests(1000000)
+					channelAttrs2.CaRdmaIrd()
 				}, res)
 			}
 		}
@@ -1198,46 +895,33 @@ func TestNFS41ProgramCompound_OP_CREATE_SESSION(t *testing.T) {
 		// client ID will no longer be valid.
 		clock.EXPECT().Now().Return(time.Unix(1124, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "create_session",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_CREATE_SESSION{
-					OpcreateSession: nfsv4_xdr.CreateSession4args{
-						CsaClientid: 0x3d07dee448db2e68,
-						CsaSequence: 0x1e0423b4,
-						CsaFlags:    0,
-						CsaForeChanAttrs: nfsv4_xdr.ChannelAttrs4{
-							CaHeaderpadsize:         512,
-							CaMaxrequestsize:        4 * 1024 * 1024,
-							CaMaxresponsesize:       6 * 1024 * 1024,
-							CaMaxresponsesizeCached: 8 * 1024 * 1024,
-							CaMaxoperations:         100000,
-							CaMaxrequests:           1000000,
-						},
-						CsaBackChanAttrs: nfsv4_xdr.ChannelAttrs4{
-							CaHeaderpadsize:         1024,
-							CaMaxrequestsize:        8 * 1024 * 1024,
-							CaMaxresponsesize:       12 * 1024 * 1024,
-							CaMaxresponsesizeCached: 16 * 1024 * 1024,
-							CaMaxoperations:         100000,
-							CaMaxrequests:           1000000,
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "create_session", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			args := operations.Add().OP_CREATE_SESSION()
+			args.SetCsaClientid(0x3d07dee448db2e68)
+			args.SetCsaSequence(0x1e0423b4)
+			args.SetCsaFlags(0)
+			channelAttrs := args.CsaForeChanAttrs()
+			channelAttrs.SetCaHeaderpadsize(512)
+			channelAttrs.SetCaMaxrequestsize(4 * 1024 * 1024)
+			channelAttrs.SetCaMaxresponsesize(6 * 1024 * 1024)
+			channelAttrs.SetCaMaxresponsesizeCached(8 * 1024 * 1024)
+			channelAttrs.SetCaMaxoperations(100000)
+			channelAttrs.SetCaMaxrequests(1000000)
+			channelAttrs.CaRdmaIrd()
+			afterCsaForeChanAttrs := args.AfterCsaForeChanAttrs()
+			channelAttrs2 := afterCsaForeChanAttrs.CsaBackChanAttrs()
+			channelAttrs2.SetCaHeaderpadsize(1024)
+			channelAttrs2.SetCaMaxrequestsize(8 * 1024 * 1024)
+			channelAttrs2.SetCaMaxresponsesize(12 * 1024 * 1024)
+			channelAttrs2.SetCaMaxresponsesizeCached(16 * 1024 * 1024)
+			channelAttrs2.SetCaMaxoperations(100000)
+			channelAttrs2.SetCaMaxrequests(1000000)
+			channelAttrs2.CaRdmaIrd()
+			afterCsaForeChanAttrs.AfterCsaBackChanAttrs().CsaSecParms()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "create_session",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_CREATE_SESSION{
-					OpcreateSession: &nfsv4_xdr.CreateSession4res_default{
-						CsrStatus: nfsv4_xdr.NFS4ERR_STALE_CLIENTID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_STALE_CLIENTID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_STALE_CLIENTID, "create_session", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_CREATE_SESSION().Default(nfsv4_xdr.NFS4ERR_STALE_CLIENTID)
 		}, res)
 	})
 }
@@ -1259,7 +943,7 @@ func TestNFS41ProgramCompound_OP_DESTROY_CLIENTID(t *testing.T) {
 	randomNumberGenerator := mock.NewMockSingleThreadedGenerator(ctrl)
 	rebootVerifier := nfsv4_xdr.Verifier4{0xfa, 0xd6, 0x5c, 0xd6, 0xb2, 0x4b, 0x0b, 0x51}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS41Program(
+	program := newTestProgram(t, 1, nfsv4.NewNFS41Program(
 		rootDirectory,
 		nfsv4.NewOpenedFilesPool(handleResolver.Call),
 		serverOwner,
@@ -1278,34 +962,22 @@ func TestNFS41ProgramCompound_OP_DESTROY_CLIENTID(t *testing.T) {
 		/* enforcedLeaseTime = */ 2*time.Minute,
 		/* announcedLeaseTime = */ time.Minute,
 		path.UNIXFormat,
-		[]nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}},
-	)
+		[]rpcv2.AuthFlavor{rpcv2.AUTH_NONE},
+	))
 
 	t.Run("StaleClientID", func(t *testing.T) {
 		clock.EXPECT().Now().Return(time.Unix(1000, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "destroy_clientid",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_DESTROY_CLIENTID{
-					OpdestroyClientid: nfsv4_xdr.DestroyClientid4args{
-						DcaClientid: 0xd2653b56bc82b37a,
-					},
-				},
-			},
+		res, err := program.compound(ctx, "destroy_clientid", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_DESTROY_CLIENTID(nfsv4_xdr.DestroyClientid4args{
+				DcaClientid: 0xd2653b56bc82b37a,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "destroy_clientid",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_DESTROY_CLIENTID{
-					OpdestroyClientid: nfsv4_xdr.DestroyClientid4res{
-						DcrStatus: nfsv4_xdr.NFS4ERR_STALE_CLIENTID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_STALE_CLIENTID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_STALE_CLIENTID, "destroy_clientid", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_DESTROY_CLIENTID(nfsv4_xdr.DestroyClientid4res{
+				DcrStatus: nfsv4_xdr.NFS4ERR_STALE_CLIENTID,
+			})
 		}, res)
 	})
 
@@ -1314,68 +986,44 @@ func TestNFS41ProgramCompound_OP_DESTROY_CLIENTID(t *testing.T) {
 		randomNumberGenerator.EXPECT().Uint64().Return(uint64(0x1c985fa22cd237d3))
 		randomNumberGenerator.EXPECT().Uint32().Return(uint32(0x909bf041))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "exchange_id",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_EXCHANGE_ID{
-					OpexchangeId: nfsv4_xdr.ExchangeId4args{
-						EiaClientowner: nfsv4_xdr.ClientOwner4{
-							CoVerifier: nfsv4_xdr.Verifier4{0x1f, 0xad, 0xe3, 0x67, 0x5d, 0xb6, 0xeb, 0xd8},
-							CoOwnerid:  []byte{0x61, 0x42, 0xa0, 0x99, 0xc0, 0xf6, 0xf3, 0x2a},
-						},
-						EiaStateProtect: &nfsv4_xdr.StateProtect4A_SP4_NONE{},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "exchange_id", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			args := operations.Add().OP_EXCHANGE_ID()
+			args.EiaClientowner().WriteValue(nfsv4_xdr.ClientOwner4{
+				CoVerifier: nfsv4_xdr.Verifier4{0x1f, 0xad, 0xe3, 0x67, 0x5d, 0xb6, 0xeb, 0xd8},
+				CoOwnerid:  []byte{0x61, 0x42, 0xa0, 0x99, 0xc0, 0xf6, 0xf3, 0x2a},
+			})
+			afterEiaClientowner := args.AfterEiaClientowner()
+			afterEiaClientowner.EiaStateProtect().SP4_NONE()
+			afterEiaClientowner.AfterEiaStateProtect().EiaClientImplId()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "exchange_id",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_EXCHANGE_ID{
-					OpexchangeId: &nfsv4_xdr.ExchangeId4res_NFS4_OK{
-						EirResok4: nfsv4_xdr.ExchangeId4resok{
-							EirClientid:     0x1c985fa22cd237d3,
-							EirSequenceid:   0x909bf042,
-							EirFlags:        nfsv4_xdr.EXCHGID4_FLAG_USE_NON_PNFS,
-							EirStateProtect: &nfsv4_xdr.StateProtect4R_SP4_NONE{},
-							EirServerOwner:  serverOwner,
-							EirServerScope:  serverScope,
-							EirServerImplId: []nfsv4_xdr.NfsImplId4{{
-								NiiDomain: "buildbarn.github.io",
-							}},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "exchange_id", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			resok := results.Add().OP_EXCHANGE_ID().NFS4_OK()
+			resok.SetEirClientid(0x1c985fa22cd237d3)
+			resok.SetEirSequenceid(0x909bf042)
+			resok.SetEirFlags(nfsv4_xdr.EXCHGID4_FLAG_USE_NON_PNFS)
+			resok.EirStateProtect().SP4_NONE()
+			afterEirStateProtect := resok.AfterEirStateProtect()
+			afterEirStateProtect.EirServerOwner().WriteValue(serverOwner)
+			afterEirServerOwner := afterEirStateProtect.AfterEirServerOwner()
+			afterEirServerOwner.EirServerScope(serverScope)
+			afterEirServerOwner.AfterEirServerScope().EirServerImplId().Add().WriteValue(nfsv4_xdr.NfsImplId4{
+				NiiDomain: []byte("buildbarn.github.io"),
+			})
 		}, res)
 
 		clock.EXPECT().Now().Return(time.Unix(1002, 0))
 
-		res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "destroy_clientid",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_DESTROY_CLIENTID{
-					OpdestroyClientid: nfsv4_xdr.DestroyClientid4args{
-						DcaClientid: 0x1c985fa22cd237d3,
-					},
-				},
-			},
+		res, err = program.compound(ctx, "destroy_clientid", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_DESTROY_CLIENTID(nfsv4_xdr.DestroyClientid4args{
+				DcaClientid: 0x1c985fa22cd237d3,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "destroy_clientid",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_DESTROY_CLIENTID{
-					OpdestroyClientid: nfsv4_xdr.DestroyClientid4res{
-						DcrStatus: nfsv4_xdr.NFS4_OK,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "destroy_clientid", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_DESTROY_CLIENTID(nfsv4_xdr.DestroyClientid4res{
+				DcrStatus: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 }
@@ -1397,7 +1045,7 @@ func TestNFS41ProgramCompound_OP_DESTROY_SESSION(t *testing.T) {
 	randomNumberGenerator := mock.NewMockSingleThreadedGenerator(ctrl)
 	rebootVerifier := nfsv4_xdr.Verifier4{0xfa, 0xd6, 0x5c, 0xd6, 0xb2, 0x4b, 0x0b, 0x51}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS41Program(
+	program := newTestProgram(t, 1, nfsv4.NewNFS41Program(
 		rootDirectory,
 		nfsv4.NewOpenedFilesPool(handleResolver.Call),
 		serverOwner,
@@ -1416,39 +1064,27 @@ func TestNFS41ProgramCompound_OP_DESTROY_SESSION(t *testing.T) {
 		/* enforcedLeaseTime = */ 2*time.Minute,
 		/* announcedLeaseTime = */ time.Minute,
 		path.UNIXFormat,
-		[]nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}},
-	)
+		[]rpcv2.AuthFlavor{rpcv2.AUTH_NONE},
+	))
 
 	t.Run("BadSession", func(t *testing.T) {
 		// Attempt to call DESTROY_SESSION against a nonexistent
 		// session.
 		clock.EXPECT().Now().Return(time.Unix(1000, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "destroy_session",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_DESTROY_SESSION{
-					OpdestroySession: nfsv4_xdr.DestroySession4args{
-						DsaSessionid: [...]byte{
-							0x38, 0x24, 0xcb, 0xea, 0xc6, 0x1f, 0xf5, 0xe3,
-							0xb4, 0x1d, 0x88, 0x0d, 0x4f, 0xdc, 0x82, 0x57,
-						},
-					},
+		res, err := program.compound(ctx, "destroy_session", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_DESTROY_SESSION(nfsv4_xdr.DestroySession4args{
+				DsaSessionid: [...]byte{
+					0x38, 0x24, 0xcb, 0xea, 0xc6, 0x1f, 0xf5, 0xe3,
+					0xb4, 0x1d, 0x88, 0x0d, 0x4f, 0xdc, 0x82, 0x57,
 				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "destroy_session",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_DESTROY_SESSION{
-					OpdestroySession: nfsv4_xdr.DestroySession4res{
-						DsrStatus: nfsv4_xdr.NFS4ERR_BADSESSION,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BADSESSION,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BADSESSION, "destroy_session", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_DESTROY_SESSION(nfsv4_xdr.DestroySession4res{
+				DsrStatus: nfsv4_xdr.NFS4ERR_BADSESSION,
+			})
 		}, res)
 	})
 
@@ -1469,39 +1105,25 @@ func TestNFS41ProgramCompound_OP_DESTROY_SESSION(t *testing.T) {
 	t.Run("NotOnlyOperation", func(t *testing.T) {
 		// When not part of a sequence, DESTROY_SESSION needs to
 		// be the only operation.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "destroy_session",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_DESTROY_SESSION{
-					OpdestroySession: nfsv4_xdr.DestroySession4args{
-						DsaSessionid: [...]byte{
-							0xa7, 0x87, 0xbb, 0xbf, 0xdd, 0x68, 0xb3, 0xe1,
-							0xa5, 0x50, 0x65, 0xd9, 0x4b, 0x42, 0x46, 0x67,
-						},
-					},
+		res, err := program.compound(ctx, "destroy_session", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_DESTROY_SESSION(nfsv4_xdr.DestroySession4args{
+				DsaSessionid: [...]byte{
+					0xa7, 0x87, 0xbb, 0xbf, 0xdd, 0x68, 0xb3, 0xe1,
+					0xa5, 0x50, 0x65, 0xd9, 0x4b, 0x42, 0x46, 0x67,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_DESTROY_SESSION{
-					OpdestroySession: nfsv4_xdr.DestroySession4args{
-						DsaSessionid: [...]byte{
-							0xa7, 0x87, 0xbb, 0xbf, 0xdd, 0x68, 0xb3, 0xe1,
-							0xa5, 0x50, 0x65, 0xd9, 0x4b, 0x42, 0x46, 0x67,
-						},
-					},
+			})
+			operations.Add().OP_DESTROY_SESSION(nfsv4_xdr.DestroySession4args{
+				DsaSessionid: [...]byte{
+					0xa7, 0x87, 0xbb, 0xbf, 0xdd, 0x68, 0xb3, 0xe1,
+					0xa5, 0x50, 0x65, 0xd9, 0x4b, 0x42, 0x46, 0x67,
 				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "destroy_session",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_DESTROY_SESSION{
-					OpdestroySession: nfsv4_xdr.DestroySession4res{
-						DsrStatus: nfsv4_xdr.NFS4ERR_NOT_ONLY_OP,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOT_ONLY_OP,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOT_ONLY_OP, "destroy_session", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_DESTROY_SESSION(nfsv4_xdr.DestroySession4res{
+				DsrStatus: nfsv4_xdr.NFS4ERR_NOT_ONLY_OP,
+			})
 		}, res)
 	})
 
@@ -1510,31 +1132,19 @@ func TestNFS41ProgramCompound_OP_DESTROY_SESSION(t *testing.T) {
 		// a sequence.
 		clock.EXPECT().Now().Return(time.Unix(1002, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "destroy_session",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_DESTROY_SESSION{
-					OpdestroySession: nfsv4_xdr.DestroySession4args{
-						DsaSessionid: [...]byte{
-							0xa7, 0x87, 0xbb, 0xbf, 0xdd, 0x68, 0xb3, 0xe1,
-							0xa5, 0x50, 0x65, 0xd9, 0x4b, 0x42, 0x46, 0x67,
-						},
-					},
+		res, err := program.compound(ctx, "destroy_session", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_DESTROY_SESSION(nfsv4_xdr.DestroySession4args{
+				DsaSessionid: [...]byte{
+					0xa7, 0x87, 0xbb, 0xbf, 0xdd, 0x68, 0xb3, 0xe1,
+					0xa5, 0x50, 0x65, 0xd9, 0x4b, 0x42, 0x46, 0x67,
 				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "destroy_session",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_DESTROY_SESSION{
-					OpdestroySession: nfsv4_xdr.DestroySession4res{
-						DsrStatus: nfsv4_xdr.NFS4_OK,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "destroy_session", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_DESTROY_SESSION(nfsv4_xdr.DestroySession4res{
+				DsrStatus: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 
@@ -1558,63 +1168,43 @@ func TestNFS41ProgramCompound_OP_DESTROY_SESSION(t *testing.T) {
 		// to be placed at the end.
 		clock.EXPECT().Now().Return(time.Unix(2001, 0)).Times(3)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "destroy_session",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0xef, 0x9f, 0xf1, 0x6e, 0x0c, 0x6a, 0xd0, 0x75,
-							0x2c, 0xa5, 0xf7, 0x96, 0xfa, 0x62, 0xc9, 0x87,
-						},
-						SaSequenceid:    1,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
-					},
+		res, err := program.compound(ctx, "destroy_session", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0xef, 0x9f, 0xf1, 0x6e, 0x0c, 0x6a, 0xd0, 0x75,
+					0x2c, 0xa5, 0xf7, 0x96, 0xfa, 0x62, 0xc9, 0x87,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_DESTROY_SESSION{
-					OpdestroySession: nfsv4_xdr.DestroySession4args{
-						DsaSessionid: [...]byte{
-							0xef, 0x9f, 0xf1, 0x6e, 0x0c, 0x6a, 0xd0, 0x75,
-							0x2c, 0xa5, 0xf7, 0x96, 0xfa, 0x62, 0xc9, 0x87,
-						},
-					},
+				SaSequenceid:    1,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_DESTROY_SESSION(nfsv4_xdr.DestroySession4args{
+				DsaSessionid: [...]byte{
+					0xef, 0x9f, 0xf1, 0x6e, 0x0c, 0x6a, 0xd0, 0x75,
+					0x2c, 0xa5, 0xf7, 0x96, 0xfa, 0x62, 0xc9, 0x87,
 				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "destroy_session",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0xef, 0x9f, 0xf1, 0x6e, 0x0c, 0x6a, 0xd0, 0x75,
-								0x2c, 0xa5, 0xf7, 0x96, 0xfa, 0x62, 0xc9, 0x87,
-							},
-							SrSequenceid:          1,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "destroy_session", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0xef, 0x9f, 0xf1, 0x6e, 0x0c, 0x6a, 0xd0, 0x75,
+					0x2c, 0xa5, 0xf7, 0x96, 0xfa, 0x62, 0xc9, 0x87,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_DESTROY_SESSION{
-					OpdestroySession: nfsv4_xdr.DestroySession4res{
-						DsrStatus: nfsv4_xdr.NFS4_OK,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+				SrSequenceid:          1,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_DESTROY_SESSION(nfsv4_xdr.DestroySession4res{
+				DsrStatus: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 }
@@ -1636,7 +1226,7 @@ func TestNFS41ProgramCompound_OP_EXCHANGE_ID(t *testing.T) {
 	randomNumberGenerator := mock.NewMockSingleThreadedGenerator(ctrl)
 	rebootVerifier := nfsv4_xdr.Verifier4{0x5f, 0xb9, 0x4e, 0x19, 0xaa, 0x9a, 0xd2, 0x2e}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS41Program(
+	program := newTestProgram(t, 1, nfsv4.NewNFS41Program(
 		rootDirectory,
 		nfsv4.NewOpenedFilesPool(handleResolver.Call),
 		serverOwner,
@@ -1655,47 +1245,33 @@ func TestNFS41ProgramCompound_OP_EXCHANGE_ID(t *testing.T) {
 		/* enforcedLeaseTime = */ 2*time.Minute,
 		/* announcedLeaseTime = */ time.Minute,
 		path.UNIXFormat,
-		[]nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}},
-	)
+		[]rpcv2.AuthFlavor{rpcv2.AUTH_NONE},
+	))
 
 	t.Run("NotOnlyOperation", func(t *testing.T) {
 		// If EXCHANGE_ID is sent without a preceding SEQUENCE,
 		// then it MUST be the only operation in the COMPOUND
 		// procedure's request. If it is not, the server MUST
 		// return NFS4ERR_NOT_ONLY_OP.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "exchange_id",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_EXCHANGE_ID{
-					OpexchangeId: nfsv4_xdr.ExchangeId4args{
-						EiaClientowner: nfsv4_xdr.ClientOwner4{
-							CoVerifier: nfsv4_xdr.Verifier4{0x8a, 0x45, 0xaa, 0x44, 0xbd, 0x2a, 0x07, 0x41},
-							CoOwnerid:  []byte{0xd5, 0x00, 0x59, 0x8e, 0x93, 0xb4, 0x14, 0x62},
-						},
-						EiaFlags:        nfsv4_xdr.EXCHGID4_FLAG_SUPP_MOVED_REFER,
-						EiaStateProtect: &nfsv4_xdr.StateProtect4A_SP4_NONE{},
-						EiaClientImplId: []nfsv4_xdr.NfsImplId4{{
-							NiiDomain: "freebsd.org",
-							NiiName:   "14.1-RELEASE",
-							NiiDate:   nfsv4_xdr.Nfstime4{Seconds: 1293840000},
-						}},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-			},
+		res, err := program.compound(ctx, "exchange_id", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			args := operations.Add().OP_EXCHANGE_ID()
+			args.EiaClientowner().WriteValue(nfsv4_xdr.ClientOwner4{
+				CoVerifier: nfsv4_xdr.Verifier4{0x8a, 0x45, 0xaa, 0x44, 0xbd, 0x2a, 0x07, 0x41},
+				CoOwnerid:  []byte{0xd5, 0x00, 0x59, 0x8e, 0x93, 0xb4, 0x14, 0x62},
+			})
+			afterEiaClientowner := args.AfterEiaClientowner()
+			afterEiaClientowner.SetEiaFlags(nfsv4_xdr.EXCHGID4_FLAG_SUPP_MOVED_REFER)
+			afterEiaClientowner.EiaStateProtect().SP4_NONE()
+			afterEiaClientowner.AfterEiaStateProtect().EiaClientImplId().Add().WriteValue(nfsv4_xdr.NfsImplId4{
+				NiiDomain: []byte("freebsd.org"),
+				NiiName:   []byte("14.1-RELEASE"),
+				NiiDate:   nfsv4_xdr.Nfstime4{Seconds: 1293840000},
+			})
+			operations.Add().OP_PUTROOTFH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "exchange_id",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_EXCHANGE_ID{
-					OpexchangeId: &nfsv4_xdr.ExchangeId4res_default{
-						EirStatus: nfsv4_xdr.NFS4ERR_NOT_ONLY_OP,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOT_ONLY_OP,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOT_ONLY_OP, "exchange_id", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_EXCHANGE_ID().Default(nfsv4_xdr.NFS4ERR_NOT_ONLY_OP)
 		}, res)
 	})
 
@@ -1709,43 +1285,31 @@ func TestNFS41ProgramCompound_OP_EXCHANGE_ID(t *testing.T) {
 		for i := 0; i < 10; i++ {
 			clock.EXPECT().Now().Return(time.Unix(1000, 0))
 
-			res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-				Tag:          "exchange_id",
-				Minorversion: 1,
-				Argarray: []nfsv4_xdr.NfsArgop4{
-					&nfsv4_xdr.NfsArgop4_OP_EXCHANGE_ID{
-						OpexchangeId: nfsv4_xdr.ExchangeId4args{
-							EiaClientowner: nfsv4_xdr.ClientOwner4{
-								CoVerifier: nfsv4_xdr.Verifier4{0x8a, 0x45, 0xaa, 0x44, 0xbd, 0x2a, 0x07, 0x41},
-								CoOwnerid:  []byte{0xd5, 0x00, 0x59, 0x8e, 0x93, 0xb4, 0x14, 0x62},
-							},
-							EiaFlags:        nfsv4_xdr.EXCHGID4_FLAG_USE_NON_PNFS,
-							EiaStateProtect: &nfsv4_xdr.StateProtect4A_SP4_NONE{},
-						},
-					},
-				},
+			res, err := program.compound(ctx, "exchange_id", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+				args := operations.Add().OP_EXCHANGE_ID()
+				args.EiaClientowner().WriteValue(nfsv4_xdr.ClientOwner4{
+					CoVerifier: nfsv4_xdr.Verifier4{0x8a, 0x45, 0xaa, 0x44, 0xbd, 0x2a, 0x07, 0x41},
+					CoOwnerid:  []byte{0xd5, 0x00, 0x59, 0x8e, 0x93, 0xb4, 0x14, 0x62},
+				})
+				afterEiaClientowner := args.AfterEiaClientowner()
+				afterEiaClientowner.SetEiaFlags(nfsv4_xdr.EXCHGID4_FLAG_USE_NON_PNFS)
+				afterEiaClientowner.EiaStateProtect().SP4_NONE()
+				afterEiaClientowner.AfterEiaStateProtect().EiaClientImplId()
 			})
 			require.NoError(t, err)
-			require.Equal(t, &nfsv4_xdr.Compound4res{
-				Tag: "exchange_id",
-				Resarray: []nfsv4_xdr.NfsResop4{
-					&nfsv4_xdr.NfsResop4_OP_EXCHANGE_ID{
-						OpexchangeId: &nfsv4_xdr.ExchangeId4res_NFS4_OK{
-							EirResok4: nfsv4_xdr.ExchangeId4resok{
-								EirClientid:     0x346a1abf4a4d9caa,
-								EirSequenceid:   0x041fd848,
-								EirFlags:        nfsv4_xdr.EXCHGID4_FLAG_USE_NON_PNFS,
-								EirStateProtect: &nfsv4_xdr.StateProtect4R_SP4_NONE{},
-								EirServerOwner:  serverOwner,
-								EirServerScope:  serverScope,
-								EirServerImplId: []nfsv4_xdr.NfsImplId4{{
-									NiiDomain: "buildbarn.github.io",
-								}},
-							},
-						},
-					},
-				},
-				Status: nfsv4_xdr.NFS4_OK,
+			requireResponse(t, nfsv4_xdr.NFS4_OK, "exchange_id", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+				resok := results.Add().OP_EXCHANGE_ID().NFS4_OK()
+				resok.SetEirClientid(0x346a1abf4a4d9caa)
+				resok.SetEirSequenceid(0x041fd848)
+				resok.SetEirFlags(nfsv4_xdr.EXCHGID4_FLAG_USE_NON_PNFS)
+				resok.EirStateProtect().SP4_NONE()
+				afterEirStateProtect := resok.AfterEirStateProtect()
+				afterEirStateProtect.EirServerOwner().WriteValue(serverOwner)
+				afterEirServerOwner := afterEirStateProtect.AfterEirServerOwner()
+				afterEirServerOwner.EirServerScope(serverScope)
+				afterEirServerOwner.AfterEirServerScope().EirServerImplId().Add().WriteValue(nfsv4_xdr.NfsImplId4{
+					NiiDomain: []byte("buildbarn.github.io"),
+				})
 			}, res)
 		}
 	})
@@ -1760,42 +1324,30 @@ func TestNFS41ProgramCompound_OP_EXCHANGE_ID(t *testing.T) {
 		randomNumberGenerator.EXPECT().Uint64().Return(uint64(0x353974981fdd3329))
 		randomNumberGenerator.EXPECT().Uint32().Return(uint32(0x1e260002))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "exchange_id",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_EXCHANGE_ID{
-					OpexchangeId: nfsv4_xdr.ExchangeId4args{
-						EiaClientowner: nfsv4_xdr.ClientOwner4{
-							CoVerifier: nfsv4_xdr.Verifier4{0x46, 0x12, 0xcd, 0xd1, 0x91, 0xda, 0x5f, 0xa4},
-							CoOwnerid:  []byte{0xb5, 0x12, 0x21, 0xcd, 0x10, 0x22, 0x9b, 0x20},
-						},
-						EiaStateProtect: &nfsv4_xdr.StateProtect4A_SP4_NONE{},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "exchange_id", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			args := operations.Add().OP_EXCHANGE_ID()
+			args.EiaClientowner().WriteValue(nfsv4_xdr.ClientOwner4{
+				CoVerifier: nfsv4_xdr.Verifier4{0x46, 0x12, 0xcd, 0xd1, 0x91, 0xda, 0x5f, 0xa4},
+				CoOwnerid:  []byte{0xb5, 0x12, 0x21, 0xcd, 0x10, 0x22, 0x9b, 0x20},
+			})
+			afterEiaClientowner := args.AfterEiaClientowner()
+			afterEiaClientowner.EiaStateProtect().SP4_NONE()
+			afterEiaClientowner.AfterEiaStateProtect().EiaClientImplId()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "exchange_id",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_EXCHANGE_ID{
-					OpexchangeId: &nfsv4_xdr.ExchangeId4res_NFS4_OK{
-						EirResok4: nfsv4_xdr.ExchangeId4resok{
-							EirClientid:     0x353974981fdd3329,
-							EirSequenceid:   0x1e260003,
-							EirFlags:        nfsv4_xdr.EXCHGID4_FLAG_USE_NON_PNFS,
-							EirStateProtect: &nfsv4_xdr.StateProtect4R_SP4_NONE{},
-							EirServerOwner:  serverOwner,
-							EirServerScope:  serverScope,
-							EirServerImplId: []nfsv4_xdr.NfsImplId4{{
-								NiiDomain: "buildbarn.github.io",
-							}},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "exchange_id", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			resok := results.Add().OP_EXCHANGE_ID().NFS4_OK()
+			resok.SetEirClientid(0x353974981fdd3329)
+			resok.SetEirSequenceid(0x1e260003)
+			resok.SetEirFlags(nfsv4_xdr.EXCHGID4_FLAG_USE_NON_PNFS)
+			resok.EirStateProtect().SP4_NONE()
+			afterEirStateProtect := resok.AfterEirStateProtect()
+			afterEirStateProtect.EirServerOwner().WriteValue(serverOwner)
+			afterEirServerOwner := afterEirStateProtect.AfterEirServerOwner()
+			afterEirServerOwner.EirServerScope(serverScope)
+			afterEirServerOwner.AfterEirServerScope().EirServerImplId().Add().WriteValue(nfsv4_xdr.NfsImplId4{
+				NiiDomain: []byte("buildbarn.github.io"),
+			})
 		}, res)
 
 		clock.EXPECT().Now().Return(time.Unix(1002, 0))
@@ -1807,109 +1359,83 @@ func TestNFS41ProgramCompound_OP_EXCHANGE_ID(t *testing.T) {
 				}), nil
 			})
 
-		res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "create_session",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_CREATE_SESSION{
-					OpcreateSession: nfsv4_xdr.CreateSession4args{
-						CsaClientid: 0x353974981fdd3329,
-						CsaSequence: 0x1e260003,
-						CsaFlags:    nfsv4_xdr.CREATE_SESSION4_FLAG_PERSIST,
-						CsaForeChanAttrs: nfsv4_xdr.ChannelAttrs4{
-							CaHeaderpadsize:         512,
-							CaMaxrequestsize:        4 * 1024 * 1024,
-							CaMaxresponsesize:       6 * 1024 * 1024,
-							CaMaxresponsesizeCached: 8 * 1024 * 1024,
-							CaMaxoperations:         100000,
-							CaMaxrequests:           1000000,
-						},
-						CsaBackChanAttrs: nfsv4_xdr.ChannelAttrs4{
-							CaHeaderpadsize:         1024,
-							CaMaxrequestsize:        8 * 1024 * 1024,
-							CaMaxresponsesize:       12 * 1024 * 1024,
-							CaMaxresponsesizeCached: 16 * 1024 * 1024,
-							CaMaxoperations:         100000,
-							CaMaxrequests:           1000000,
-						},
-					},
-				},
-			},
+		res, err = program.compound(ctx, "create_session", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			args := operations.Add().OP_CREATE_SESSION()
+			args.SetCsaClientid(0x353974981fdd3329)
+			args.SetCsaSequence(0x1e260003)
+			args.SetCsaFlags(nfsv4_xdr.CREATE_SESSION4_FLAG_PERSIST)
+			channelAttrs := args.CsaForeChanAttrs()
+			channelAttrs.SetCaHeaderpadsize(512)
+			channelAttrs.SetCaMaxrequestsize(4 * 1024 * 1024)
+			channelAttrs.SetCaMaxresponsesize(6 * 1024 * 1024)
+			channelAttrs.SetCaMaxresponsesizeCached(8 * 1024 * 1024)
+			channelAttrs.SetCaMaxoperations(100000)
+			channelAttrs.SetCaMaxrequests(1000000)
+			channelAttrs.CaRdmaIrd()
+			afterCsaForeChanAttrs := args.AfterCsaForeChanAttrs()
+			channelAttrs2 := afterCsaForeChanAttrs.CsaBackChanAttrs()
+			channelAttrs2.SetCaHeaderpadsize(1024)
+			channelAttrs2.SetCaMaxrequestsize(8 * 1024 * 1024)
+			channelAttrs2.SetCaMaxresponsesize(12 * 1024 * 1024)
+			channelAttrs2.SetCaMaxresponsesizeCached(16 * 1024 * 1024)
+			channelAttrs2.SetCaMaxoperations(100000)
+			channelAttrs2.SetCaMaxrequests(1000000)
+			channelAttrs2.CaRdmaIrd()
+			afterCsaForeChanAttrs.AfterCsaBackChanAttrs().CsaSecParms()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "create_session",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_CREATE_SESSION{
-					OpcreateSession: &nfsv4_xdr.CreateSession4res_NFS4_OK{
-						CsrResok4: nfsv4_xdr.CreateSession4resok{
-							CsrSessionid: [...]byte{
-								0xd0, 0x6a, 0x80, 0x4e, 0x65, 0xef, 0x33, 0xb0,
-								0x7c, 0xde, 0xa0, 0xf6, 0x3c, 0x78, 0xc9, 0xc1,
-							},
-							CsrSequence: 0x1e260003,
-							CsrFlags:    nfsv4_xdr.CREATE_SESSION4_FLAG_PERSIST,
-							CsrForeChanAttrs: nfsv4_xdr.ChannelAttrs4{
-								CaHeaderpadsize:         0,
-								CaMaxrequestsize:        1 * 1024 * 1024,
-								CaMaxresponsesize:       2 * 1024 * 1024,
-								CaMaxresponsesizeCached: 64 * 1024,
-								CaMaxoperations:         1000,
-								CaMaxrequests:           10000,
-							},
-							CsrBackChanAttrs: nfsv4_xdr.ChannelAttrs4{
-								CaHeaderpadsize:         1024,
-								CaMaxrequestsize:        8 * 1024 * 1024,
-								CaMaxresponsesize:       12 * 1024 * 1024,
-								CaMaxresponsesizeCached: 16 * 1024 * 1024,
-								CaMaxoperations:         100000,
-								CaMaxrequests:           1000000,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "create_session", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			resok := results.Add().OP_CREATE_SESSION().NFS4_OK()
+			resok.SetCsrSessionid([...]byte{
+				0xd0, 0x6a, 0x80, 0x4e, 0x65, 0xef, 0x33, 0xb0,
+				0x7c, 0xde, 0xa0, 0xf6, 0x3c, 0x78, 0xc9, 0xc1,
+			})
+			resok.SetCsrSequence(0x1e260003)
+			resok.SetCsrFlags(nfsv4_xdr.CREATE_SESSION4_FLAG_PERSIST)
+			channelAttrs := resok.CsrForeChanAttrs()
+			channelAttrs.SetCaHeaderpadsize(0)
+			channelAttrs.SetCaMaxrequestsize(1 * 1024 * 1024)
+			channelAttrs.SetCaMaxresponsesize(2 * 1024 * 1024)
+			channelAttrs.SetCaMaxresponsesizeCached(64 * 1024)
+			channelAttrs.SetCaMaxoperations(1000)
+			channelAttrs.SetCaMaxrequests(10000)
+			channelAttrs.CaRdmaIrd()
+			channelAttrs2 := resok.AfterCsrForeChanAttrs().CsrBackChanAttrs()
+			channelAttrs2.SetCaHeaderpadsize(1024)
+			channelAttrs2.SetCaMaxrequestsize(8 * 1024 * 1024)
+			channelAttrs2.SetCaMaxresponsesize(12 * 1024 * 1024)
+			channelAttrs2.SetCaMaxresponsesizeCached(16 * 1024 * 1024)
+			channelAttrs2.SetCaMaxoperations(100000)
+			channelAttrs2.SetCaMaxrequests(1000000)
+			channelAttrs2.CaRdmaIrd()
 		}, res)
 
 		for i := 0; i < 10; i++ {
 			clock.EXPECT().Now().Return(time.Unix(1003, 0))
 
-			res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-				Tag:          "exchange_id",
-				Minorversion: 1,
-				Argarray: []nfsv4_xdr.NfsArgop4{
-					&nfsv4_xdr.NfsArgop4_OP_EXCHANGE_ID{
-						OpexchangeId: nfsv4_xdr.ExchangeId4args{
-							EiaClientowner: nfsv4_xdr.ClientOwner4{
-								CoVerifier: nfsv4_xdr.Verifier4{0x46, 0x12, 0xcd, 0xd1, 0x91, 0xda, 0x5f, 0xa4},
-								CoOwnerid:  []byte{0xb5, 0x12, 0x21, 0xcd, 0x10, 0x22, 0x9b, 0x20},
-							},
-							EiaStateProtect: &nfsv4_xdr.StateProtect4A_SP4_NONE{},
-						},
-					},
-				},
+			res, err := program.compound(ctx, "exchange_id", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+				args := operations.Add().OP_EXCHANGE_ID()
+				args.EiaClientowner().WriteValue(nfsv4_xdr.ClientOwner4{
+					CoVerifier: nfsv4_xdr.Verifier4{0x46, 0x12, 0xcd, 0xd1, 0x91, 0xda, 0x5f, 0xa4},
+					CoOwnerid:  []byte{0xb5, 0x12, 0x21, 0xcd, 0x10, 0x22, 0x9b, 0x20},
+				})
+				afterEiaClientowner := args.AfterEiaClientowner()
+				afterEiaClientowner.EiaStateProtect().SP4_NONE()
+				afterEiaClientowner.AfterEiaStateProtect().EiaClientImplId()
 			})
 			require.NoError(t, err)
-			require.Equal(t, &nfsv4_xdr.Compound4res{
-				Tag: "exchange_id",
-				Resarray: []nfsv4_xdr.NfsResop4{
-					&nfsv4_xdr.NfsResop4_OP_EXCHANGE_ID{
-						OpexchangeId: &nfsv4_xdr.ExchangeId4res_NFS4_OK{
-							EirResok4: nfsv4_xdr.ExchangeId4resok{
-								EirClientid:     0x353974981fdd3329,
-								EirFlags:        nfsv4_xdr.EXCHGID4_FLAG_USE_NON_PNFS | nfsv4_xdr.EXCHGID4_FLAG_CONFIRMED_R,
-								EirStateProtect: &nfsv4_xdr.StateProtect4R_SP4_NONE{},
-								EirServerOwner:  serverOwner,
-								EirServerScope:  serverScope,
-								EirServerImplId: []nfsv4_xdr.NfsImplId4{{
-									NiiDomain: "buildbarn.github.io",
-								}},
-							},
-						},
-					},
-				},
-				Status: nfsv4_xdr.NFS4_OK,
+			requireResponse(t, nfsv4_xdr.NFS4_OK, "exchange_id", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+				resok := results.Add().OP_EXCHANGE_ID().NFS4_OK()
+				resok.SetEirClientid(0x353974981fdd3329)
+				resok.SetEirFlags(nfsv4_xdr.EXCHGID4_FLAG_USE_NON_PNFS | nfsv4_xdr.EXCHGID4_FLAG_CONFIRMED_R)
+				resok.EirStateProtect().SP4_NONE()
+				afterEirStateProtect := resok.AfterEirStateProtect()
+				afterEirStateProtect.EirServerOwner().WriteValue(serverOwner)
+				afterEirServerOwner := afterEirStateProtect.AfterEirServerOwner()
+				afterEirServerOwner.EirServerScope(serverScope)
+				afterEirServerOwner.AfterEirServerScope().EirServerImplId().Add().WriteValue(nfsv4_xdr.NfsImplId4{
+					NiiDomain: []byte("buildbarn.github.io"),
+				})
 			}, res)
 		}
 	})
@@ -1932,7 +1458,7 @@ func TestNFS41ProgramCompound_OP_LOOKUPP(t *testing.T) {
 	randomNumberGenerator := mock.NewMockSingleThreadedGenerator(ctrl)
 	rebootVerifier := nfsv4_xdr.Verifier4{0xe7, 0x04, 0x52, 0x70, 0xc4, 0x8a, 0x5b, 0xc3}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS41Program(
+	program := newTestProgram(t, 1, nfsv4.NewNFS41Program(
 		rootDirectory,
 		nfsv4.NewOpenedFilesPool(handleResolver.Call),
 		serverOwner,
@@ -1951,8 +1477,8 @@ func TestNFS41ProgramCompound_OP_LOOKUPP(t *testing.T) {
 		/* enforcedLeaseTime = */ 2*time.Minute,
 		/* announcedLeaseTime = */ time.Minute,
 		path.UNIXFormat,
-		[]nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}},
-	)
+		[]rpcv2.AuthFlavor{rpcv2.AUTH_NONE},
+	))
 
 	sessionID := [...]byte{
 		0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
@@ -1975,50 +1501,32 @@ func TestNFS41ProgramCompound_OP_LOOKUPP(t *testing.T) {
 
 		rootDirectory.EXPECT().VirtualLookupParent().Return(nil, path.Component{}, virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "lookupp",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid:     sessionID,
-						SaSequenceid:    1,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_LOOKUPP{},
-			},
+		res, err := program.compound(ctx, "lookupp", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid:     sessionID,
+				SaSequenceid:    1,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_LOOKUPP()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lookupp",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid:           sessionID,
-							SrSequenceid:          1,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LOOKUPP{
-					Oplookupp: nfsv4_xdr.Lookupp4res{
-						Status: nfsv4_xdr.NFS4ERR_NOENT,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOENT,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOENT, "lookupp", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid:           sessionID,
+				SrSequenceid:          1,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOOKUPP(nfsv4_xdr.Lookupp4res{
+				Status: nfsv4_xdr.NFS4ERR_NOENT,
+			})
 		}, res)
 	})
 
@@ -2034,62 +1542,38 @@ func TestNFS41ProgramCompound_OP_LOOKUPP(t *testing.T) {
 				attributes.SetFileHandle([]byte{4, 5, 6})
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "lookupp",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid:     sessionID,
-						SaSequenceid:    2,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_LOOKUPP{},
-				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-			},
+		res, err := program.compound(ctx, "lookupp", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid:     sessionID,
+				SaSequenceid:    2,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_LOOKUPP()
+			operations.Add().OP_GETFH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lookupp",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid:           sessionID,
-							SrSequenceid:          2,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LOOKUPP{
-					Oplookupp: nfsv4_xdr.Lookupp4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_GETFH{
-					Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getfh4resok{
-							Object: nfsv4_xdr.NfsFh4{4, 5, 6},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "lookupp", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid:           sessionID,
+				SrSequenceid:          2,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOOKUPP(nfsv4_xdr.Lookupp4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_GETFH().NFS4_OK().WriteValue(nfsv4_xdr.Getfh4resok{
+				Object: nfsv4_xdr.NfsFh4{4, 5, 6},
+			})
 		}, res)
 	})
 }
@@ -2111,7 +1595,7 @@ func TestNFS41ProgramCompound_OP_OPEN(t *testing.T) {
 	randomNumberGenerator := mock.NewMockSingleThreadedGenerator(ctrl)
 	rebootVerifier := nfsv4_xdr.Verifier4{0xe7, 0x04, 0x52, 0x70, 0xc4, 0x8a, 0x5b, 0xc3}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS41Program(
+	program := newTestProgram(t, 1, nfsv4.NewNFS41Program(
 		rootDirectory,
 		nfsv4.NewOpenedFilesPool(handleResolver.Call),
 		serverOwner,
@@ -2130,8 +1614,8 @@ func TestNFS41ProgramCompound_OP_OPEN(t *testing.T) {
 		/* enforcedLeaseTime = */ 2*time.Minute,
 		/* announcedLeaseTime = */ time.Minute,
 		path.UNIXFormat,
-		[]nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}},
-	)
+		[]rpcv2.AuthFlavor{rpcv2.AUTH_NONE},
+	))
 
 	clock.EXPECT().Now().Return(time.Unix(1000, 0)).Times(2)
 	exchangeIDAndCreateSessionForTesting(
@@ -2152,70 +1636,44 @@ func TestNFS41ProgramCompound_OP_OPEN(t *testing.T) {
 		// There is no support for providing "share_deny" flags.
 		clock.EXPECT().Now().Return(time.Unix(1003, 0)).Times(2)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "open",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
-							0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
-						},
-						SaSequenceid:    1,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
-					},
+		res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
+					0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN{
-					Opopen: nfsv4_xdr.Open4args{
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_BOTH,
-						Owner: nfsv4_xdr.OpenOwner4{
-							Owner: []byte{0x4d, 0x6e, 0xba, 0x60, 0x71, 0xdd, 0xb5, 0x00},
-						},
-						Openhow: &nfsv4_xdr.Openflag4_default{
-							Opentype: nfsv4_xdr.OPEN4_NOCREATE,
-						},
-						Claim: &nfsv4_xdr.OpenClaim4_CLAIM_NULL{
-							File: "Hello",
-						},
-					},
-				},
-			},
+				SaSequenceid:    1,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_OPEN()
+			args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_READ)
+			args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_BOTH)
+			args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+				Owner: []byte{0x4d, 0x6e, 0xba, 0x60, 0x71, 0xdd, 0xb5, 0x00},
+			})
+			afterOwner := args.AfterOwner()
+			afterOwner.Openhow().Default(nfsv4_xdr.OPEN4_NOCREATE)
+			afterOwner.AfterOpenhow().Claim().CLAIM_NULL([]byte("Hello"))
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
-								0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
-							},
-							SrSequenceid:          1,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4ERR_SHARE_DENIED, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
+					0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN{
-					Opopen: &nfsv4_xdr.Open4res_default{
-						Status: nfsv4_xdr.NFS4ERR_SHARE_DENIED,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_SHARE_DENIED,
+				SrSequenceid:          1,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPEN().Default(nfsv4_xdr.NFS4ERR_SHARE_DENIED)
 		}, res)
 	})
 
@@ -2224,64 +1682,40 @@ func TestNFS41ProgramCompound_OP_OPEN(t *testing.T) {
 		// refer to a valid filehandle.
 		clock.EXPECT().Now().Return(time.Unix(1004, 0)).Times(2)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "open",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
-							0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
-						},
-						SaSequenceid:    2,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
-					},
+		res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
+					0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN{
-					Opopen: nfsv4_xdr.Open4args{
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-						Owner: nfsv4_xdr.OpenOwner4{
-							Owner: []byte{0xe5, 0x0b, 0x1e, 0xd1, 0x6f, 0x2f, 0x05, 0x08},
-						},
-						Openhow: &nfsv4_xdr.Openflag4_default{
-							Opentype: nfsv4_xdr.OPEN4_NOCREATE,
-						},
-						Claim: &nfsv4_xdr.OpenClaim4_CLAIM_NULL{
-							File: "Hello",
-						},
-					},
-				},
-			},
+				SaSequenceid:    2,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			args := operations.Add().OP_OPEN()
+			args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_READ)
+			args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+			args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+				Owner: []byte{0xe5, 0x0b, 0x1e, 0xd1, 0x6f, 0x2f, 0x05, 0x08},
+			})
+			afterOwner := args.AfterOwner()
+			afterOwner.Openhow().Default(nfsv4_xdr.OPEN4_NOCREATE)
+			afterOwner.AfterOpenhow().Claim().CLAIM_NULL([]byte("Hello"))
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
-								0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
-							},
-							SrSequenceid:          2,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
+					0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
 				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN{
-					Opopen: &nfsv4_xdr.Open4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+				SrSequenceid:          2,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_OPEN().Default(nfsv4_xdr.NFS4ERR_NOFILEHANDLE)
 		}, res)
 	})
 
@@ -2292,74 +1726,46 @@ func TestNFS41ProgramCompound_OP_OPEN(t *testing.T) {
 		leaf := mock.NewMockVirtualLeaf(ctrl)
 		handleResolverExpectCall(t, handleResolver, []byte{0xc4, 0xfc, 0xae, 0xdc, 0xc8, 0x64, 0x87, 0x78}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "open",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
-							0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
-						},
-						SaSequenceid:    3,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
-					},
+		res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
+					0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0xc4, 0xfc, 0xae, 0xdc, 0xc8, 0x64, 0x87, 0x78},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN{
-					Opopen: nfsv4_xdr.Open4args{
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-						Owner: nfsv4_xdr.OpenOwner4{
-							Owner: []byte{0x2f, 0xff, 0x8b, 0xa5, 0x59, 0xc9, 0xda, 0xe8},
-						},
-						Openhow: &nfsv4_xdr.Openflag4_default{
-							Opentype: nfsv4_xdr.OPEN4_NOCREATE,
-						},
-						Claim: &nfsv4_xdr.OpenClaim4_CLAIM_NULL{
-							File: "Hello",
-						},
-					},
-				},
-			},
+				SaSequenceid:    3,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0xc4, 0xfc, 0xae, 0xdc, 0xc8, 0x64, 0x87, 0x78},
+			})
+			args := operations.Add().OP_OPEN()
+			args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_READ)
+			args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+			args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+				Owner: []byte{0x2f, 0xff, 0x8b, 0xa5, 0x59, 0xc9, 0xda, 0xe8},
+			})
+			afterOwner := args.AfterOwner()
+			afterOwner.Openhow().Default(nfsv4_xdr.OPEN4_NOCREATE)
+			afterOwner.AfterOpenhow().Claim().CLAIM_NULL([]byte("Hello"))
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
-								0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
-							},
-							SrSequenceid:          3,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOTDIR, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
+					0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN{
-					Opopen: &nfsv4_xdr.Open4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOTDIR,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOTDIR,
+				SrSequenceid:          3,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPEN().Default(nfsv4_xdr.NFS4ERR_NOTDIR)
 		}, res)
 	})
 
@@ -2376,70 +1782,44 @@ func TestNFS41ProgramCompound_OP_OPEN(t *testing.T) {
 			gomock.Any(),
 		).Return(nil, virtual.AttributesMask(0), virtual.ChangeInfo{}, virtual.StatusErrNoEnt)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "open",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
-							0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
-						},
-						SaSequenceid:    4,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
-					},
+		res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
+					0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN{
-					Opopen: nfsv4_xdr.Open4args{
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-						Owner: nfsv4_xdr.OpenOwner4{
-							Owner: []byte{0x83, 0xdc, 0x75, 0x35, 0x97, 0x07, 0xdd, 0x4b},
-						},
-						Openhow: &nfsv4_xdr.Openflag4_default{
-							Opentype: nfsv4_xdr.OPEN4_NOCREATE,
-						},
-						Claim: &nfsv4_xdr.OpenClaim4_CLAIM_NULL{
-							File: "Hello",
-						},
-					},
-				},
-			},
+				SaSequenceid:    4,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_OPEN()
+			args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_READ)
+			args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+			args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+				Owner: []byte{0x83, 0xdc, 0x75, 0x35, 0x97, 0x07, 0xdd, 0x4b},
+			})
+			afterOwner := args.AfterOwner()
+			afterOwner.Openhow().Default(nfsv4_xdr.OPEN4_NOCREATE)
+			afterOwner.AfterOpenhow().Claim().CLAIM_NULL([]byte("Hello"))
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
-								0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
-							},
-							SrSequenceid:          4,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOENT, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
+					0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN{
-					Opopen: &nfsv4_xdr.Open4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOENT,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOENT,
+				SrSequenceid:          4,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPEN().Default(nfsv4_xdr.NFS4ERR_NOENT)
 		}, res)
 	})
 
@@ -2464,95 +1844,64 @@ func TestNFS41ProgramCompound_OP_OPEN(t *testing.T) {
 			}, virtual.StatusOK
 		})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "open",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
-							0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
-						},
-						SaSequenceid:    5,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
-					},
+		res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
+					0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN{
-					Opopen: nfsv4_xdr.Open4args{
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-						Owner: nfsv4_xdr.OpenOwner4{
-							Owner: []byte{0xed, 0x23, 0xda, 0x88, 0x95, 0x09, 0xad, 0xbc},
-						},
-						Openhow: &nfsv4_xdr.Openflag4_default{
-							Opentype: nfsv4_xdr.OPEN4_NOCREATE,
-						},
-						Claim: &nfsv4_xdr.OpenClaim4_CLAIM_NULL{
-							File: "Hello",
-						},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-			},
+				SaSequenceid:    5,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_OPEN()
+			args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_READ)
+			args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+			args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+				Owner: []byte{0xed, 0x23, 0xda, 0x88, 0x95, 0x09, 0xad, 0xbc},
+			})
+			afterOwner := args.AfterOwner()
+			afterOwner.Openhow().Default(nfsv4_xdr.OPEN4_NOCREATE)
+			afterOwner.AfterOpenhow().Claim().CLAIM_NULL([]byte("Hello"))
+			operations.Add().OP_GETFH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
-								0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
-							},
-							SrSequenceid:          5,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
+					0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+				SrSequenceid:          5,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok := results.Add().OP_OPEN().NFS4_OK()
+			resok.SetStateid(nfsv4_xdr.Stateid4{
+				Seqid: 1,
+				Other: [...]byte{
+					0x01, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
 				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN{
-					Opopen: &nfsv4_xdr.Open4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Open4resok{
-							Stateid: nfsv4_xdr.Stateid4{
-								Seqid: 1,
-								Other: [...]byte{
-									0x01, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-							Cinfo: nfsv4_xdr.ChangeInfo4{
-								Atomic: true,
-								Before: 0x8180271b483379a7,
-								After:  0x068a9f31b3a7666c,
-							},
-							Rflags:     nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED,
-							Attrset:    nfsv4_xdr.Bitmap4{},
-							Delegation: &nfsv4_xdr.OpenDelegation4_OPEN_DELEGATE_NONE{},
-						},
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_GETFH{
-					Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getfh4resok{
-							Object: nfsv4_xdr.NfsFh4{0x7a, 0x39, 0x6b, 0x3a, 0xaa, 0x83, 0x65, 0x7f},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok.SetCinfo(nfsv4_xdr.ChangeInfo4{
+				Atomic: true,
+				Before: 0x8180271b483379a7,
+				After:  0x068a9f31b3a7666c,
+			})
+			resok.SetRflags(nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED)
+			resok.Attrset()
+			resok.AfterAttrset().Delegation().OPEN_DELEGATE_NONE()
+			results.Add().OP_GETFH().NFS4_OK().WriteValue(nfsv4_xdr.Getfh4resok{
+				Object: nfsv4_xdr.NfsFh4{0x7a, 0x39, 0x6b, 0x3a, 0xaa, 0x83, 0x65, 0x7f},
+			})
 		}, res)
 	})
 
@@ -2571,85 +1920,58 @@ func TestNFS41ProgramCompound_OP_OPEN(t *testing.T) {
 		)
 		leaf.EXPECT().VirtualClose(virtual.ShareMaskRead)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "open",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
-							0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
-						},
-						SaSequenceid:    6,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
-					},
+		res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
+					0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x7a, 0x39, 0x6b, 0x3a, 0xaa, 0x83, 0x65, 0x7f},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN{
-					Opopen: nfsv4_xdr.Open4args{
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH | nfsv4_xdr.OPEN4_SHARE_ACCESS_WANT_NO_DELEG,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-						Owner: nfsv4_xdr.OpenOwner4{
-							Owner: []byte{0xed, 0x23, 0xda, 0x88, 0x95, 0x09, 0xad, 0xbc},
-						},
-						Openhow: &nfsv4_xdr.Openflag4_default{
-							Opentype: nfsv4_xdr.OPEN4_NOCREATE,
-						},
-						Claim: &nfsv4_xdr.OpenClaim4_CLAIM_FH{},
-					},
-				},
-			},
+				SaSequenceid:    6,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x7a, 0x39, 0x6b, 0x3a, 0xaa, 0x83, 0x65, 0x7f},
+			})
+			args := operations.Add().OP_OPEN()
+			args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH | nfsv4_xdr.OPEN4_SHARE_ACCESS_WANT_NO_DELEG)
+			args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+			args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+				Owner: []byte{0xed, 0x23, 0xda, 0x88, 0x95, 0x09, 0xad, 0xbc},
+			})
+			afterOwner := args.AfterOwner()
+			afterOwner.Openhow().Default(nfsv4_xdr.OPEN4_NOCREATE)
+			afterOwner.AfterOpenhow().Claim().CLAIM_FH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
-								0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
-							},
-							SrSequenceid:          6,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
+					0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+				SrSequenceid:          6,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok := results.Add().OP_OPEN().NFS4_OK()
+			resok.SetStateid(nfsv4_xdr.Stateid4{
+				Seqid: 2,
+				Other: [...]byte{
+					0x01, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
 				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN{
-					Opopen: &nfsv4_xdr.Open4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Open4resok{
-							Stateid: nfsv4_xdr.Stateid4{
-								Seqid: 2,
-								Other: [...]byte{
-									0x01, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-							Cinfo:      nfsv4_xdr.ChangeInfo4{Atomic: true},
-							Rflags:     nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED,
-							Attrset:    nfsv4_xdr.Bitmap4{},
-							Delegation: &nfsv4_xdr.OpenDelegation4_OPEN_DELEGATE_NONE{},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok.SetCinfo(nfsv4_xdr.ChangeInfo4{Atomic: true})
+			resok.SetRflags(nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED)
+			resok.Attrset()
+			resok.AfterAttrset().Delegation().OPEN_DELEGATE_NONE()
 		}, res)
 	})
 
@@ -2659,34 +1981,20 @@ func TestNFS41ProgramCompound_OP_OPEN(t *testing.T) {
 	clock.EXPECT().Now().Return(time.Unix(10000, 0)).Times(2)
 	leaf.EXPECT().VirtualClose(virtual.ShareMaskRead | virtual.ShareMaskWrite)
 
-	res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag:          "sequence",
-		Minorversion: 1,
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-				Opsequence: nfsv4_xdr.Sequence4args{
-					SaSessionid: [...]byte{
-						0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
-						0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
-					},
-					SaSequenceid:    1000,
-					SaSlotid:        0,
-					SaHighestSlotid: 0,
-				},
+	res, err := program.compound(ctx, "sequence", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+			SaSessionid: [...]byte{
+				0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
+				0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
 			},
-		},
+			SaSequenceid:    1000,
+			SaSlotid:        0,
+			SaHighestSlotid: 0,
+		})
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "sequence",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-				Opsequence: &nfsv4_xdr.Sequence4res_default{
-					SrStatus: nfsv4_xdr.NFS4ERR_BADSESSION,
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4ERR_BADSESSION,
+	requireResponse(t, nfsv4_xdr.NFS4ERR_BADSESSION, "sequence", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		results.Add().OP_SEQUENCE().Default(nfsv4_xdr.NFS4ERR_BADSESSION)
 	}, res)
 }
 
@@ -2707,7 +2015,7 @@ func TestNFS41ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 	randomNumberGenerator := mock.NewMockSingleThreadedGenerator(ctrl)
 	rebootVerifier := nfsv4_xdr.Verifier4{0xa6, 0x7a, 0x9d, 0x94, 0x25, 0x6b, 0x48, 0xd8}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS41Program(
+	program := newTestProgram(t, 1, nfsv4.NewNFS41Program(
 		rootDirectory,
 		nfsv4.NewOpenedFilesPool(handleResolver.Call),
 		serverOwner,
@@ -2726,8 +2034,8 @@ func TestNFS41ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 		/* enforcedLeaseTime = */ 2*time.Minute,
 		/* announcedLeaseTime = */ time.Minute,
 		path.UNIXFormat,
-		[]nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}},
-	)
+		[]rpcv2.AuthFlavor{rpcv2.AUTH_NONE},
+	))
 
 	clock.EXPECT().Now().Return(time.Unix(1000, 0)).Times(2)
 	exchangeIDAndCreateSessionForTesting(
@@ -2751,66 +2059,42 @@ func TestNFS41ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 		leaf := mock.NewMockVirtualLeaf(ctrl)
 		handleResolverExpectCall(t, handleResolver, []byte{0x2c, 0x64, 0xd4, 0x7b, 0x00, 0xe2, 0xf0, 0x98}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "open_downgrade",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-							0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-						},
-						SaSequenceid:    1,
-						SaSlotid:        0,
-						SaHighestSlotid: 24,
-						SaCachethis:     true,
-					},
+		res, err := program.compound(ctx, "open_downgrade", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x2c, 0x64, 0xd4, 0x7b, 0x00, 0xe2, 0xf0, 0x98},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: nfsv4_xdr.OpenDowngrade4args{
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-					},
-				},
-			},
+				SaSequenceid:    1,
+				SaSlotid:        0,
+				SaHighestSlotid: 24,
+				SaCachethis:     true,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x2c, 0x64, 0xd4, 0x7b, 0x00, 0xe2, 0xf0, 0x98},
+			})
+			operations.Add().OP_OPEN_DOWNGRADE(nfsv4_xdr.OpenDowngrade4args{
+				ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
+				ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open_downgrade",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-								0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-							},
-							SrSequenceid:          1,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_STATEID, "open_downgrade", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: &nfsv4_xdr.OpenDowngrade4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
+				SrSequenceid:          1,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPEN_DOWNGRADE().Default(nfsv4_xdr.NFS4ERR_BAD_STATEID)
 		}, res)
 	})
 
@@ -2826,85 +2110,58 @@ func TestNFS41ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 	)
 
 	clock.EXPECT().Now().Return(time.Unix(1002, 0)).Times(2)
-	res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag:          "open",
-		Minorversion: 1,
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-				Opsequence: nfsv4_xdr.Sequence4args{
-					SaSessionid: [...]byte{
-						0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-						0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-					},
-					SaSequenceid:    2,
-					SaSlotid:        0,
-					SaHighestSlotid: 0,
-				},
+	res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+			SaSessionid: [...]byte{
+				0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+				0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
 			},
-			&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-				Opputfh: nfsv4_xdr.Putfh4args{
-					Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
-				},
-			},
-			&nfsv4_xdr.NfsArgop4_OP_OPEN{
-				Opopen: nfsv4_xdr.Open4args{
-					ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-					ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-					Owner: nfsv4_xdr.OpenOwner4{
-						Owner: []byte{0x78, 0xb3, 0xd6, 0x8b, 0x85, 0x72, 0xa6, 0xae},
-					},
-					Openhow: &nfsv4_xdr.Openflag4_default{
-						Opentype: nfsv4_xdr.OPEN4_NOCREATE,
-					},
-					Claim: &nfsv4_xdr.OpenClaim4_CLAIM_FH{},
-				},
-			},
-		},
+			SaSequenceid:    2,
+			SaSlotid:        0,
+			SaHighestSlotid: 0,
+		})
+		operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+			Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
+		})
+		args := operations.Add().OP_OPEN()
+		args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_READ)
+		args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+		args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+			Owner: []byte{0x78, 0xb3, 0xd6, 0x8b, 0x85, 0x72, 0xa6, 0xae},
+		})
+		afterOwner := args.AfterOwner()
+		afterOwner.Openhow().Default(nfsv4_xdr.OPEN4_NOCREATE)
+		afterOwner.AfterOpenhow().Claim().CLAIM_FH()
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "open",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-				Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-					SrResok4: nfsv4_xdr.Sequence4resok{
-						SrSessionid: [...]byte{
-							0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-							0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-						},
-						SrSequenceid:          2,
-						SrSlotid:              0,
-						SrHighestSlotid:       99,
-						SrTargetHighestSlotid: 99,
-						SrStatusFlags:         0,
-					},
-				},
+	requireResponse(t, nfsv4_xdr.NFS4_OK, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+			SrSessionid: [...]byte{
+				0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+				0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
 			},
-			&nfsv4_xdr.NfsResop4_OP_PUTFH{
-				Opputfh: nfsv4_xdr.Putfh4res{
-					Status: nfsv4_xdr.NFS4_OK,
-				},
+			SrSequenceid:          2,
+			SrSlotid:              0,
+			SrHighestSlotid:       99,
+			SrTargetHighestSlotid: 99,
+			SrStatusFlags:         0,
+		})
+		results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+			Status: nfsv4_xdr.NFS4_OK,
+		})
+		resok := results.Add().OP_OPEN().NFS4_OK()
+		resok.SetStateid(nfsv4_xdr.Stateid4{
+			Seqid: 1,
+			Other: [...]byte{
+				0x01, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00,
 			},
-			&nfsv4_xdr.NfsResop4_OP_OPEN{
-				Opopen: &nfsv4_xdr.Open4res_NFS4_OK{
-					Resok4: nfsv4_xdr.Open4resok{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0x01, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-						Cinfo:      nfsv4_xdr.ChangeInfo4{Atomic: true},
-						Rflags:     nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED,
-						Attrset:    nfsv4_xdr.Bitmap4{},
-						Delegation: &nfsv4_xdr.OpenDelegation4_OPEN_DELEGATE_NONE{},
-					},
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4_OK,
+		})
+		resok.SetCinfo(nfsv4_xdr.ChangeInfo4{Atomic: true})
+		resok.SetRflags(nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED)
+		resok.Attrset()
+		resok.AfterAttrset().Delegation().OPEN_DELEGATE_NONE()
 	}, res)
 
 	t.Run("Upgrade", func(t *testing.T) {
@@ -2914,73 +2171,49 @@ func TestNFS41ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 		// writing.
 		clock.EXPECT().Now().Return(time.Unix(1003, 0)).Times(2)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "open_downgrade",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-							0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-						},
-						SaSequenceid:    3,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
+		res, err := program.compound(ctx, "open_downgrade", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
+				},
+				SaSequenceid:    3,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
+			})
+			operations.Add().OP_OPEN_DOWNGRADE(nfsv4_xdr.OpenDowngrade4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 1,
+					Other: [...]byte{
+						0x01, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: nfsv4_xdr.OpenDowngrade4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0x01, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-					},
-				},
-			},
+				ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH,
+				ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open_downgrade",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-								0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-							},
-							SrSequenceid:          3,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4ERR_INVAL, "open_downgrade", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: &nfsv4_xdr.OpenDowngrade4res_default{
-						Status: nfsv4_xdr.NFS4ERR_INVAL,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_INVAL,
+				SrSequenceid:          3,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPEN_DOWNGRADE().Default(nfsv4_xdr.NFS4ERR_INVAL)
 		}, res)
 	})
 
@@ -2989,82 +2222,58 @@ func TestNFS41ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 		// to exactly the same set of share reservations.
 		clock.EXPECT().Now().Return(time.Unix(1004, 0)).Times(2)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "open_downgrade",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-							0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-						},
-						SaSequenceid:    4,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
+		res, err := program.compound(ctx, "open_downgrade", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
+				},
+				SaSequenceid:    4,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
+			})
+			operations.Add().OP_OPEN_DOWNGRADE(nfsv4_xdr.OpenDowngrade4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 1,
+					Other: [...]byte{
+						0x01, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: nfsv4_xdr.OpenDowngrade4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0x01, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-					},
-				},
-			},
+				ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
+				ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open_downgrade",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-								0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-							},
-							SrSequenceid:          4,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "open_downgrade", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
+				},
+				SrSequenceid:          4,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPEN_DOWNGRADE().NFS4_OK(nfsv4_xdr.OpenDowngrade4resok{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 2,
+					Other: [...]byte{
+						0x01, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: &nfsv4_xdr.OpenDowngrade4res_NFS4_OK{
-						Resok4: nfsv4_xdr.OpenDowngrade4resok{
-							OpenStateid: nfsv4_xdr.Stateid4{
-								Seqid: 2,
-								Other: [...]byte{
-									0x01, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 
@@ -3072,73 +2281,49 @@ func TestNFS41ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 		// Can't call OPEN_DOWNGRADE on a state ID from the past.
 		clock.EXPECT().Now().Return(time.Unix(1005, 0)).Times(2)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "open_downgrade",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-							0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-						},
-						SaSequenceid:    5,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
+		res, err := program.compound(ctx, "open_downgrade", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
+				},
+				SaSequenceid:    5,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
+			})
+			operations.Add().OP_OPEN_DOWNGRADE(nfsv4_xdr.OpenDowngrade4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 1,
+					Other: [...]byte{
+						0x01, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: nfsv4_xdr.OpenDowngrade4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0x01, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-					},
-				},
-			},
+				ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
+				ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open_downgrade",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-								0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-							},
-							SrSequenceid:          5,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4ERR_OLD_STATEID, "open_downgrade", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: &nfsv4_xdr.OpenDowngrade4res_default{
-						Status: nfsv4_xdr.NFS4ERR_OLD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_OLD_STATEID,
+				SrSequenceid:          5,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPEN_DOWNGRADE().Default(nfsv4_xdr.NFS4ERR_OLD_STATEID)
 		}, res)
 	})
 
@@ -3150,164 +2335,115 @@ func TestNFS41ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 		leaf.EXPECT().VirtualOpenSelf(ctx, virtual.ShareMaskRead|virtual.ShareMaskWrite, &virtual.OpenExistingOptions{}, virtual.AttributesMask(0), gomock.Any())
 		leaf.EXPECT().VirtualClose(virtual.ShareMaskRead)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "open",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-							0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-						},
-						SaSequenceid:    6,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
-					},
+		res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN{
-					Opopen: nfsv4_xdr.Open4args{
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-						Owner: nfsv4_xdr.OpenOwner4{
-							Owner: []byte{0x78, 0xb3, 0xd6, 0x8b, 0x85, 0x72, 0xa6, 0xae},
-						},
-						Openhow: &nfsv4_xdr.Openflag4_default{},
-						Claim:   &nfsv4_xdr.OpenClaim4_CLAIM_FH{},
-					},
-				},
-			},
+				SaSequenceid:    6,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
+			})
+			args := operations.Add().OP_OPEN()
+			args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH)
+			args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+			args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+				Owner: []byte{0x78, 0xb3, 0xd6, 0x8b, 0x85, 0x72, 0xa6, 0xae},
+			})
+			afterOwner := args.AfterOwner()
+			afterOwner.Openhow().Default(0)
+			afterOwner.AfterOpenhow().Claim().CLAIM_FH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-								0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-							},
-							SrSequenceid:          6,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+				SrSequenceid:          6,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok := results.Add().OP_OPEN().NFS4_OK()
+			resok.SetStateid(nfsv4_xdr.Stateid4{
+				Seqid: 3,
+				Other: [...]byte{
+					0x01, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
 				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN{
-					Opopen: &nfsv4_xdr.Open4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Open4resok{
-							Stateid: nfsv4_xdr.Stateid4{
-								Seqid: 3,
-								Other: [...]byte{
-									0x01, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-							Cinfo:      nfsv4_xdr.ChangeInfo4{Atomic: true},
-							Rflags:     nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED,
-							Attrset:    nfsv4_xdr.Bitmap4{},
-							Delegation: &nfsv4_xdr.OpenDelegation4_OPEN_DELEGATE_NONE{},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok.SetCinfo(nfsv4_xdr.ChangeInfo4{Atomic: true})
+			resok.SetRflags(nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED)
+			resok.Attrset()
+			resok.AfterAttrset().Delegation().OPEN_DELEGATE_NONE()
 		}, res)
 
 		clock.EXPECT().Now().Return(time.Unix(1007, 0)).Times(2)
 		leaf.EXPECT().VirtualClose(virtual.ShareMaskWrite)
 
-		res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "open_downgrade",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-							0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-						},
-						SaSequenceid:    7,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
+		res, err = program.compound(ctx, "open_downgrade", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
+				},
+				SaSequenceid:    7,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
+			})
+			operations.Add().OP_OPEN_DOWNGRADE(nfsv4_xdr.OpenDowngrade4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 3,
+					Other: [...]byte{
+						0x01, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: nfsv4_xdr.OpenDowngrade4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 3,
-							Other: [...]byte{
-								0x01, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-					},
-				},
-			},
+				ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
+				ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open_downgrade",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-								0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-							},
-							SrSequenceid:          7,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "open_downgrade", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
+				},
+				SrSequenceid:          7,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPEN_DOWNGRADE().NFS4_OK(nfsv4_xdr.OpenDowngrade4resok{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 4,
+					Other: [...]byte{
+						0x01, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: &nfsv4_xdr.OpenDowngrade4res_NFS4_OK{
-						Resok4: nfsv4_xdr.OpenDowngrade4resok{
-							OpenStateid: nfsv4_xdr.Stateid4{
-								Seqid: 4,
-								Other: [...]byte{
-									0x01, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 
@@ -3321,393 +2457,273 @@ func TestNFS41ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 		clock.EXPECT().Now().Return(time.Unix(1008, 0)).Times(2)
 		leaf.EXPECT().VirtualOpenSelf(ctx, virtual.ShareMaskWrite, &virtual.OpenExistingOptions{}, virtual.AttributesMask(0), gomock.Any())
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "open",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-							0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-						},
-						SaSequenceid:    8,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
-					},
+		res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN{
-					Opopen: nfsv4_xdr.Open4args{
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_WRITE,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-						Owner: nfsv4_xdr.OpenOwner4{
-							Owner: []byte{0x78, 0xb3, 0xd6, 0x8b, 0x85, 0x72, 0xa6, 0xae},
-						},
-						Openhow: &nfsv4_xdr.Openflag4_default{},
-						Claim: &nfsv4_xdr.OpenClaim4_CLAIM_PREVIOUS{
-							DelegateType: nfsv4_xdr.OPEN_DELEGATE_NONE,
-						},
-					},
-				},
-			},
+				SaSequenceid:    8,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
+			})
+			args := operations.Add().OP_OPEN()
+			args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_WRITE)
+			args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+			args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+				Owner: []byte{0x78, 0xb3, 0xd6, 0x8b, 0x85, 0x72, 0xa6, 0xae},
+			})
+			afterOwner := args.AfterOwner()
+			afterOwner.Openhow().Default(0)
+			afterOwner.AfterOpenhow().Claim().CLAIM_PREVIOUS(nfsv4_xdr.OPEN_DELEGATE_NONE)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-								0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-							},
-							SrSequenceid:          8,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+				SrSequenceid:          8,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok := results.Add().OP_OPEN().NFS4_OK()
+			resok.SetStateid(nfsv4_xdr.Stateid4{
+				Seqid: 5,
+				Other: [...]byte{
+					0x01, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
 				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN{
-					Opopen: &nfsv4_xdr.Open4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Open4resok{
-							Stateid: nfsv4_xdr.Stateid4{
-								Seqid: 5,
-								Other: [...]byte{
-									0x01, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-							Cinfo:      nfsv4_xdr.ChangeInfo4{Atomic: true},
-							Rflags:     nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED,
-							Attrset:    nfsv4_xdr.Bitmap4{},
-							Delegation: &nfsv4_xdr.OpenDelegation4_OPEN_DELEGATE_NONE{},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok.SetCinfo(nfsv4_xdr.ChangeInfo4{Atomic: true})
+			resok.SetRflags(nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED)
+			resok.Attrset()
+			resok.AfterAttrset().Delegation().OPEN_DELEGATE_NONE()
 		}, res)
 
 		clock.EXPECT().Now().Return(time.Unix(1009, 0)).Times(2)
 
-		resLock, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "lock",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-							0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-						},
-						SaSequenceid:    9,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
+		resLock, err := program.compound(ctx, "lock", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
+				},
+				SaSequenceid:    9,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
+			})
+			args := operations.Add().OP_LOCK()
+			args.SetLocktype(nfsv4_xdr.WRITE_LT)
+			args.SetReclaim(false)
+			args.SetOffset(100)
+			args.SetLength(100)
+			args.Locker().TRUE().WriteValue(nfsv4_xdr.OpenToLockOwner4{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 5,
+					Other: [...]byte{
+						0x01, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
-					},
+				LockOwner: nfsv4_xdr.LockOwner4{
+					Owner: []byte{0xa0, 0xfa, 0x30, 0x1a, 0x95, 0x48, 0xba, 0x1f},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_LOCK{
-					Oplock: nfsv4_xdr.Lock4args{
-						Locktype: nfsv4_xdr.WRITE_LT,
-						Reclaim:  false,
-						Offset:   100,
-						Length:   100,
-						Locker: &nfsv4_xdr.Locker4_TRUE{
-							OpenOwner: nfsv4_xdr.OpenToLockOwner4{
-								OpenStateid: nfsv4_xdr.Stateid4{
-									Seqid: 5,
-									Other: [...]byte{
-										0x01, 0x00, 0x00, 0x00,
-										0x00, 0x00, 0x00, 0x00,
-										0x00, 0x00, 0x00, 0x00,
-									},
-								},
-								LockOwner: nfsv4_xdr.LockOwner4{
-									Owner: []byte{0xa0, 0xfa, 0x30, 0x1a, 0x95, 0x48, 0xba, 0x1f},
-								},
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lock",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-								0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-							},
-							SrSequenceid:          9,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "lock", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
+				},
+				SrSequenceid:          9,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOCK().NFS4_OK(nfsv4_xdr.Lock4resok{
+				LockStateid: nfsv4_xdr.Stateid4{
+					Seqid: 1,
+					Other: [...]byte{
+						0x02, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LOCK{
-					Oplock: &nfsv4_xdr.Lock4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Lock4resok{
-							LockStateid: nfsv4_xdr.Stateid4{
-								Seqid: 1,
-								Other: [...]byte{
-									0x02, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, resLock)
 
 		clock.EXPECT().Now().Return(time.Unix(1010, 0)).Times(2)
 
-		res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "open_downgrade",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-							0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-						},
-						SaSequenceid:    10,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
+		res, err = program.compound(ctx, "open_downgrade", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
+				},
+				SaSequenceid:    10,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
+			})
+			operations.Add().OP_OPEN_DOWNGRADE(nfsv4_xdr.OpenDowngrade4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 5,
+					Other: [...]byte{
+						0x01, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: nfsv4_xdr.OpenDowngrade4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 5,
-							Other: [...]byte{
-								0x01, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-					},
-				},
-			},
+				ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
+				ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open_downgrade",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-								0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-							},
-							SrSequenceid:          10,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "open_downgrade", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
+				},
+				SrSequenceid:          10,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPEN_DOWNGRADE().NFS4_OK(nfsv4_xdr.OpenDowngrade4resok{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 6,
+					Other: [...]byte{
+						0x01, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: &nfsv4_xdr.OpenDowngrade4res_NFS4_OK{
-						Resok4: nfsv4_xdr.OpenDowngrade4resok{
-							OpenStateid: nfsv4_xdr.Stateid4{
-								Seqid: 6,
-								Other: [...]byte{
-									0x01, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 
 		clock.EXPECT().Now().Return(time.Unix(1011, 0)).Times(2)
 
-		res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "unlock",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-							0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-						},
-						SaSequenceid:    11,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
+		res, err = program.compound(ctx, "unlock", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
+				},
+				SaSequenceid:    11,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
+			})
+			operations.Add().OP_LOCKU(nfsv4_xdr.Locku4args{
+				Locktype: nfsv4_xdr.WRITE_LT,
+				LockStateid: nfsv4_xdr.Stateid4{
+					Seqid: 1,
+					Other: [...]byte{
+						0x02, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x1e, 0xf9, 0x11, 0xc9, 0xb7, 0xb2, 0x6b, 0xeb},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_LOCKU{
-					Oplocku: nfsv4_xdr.Locku4args{
-						Locktype: nfsv4_xdr.WRITE_LT,
-						LockStateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0x02, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-						Offset: 100,
-						Length: 100,
-					},
-				},
-			},
+				Offset: 100,
+				Length: 100,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "unlock",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-								0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-							},
-							SrSequenceid:          11,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "unlock", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+				SrSequenceid:          11,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOCKU().NFS4_OK(nfsv4_xdr.Stateid4{
+				Seqid: 2,
+				Other: [...]byte{
+					0x02, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
 				},
-				&nfsv4_xdr.NfsResop4_OP_LOCKU{
-					Oplocku: &nfsv4_xdr.Locku4res_NFS4_OK{
-						LockStateid: nfsv4_xdr.Stateid4{
-							Seqid: 2,
-							Other: [...]byte{
-								0x02, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 
 		clock.EXPECT().Now().Return(time.Unix(1012, 0)).Times(2)
 		leaf.EXPECT().VirtualClose(virtual.ShareMaskWrite)
 
-		res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "free_stateid",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-							0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-						},
-						SaSequenceid:    12,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
+		res, err = program.compound(ctx, "free_stateid", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
+				},
+				SaSequenceid:    12,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_FREE_STATEID(nfsv4_xdr.FreeStateid4args{
+				FsaStateid: nfsv4_xdr.Stateid4{
+					Seqid: 2,
+					Other: [...]byte{
+						0x02, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_FREE_STATEID{
-					OpfreeStateid: nfsv4_xdr.FreeStateid4args{
-						FsaStateid: nfsv4_xdr.Stateid4{
-							Seqid: 2,
-							Other: [...]byte{
-								0x02, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "free_stateid",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-								0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-							},
-							SrSequenceid:          12,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "free_stateid", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
 				},
-				&nfsv4_xdr.NfsResop4_OP_FREE_STATEID{
-					OpfreeStateid: nfsv4_xdr.FreeStateid4res{
-						FsrStatus: nfsv4_xdr.NFS4_OK,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+				SrSequenceid:          12,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_FREE_STATEID(nfsv4_xdr.FreeStateid4res{
+				FsrStatus: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 
@@ -3719,135 +2735,98 @@ func TestNFS41ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 		leaf.EXPECT().VirtualClose(virtual.ShareMaskWrite)
 		leaf.EXPECT().VirtualClose(virtual.ShareMaskRead)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "all_in_one",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-							0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-						},
-						SaSequenceid:    13,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
+		res, err := program.compound(ctx, "all_in_one", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
+				},
+				SaSequenceid:    13,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0xa6, 0xb3, 0xf7, 0x96, 0x8f, 0x99, 0x11, 0x50},
+			})
+			args := operations.Add().OP_OPEN()
+			args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH)
+			args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+			args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+				Owner: []byte{0x8a, 0x40, 0x8f, 0x00, 0x44, 0x1f, 0x6f, 0x9b},
+			})
+			afterOwner := args.AfterOwner()
+			afterOwner.Openhow().Default(0)
+			afterOwner.AfterOpenhow().Claim().CLAIM_FH()
+			operations.Add().OP_OPEN_DOWNGRADE(nfsv4_xdr.OpenDowngrade4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 1,
+					Other: [...]byte{
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0xa6, 0xb3, 0xf7, 0x96, 0x8f, 0x99, 0x11, 0x50},
+				ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
+				ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+			})
+			operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 1,
+					Other: [...]byte{
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN{
-					Opopen: nfsv4_xdr.Open4args{
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-						Owner: nfsv4_xdr.OpenOwner4{
-							Owner: []byte{0x8a, 0x40, 0x8f, 0x00, 0x44, 0x1f, 0x6f, 0x9b},
-						},
-						Openhow: &nfsv4_xdr.Openflag4_default{},
-						Claim:   &nfsv4_xdr.OpenClaim4_CLAIM_FH{},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: nfsv4_xdr.OpenDowngrade4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-					Opclose: nfsv4_xdr.Close4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "all_in_one",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
-								0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
-							},
-							SrSequenceid:          13,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "all_in_one", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+					0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
+				},
+				SrSequenceid:          13,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok := results.Add().OP_OPEN().NFS4_OK()
+			resok.SetStateid(nfsv4_xdr.Stateid4{
+				Seqid: 1,
+				Other: [...]byte{
+					0x03, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+				},
+			})
+			resok.SetCinfo(nfsv4_xdr.ChangeInfo4{Atomic: true})
+			resok.SetRflags(nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED)
+			resok.Attrset()
+			resok.AfterAttrset().Delegation().OPEN_DELEGATE_NONE()
+			results.Add().OP_OPEN_DOWNGRADE().NFS4_OK(nfsv4_xdr.OpenDowngrade4resok{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 2,
+					Other: [...]byte{
+						0x03, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+			})
+			results.Add().OP_CLOSE().NFS4_OK(nfsv4_xdr.Stateid4{
+				Seqid: nfsv4_xdr.NFS4_UINT32_MAX,
+				Other: [...]byte{
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
 				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN{
-					Opopen: &nfsv4_xdr.Open4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Open4resok{
-							Stateid: nfsv4_xdr.Stateid4{
-								Seqid: 1,
-								Other: [...]byte{
-									0x03, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-							Cinfo:      nfsv4_xdr.ChangeInfo4{Atomic: true},
-							Rflags:     nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED,
-							Attrset:    nfsv4_xdr.Bitmap4{},
-							Delegation: &nfsv4_xdr.OpenDelegation4_OPEN_DELEGATE_NONE{},
-						},
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: &nfsv4_xdr.OpenDowngrade4res_NFS4_OK{
-						Resok4: nfsv4_xdr.OpenDowngrade4resok{
-							OpenStateid: nfsv4_xdr.Stateid4{
-								Seqid: 2,
-								Other: [...]byte{
-									0x03, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-						},
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CLOSE{
-					Opclose: &nfsv4_xdr.Close4res_NFS4_OK{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: nfsv4_xdr.NFS4_UINT32_MAX,
-							Other: [...]byte{
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 }
@@ -3869,7 +2848,7 @@ func TestNFS41ProgramCompound_OP_SEQUENCE(t *testing.T) {
 	randomNumberGenerator := mock.NewMockSingleThreadedGenerator(ctrl)
 	rebootVerifier := nfsv4_xdr.Verifier4{0xe7, 0x04, 0x52, 0x70, 0xc4, 0x8a, 0x5b, 0xc3}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS41Program(
+	program := newTestProgram(t, 1, nfsv4.NewNFS41Program(
 		rootDirectory,
 		nfsv4.NewOpenedFilesPool(handleResolver.Call),
 		serverOwner,
@@ -3888,43 +2867,29 @@ func TestNFS41ProgramCompound_OP_SEQUENCE(t *testing.T) {
 		/* enforcedLeaseTime = */ 2*time.Minute,
 		/* announcedLeaseTime = */ time.Minute,
 		path.UNIXFormat,
-		[]nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}},
-	)
+		[]rpcv2.AuthFlavor{rpcv2.AUTH_NONE},
+	))
 
 	t.Run("BadSession", func(t *testing.T) {
 		// It's only possible to call SEQUENCE after calling
 		// EXCHANGE_ID and CREATE_SESSION.
 		clock.EXPECT().Now().Return(time.Unix(1000, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "sequence",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x14, 0x2e, 0xc9, 0x50, 0x3f, 0x29, 0xe7, 0x13,
-							0xf5, 0xc9, 0x30, 0xd9, 0xb1, 0x58, 0x30, 0x20,
-						},
-						SaSequenceid:    0x669aa033,
-						SaSlotid:        11,
-						SaHighestSlotid: 24,
-						SaCachethis:     true,
-					},
+		res, err := program.compound(ctx, "sequence", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x14, 0x2e, 0xc9, 0x50, 0x3f, 0x29, 0xe7, 0x13,
+					0xf5, 0xc9, 0x30, 0xd9, 0xb1, 0x58, 0x30, 0x20,
 				},
-			},
+				SaSequenceid:    0x669aa033,
+				SaSlotid:        11,
+				SaHighestSlotid: 24,
+				SaCachethis:     true,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "sequence",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_default{
-						SrStatus: nfsv4_xdr.NFS4ERR_BADSESSION,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BADSESSION,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BADSESSION, "sequence", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().Default(nfsv4_xdr.NFS4ERR_BADSESSION)
 		}, res)
 	})
 
@@ -3951,35 +2916,21 @@ func TestNFS41ProgramCompound_OP_SEQUENCE(t *testing.T) {
 			if sequenceID != 1 {
 				clock.EXPECT().Now().Return(time.Unix(1003, 0))
 
-				res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-					Tag:          "sequence",
-					Minorversion: 1,
-					Argarray: []nfsv4_xdr.NfsArgop4{
-						&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-							Opsequence: nfsv4_xdr.Sequence4args{
-								SaSessionid: [...]byte{
-									0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-									0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-								},
-								SaSequenceid:    sequenceID,
-								SaSlotid:        300,
-								SaHighestSlotid: 300,
-								SaCachethis:     true,
-							},
+				res, err := program.compound(ctx, "sequence", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+					operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+						SaSessionid: [...]byte{
+							0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+							0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 						},
-					},
+						SaSequenceid:    sequenceID,
+						SaSlotid:        300,
+						SaHighestSlotid: 300,
+						SaCachethis:     true,
+					})
 				})
 				require.NoError(t, err)
-				require.Equal(t, &nfsv4_xdr.Compound4res{
-					Tag: "sequence",
-					Resarray: []nfsv4_xdr.NfsResop4{
-						&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-							Opsequence: &nfsv4_xdr.Sequence4res_default{
-								SrStatus: nfsv4_xdr.NFS4ERR_BADSLOT,
-							},
-						},
-					},
-					Status: nfsv4_xdr.NFS4ERR_BADSLOT,
+				requireResponse(t, nfsv4_xdr.NFS4ERR_BADSLOT, "sequence", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+					results.Add().OP_SEQUENCE().Default(nfsv4_xdr.NFS4ERR_BADSLOT)
 				}, res)
 			}
 		}
@@ -3992,35 +2943,21 @@ func TestNFS41ProgramCompound_OP_SEQUENCE(t *testing.T) {
 			if sequenceID != 1 {
 				clock.EXPECT().Now().Return(time.Unix(1004, 0))
 
-				res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-					Tag:          "sequence",
-					Minorversion: 1,
-					Argarray: []nfsv4_xdr.NfsArgop4{
-						&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-							Opsequence: nfsv4_xdr.Sequence4args{
-								SaSessionid: [...]byte{
-									0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-									0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-								},
-								SaSequenceid:    sequenceID,
-								SaSlotid:        11,
-								SaHighestSlotid: 24,
-								SaCachethis:     true,
-							},
+				res, err := program.compound(ctx, "sequence", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+					operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+						SaSessionid: [...]byte{
+							0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+							0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 						},
-					},
+						SaSequenceid:    sequenceID,
+						SaSlotid:        11,
+						SaHighestSlotid: 24,
+						SaCachethis:     true,
+					})
 				})
 				require.NoError(t, err)
-				require.Equal(t, &nfsv4_xdr.Compound4res{
-					Tag: "sequence",
-					Resarray: []nfsv4_xdr.NfsResop4{
-						&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-							Opsequence: &nfsv4_xdr.Sequence4res_default{
-								SrStatus: nfsv4_xdr.NFS4ERR_SEQ_MISORDERED,
-							},
-						},
-					},
-					Status: nfsv4_xdr.NFS4ERR_SEQ_MISORDERED,
+				requireResponse(t, nfsv4_xdr.NFS4ERR_SEQ_MISORDERED, "sequence", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+					results.Add().OP_SEQUENCE().Default(nfsv4_xdr.NFS4ERR_SEQ_MISORDERED)
 				}, res)
 			}
 		}
@@ -4034,45 +2971,31 @@ func TestNFS41ProgramCompound_OP_SEQUENCE(t *testing.T) {
 			clock.EXPECT().Now().Return(time.Unix(1005, 0)).Times(11)
 
 			for i := 0; i < 10; i++ {
-				res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-					Tag:          "sequence",
-					Minorversion: 1,
-					Argarray: []nfsv4_xdr.NfsArgop4{
-						&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-							Opsequence: nfsv4_xdr.Sequence4args{
-								SaSessionid: [...]byte{
-									0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-									0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-								},
-								SaSequenceid:    sequenceID,
-								SaSlotid:        0,
-								SaHighestSlotid: 0,
-								SaCachethis:     true,
-							},
+				res, err := program.compound(ctx, "sequence", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+					operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+						SaSessionid: [...]byte{
+							0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+							0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 						},
-					},
+						SaSequenceid:    sequenceID,
+						SaSlotid:        0,
+						SaHighestSlotid: 0,
+						SaCachethis:     true,
+					})
 				})
 				require.NoError(t, err)
-				require.Equal(t, &nfsv4_xdr.Compound4res{
-					Tag: "sequence",
-					Resarray: []nfsv4_xdr.NfsResop4{
-						&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-							Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-								SrResok4: nfsv4_xdr.Sequence4resok{
-									SrSessionid: [...]byte{
-										0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-										0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-									},
-									SrSequenceid:          sequenceID,
-									SrSlotid:              0,
-									SrHighestSlotid:       99,
-									SrTargetHighestSlotid: 99,
-									SrStatusFlags:         0,
-								},
-							},
+				requireResponse(t, nfsv4_xdr.NFS4_OK, "sequence", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+					results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+						SrSessionid: [...]byte{
+							0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+							0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 						},
-					},
-					Status: nfsv4_xdr.NFS4_OK,
+						SrSequenceid:          sequenceID,
+						SrSlotid:              0,
+						SrHighestSlotid:       99,
+						SrTargetHighestSlotid: 99,
+						SrStatusFlags:         0,
+					})
 				}, res)
 			}
 		}
@@ -4087,44 +3010,30 @@ func TestNFS41ProgramCompound_OP_SEQUENCE(t *testing.T) {
 			clock.EXPECT().Now().Return(time.Unix(1006, 0)).Times(11)
 
 			for i := 0; i < 10; i++ {
-				res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-					Tag:          "sequence",
-					Minorversion: 1,
-					Argarray: []nfsv4_xdr.NfsArgop4{
-						&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-							Opsequence: nfsv4_xdr.Sequence4args{
-								SaSessionid: [...]byte{
-									0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-									0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-								},
-								SaSequenceid:    sequenceID,
-								SaSlotid:        0,
-								SaHighestSlotid: 0,
-							},
+				res, err := program.compound(ctx, "sequence", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+					operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+						SaSessionid: [...]byte{
+							0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+							0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 						},
-					},
+						SaSequenceid:    sequenceID,
+						SaSlotid:        0,
+						SaHighestSlotid: 0,
+					})
 				})
 				require.NoError(t, err)
-				require.Equal(t, &nfsv4_xdr.Compound4res{
-					Tag: "sequence",
-					Resarray: []nfsv4_xdr.NfsResop4{
-						&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-							Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-								SrResok4: nfsv4_xdr.Sequence4resok{
-									SrSessionid: [...]byte{
-										0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-										0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-									},
-									SrSequenceid:          sequenceID,
-									SrSlotid:              0,
-									SrHighestSlotid:       99,
-									SrTargetHighestSlotid: 99,
-									SrStatusFlags:         0,
-								},
-							},
+				requireResponse(t, nfsv4_xdr.NFS4_OK, "sequence", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+					results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+						SrSessionid: [...]byte{
+							0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+							0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 						},
-					},
-					Status: nfsv4_xdr.NFS4_OK,
+						SrSequenceid:          sequenceID,
+						SrSlotid:              0,
+						SrHighestSlotid:       99,
+						SrTargetHighestSlotid: 99,
+						SrStatusFlags:         0,
+					})
 				}, res)
 			}
 		}
@@ -4137,65 +3046,47 @@ func TestNFS41ProgramCompound_OP_SEQUENCE(t *testing.T) {
 			clock.EXPECT().Now().Return(time.Unix(1007, 0)).Times(11)
 
 			for i := 0; i < 10; i++ {
-				res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-					Tag:          "setclientid",
-					Minorversion: 1,
-					Argarray: []nfsv4_xdr.NfsArgop4{
-						&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-							Opsequence: nfsv4_xdr.Sequence4args{
-								SaSessionid: [...]byte{
-									0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-									0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-								},
-								SaSequenceid:    sequenceID,
-								SaSlotid:        0,
-								SaHighestSlotid: 0,
+				res, err := program.compound(ctx, "setclientid", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+					operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+						SaSessionid: [...]byte{
+							0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+							0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
+						},
+						SaSequenceid:    sequenceID,
+						SaSlotid:        0,
+						SaHighestSlotid: 0,
+					})
+					operations.Add().OP_SETCLIENTID().WriteValue(nfsv4_xdr.Setclientid4args{
+						Client: nfsv4_xdr.NfsClientId4{
+							Verifier: nfsv4_xdr.Verifier4{0x0f, 0x64, 0xe8, 0x55, 0xbc, 0xfe, 0x47, 0x1f},
+							Id:       []byte{0x7d, 0xe8, 0xe3, 0x61, 0x92, 0xef, 0x0a, 0xce},
+						},
+						Callback: nfsv4_xdr.CbClient4{
+							CbProgram: 0xc108f968,
+							CbLocation: nfsv4_xdr.Clientaddr4{
+								NaRNetid: []byte("tcp"),
+								NaRAddr:  []byte("127.0.0.1.196.95"),
 							},
 						},
-						&nfsv4_xdr.NfsArgop4_OP_SETCLIENTID{
-							Opsetclientid: nfsv4_xdr.Setclientid4args{
-								Client: nfsv4_xdr.NfsClientId4{
-									Verifier: nfsv4_xdr.Verifier4{0x0f, 0x64, 0xe8, 0x55, 0xbc, 0xfe, 0x47, 0x1f},
-									Id:       []byte{0x7d, 0xe8, 0xe3, 0x61, 0x92, 0xef, 0x0a, 0xce},
-								},
-								Callback: nfsv4_xdr.CbClient4{
-									CbProgram: 0xc108f968,
-									CbLocation: nfsv4_xdr.Clientaddr4{
-										NaRNetid: "tcp",
-										NaRAddr:  "127.0.0.1.196.95",
-									},
-								},
-								CallbackIdent: 0xbea3e2f0,
-							},
-						},
-					},
+						CallbackIdent: 0xbea3e2f0,
+					})
 				})
 				require.NoError(t, err)
-				require.Equal(t, &nfsv4_xdr.Compound4res{
-					Tag: "setclientid",
-					Resarray: []nfsv4_xdr.NfsResop4{
-						&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-							Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-								SrResok4: nfsv4_xdr.Sequence4resok{
-									SrSessionid: [...]byte{
-										0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-										0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-									},
-									SrSequenceid:          sequenceID,
-									SrSlotid:              0,
-									SrHighestSlotid:       99,
-									SrTargetHighestSlotid: 99,
-									SrStatusFlags:         0,
-								},
-							},
+				requireResponse(t, nfsv4_xdr.NFS4ERR_OP_ILLEGAL, "setclientid", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+					results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+						SrSessionid: [...]byte{
+							0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+							0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 						},
-						&nfsv4_xdr.NfsResop4_OP_ILLEGAL{
-							Opillegal: nfsv4_xdr.Illegal4res{
-								Status: nfsv4_xdr.NFS4ERR_OP_ILLEGAL,
-							},
-						},
-					},
-					Status: nfsv4_xdr.NFS4ERR_OP_ILLEGAL,
+						SrSequenceid:          sequenceID,
+						SrSlotid:              0,
+						SrHighestSlotid:       99,
+						SrTargetHighestSlotid: 99,
+						SrStatusFlags:         0,
+					})
+					results.Add().OP_ILLEGAL(nfsv4_xdr.Illegal4res{
+						Status: nfsv4_xdr.NFS4ERR_OP_ILLEGAL,
+					})
 				}, res)
 			}
 		}
@@ -4218,133 +3109,95 @@ func TestNFS41ProgramCompound_OP_SEQUENCE(t *testing.T) {
 			}, virtual.StatusOK
 		})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "mkdir",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-							0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-						},
-						SaSequenceid:    31,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
-					},
+		res, err := program.compound(ctx, "mkdir", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+					0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_CREATE{
-					Opcreate: nfsv4_xdr.Create4args{
-						Objtype: &nfsv4_xdr.Createtype4_NF4DIR{},
-						Objname: "dir",
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-			},
+				SaSequenceid:    31,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_CREATE()
+			args.Objtype().NF4DIR()
+			afterObjtype := args.AfterObjtype()
+			afterObjtype.Objname([]byte("dir"))
+			fattr := afterObjtype.AfterObjname().Createattrs()
+			fattr.Attrmask()
+			fattr.AfterAttrmask().AttrVals(nil)
+			operations.Add().OP_GETFH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "mkdir",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-								0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-							},
-							SrSequenceid:          31,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "mkdir", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+					0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 				},
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+				SrSequenceid:          31,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok := results.Add().OP_CREATE().NFS4_OK()
+			resok.SetCinfo(nfsv4_xdr.ChangeInfo4{
+				Atomic: true,
+				Before: 0x65756cf36a69b8e2,
+				After:  0xe9400721315a8797,
+			})
+			resok.Attrset()
+			results.Add().OP_GETFH().NFS4_OK().WriteValue(nfsv4_xdr.Getfh4resok{
+				Object: nfsv4_xdr.NfsFh4{
+					0x47, 0xec, 0xdd, 0x99, 0x8b, 0x03, 0xc7, 0x0a,
 				},
-				&nfsv4_xdr.NfsResop4_OP_CREATE{
-					Opcreate: &nfsv4_xdr.Create4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Create4resok{
-							Cinfo: nfsv4_xdr.ChangeInfo4{
-								Atomic: true,
-								Before: 0x65756cf36a69b8e2,
-								After:  0xe9400721315a8797,
-							},
-						},
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_GETFH{
-					Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getfh4resok{
-							Object: nfsv4_xdr.NfsFh4{
-								0x47, 0xec, 0xdd, 0x99, 0x8b, 0x03, 0xc7, 0x0a,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 
 		for i := 0; i < 10; i++ {
 			clock.EXPECT().Now().Return(time.Unix(1009, 0))
 
-			res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-				Tag:          "mkdir",
-				Minorversion: 1,
-				Argarray: []nfsv4_xdr.NfsArgop4{
-					&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-						Opsequence: nfsv4_xdr.Sequence4args{
-							SaSessionid: [...]byte{
-								0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-								0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-							},
-							SaSequenceid:    31,
-							SaSlotid:        0,
-							SaHighestSlotid: 0,
-						},
+			res, err := program.compound(ctx, "mkdir", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+				operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+					SaSessionid: [...]byte{
+						0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+						0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 					},
-					&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-					&nfsv4_xdr.NfsArgop4_OP_CREATE{
-						Opcreate: nfsv4_xdr.Create4args{
-							Objtype: &nfsv4_xdr.Createtype4_NF4DIR{},
-							Objname: "dir",
-						},
-					},
-					&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-				},
+					SaSequenceid:    31,
+					SaSlotid:        0,
+					SaHighestSlotid: 0,
+				})
+				operations.Add().OP_PUTROOTFH()
+				args := operations.Add().OP_CREATE()
+				args.Objtype().NF4DIR()
+				afterObjtype := args.AfterObjtype()
+				afterObjtype.Objname([]byte("dir"))
+				fattr := afterObjtype.AfterObjname().Createattrs()
+				fattr.Attrmask()
+				fattr.AfterAttrmask().AttrVals(nil)
+				operations.Add().OP_GETFH()
 			})
 			require.NoError(t, err)
-			require.Equal(t, &nfsv4_xdr.Compound4res{
-				Tag: "mkdir",
-				Resarray: []nfsv4_xdr.NfsResop4{
-					&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-						Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-							SrResok4: nfsv4_xdr.Sequence4resok{
-								SrSessionid: [...]byte{
-									0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-									0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-								},
-								SrSequenceid:          31,
-								SrSlotid:              0,
-								SrHighestSlotid:       99,
-								SrTargetHighestSlotid: 99,
-								SrStatusFlags:         0,
-							},
-						},
+			requireResponse(t, nfsv4_xdr.NFS4ERR_RETRY_UNCACHED_REP, "mkdir", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+				results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+					SrSessionid: [...]byte{
+						0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+						0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 					},
-					&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-						Opputrootfh: nfsv4_xdr.Putrootfh4res{
-							Status: nfsv4_xdr.NFS4ERR_RETRY_UNCACHED_REP,
-						},
-					},
-				},
-				Status: nfsv4_xdr.NFS4ERR_RETRY_UNCACHED_REP,
+					SrSequenceid:          31,
+					SrSlotid:              0,
+					SrHighestSlotid:       99,
+					SrTargetHighestSlotid: 99,
+					SrStatusFlags:         0,
+				})
+				results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+					Status: nfsv4_xdr.NFS4ERR_RETRY_UNCACHED_REP,
+				})
 			}, res)
 		}
 	})
@@ -4354,60 +3207,40 @@ func TestNFS41ProgramCompound_OP_SEQUENCE(t *testing.T) {
 		// compound procedure.
 		clock.EXPECT().Now().Return(time.Unix(1010, 0)).Times(2)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "sequence",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-							0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-						},
-						SaSequenceid:    32,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
-					},
+		res, err := program.compound(ctx, "sequence", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+					0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-							0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-						},
-						SaSequenceid:    33,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
-					},
+				SaSequenceid:    32,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+					0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 				},
-			},
+				SaSequenceid:    33,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "sequence",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-								0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-							},
-							SrSequenceid:          32,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4ERR_SEQUENCE_POS, "sequence", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+					0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 				},
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_default{
-						SrStatus: nfsv4_xdr.NFS4ERR_SEQUENCE_POS,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_SEQUENCE_POS,
+				SrSequenceid:          32,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_SEQUENCE().Default(nfsv4_xdr.NFS4ERR_SEQUENCE_POS)
 		}, res)
 	})
 
@@ -4421,57 +3254,39 @@ func TestNFS41ProgramCompound_OP_SEQUENCE(t *testing.T) {
 			if i == 0 {
 				clock.EXPECT().Now().Return(time.Unix(1011, 0))
 			}
-			res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-				Tag:          "sequence",
-				Minorversion: 1,
-				Argarray: []nfsv4_xdr.NfsArgop4{
-					&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-						Opsequence: nfsv4_xdr.Sequence4args{
-							SaSessionid: [...]byte{
-								0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-								0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-							},
-							SaSequenceid:    33,
-							SaSlotid:        0,
-							SaHighestSlotid: 0,
-							SaCachethis:     true,
-						},
+			res, err := program.compound(ctx, "sequence", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+				operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+					SaSessionid: [...]byte{
+						0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+						0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 					},
-					&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-					&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				},
+					SaSequenceid:    33,
+					SaSlotid:        0,
+					SaHighestSlotid: 0,
+					SaCachethis:     true,
+				})
+				operations.Add().OP_PUTROOTFH()
+				operations.Add().OP_PUTROOTFH()
 			})
 			require.NoError(t, err)
-			require.Equal(t, &nfsv4_xdr.Compound4res{
-				Tag: "sequence",
-				Resarray: []nfsv4_xdr.NfsResop4{
-					&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-						Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-							SrResok4: nfsv4_xdr.Sequence4resok{
-								SrSessionid: [...]byte{
-									0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-									0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-								},
-								SrSequenceid:          33,
-								SrSlotid:              0,
-								SrHighestSlotid:       99,
-								SrTargetHighestSlotid: 99,
-								SrStatusFlags:         0,
-							},
-						},
+			requireResponse(t, nfsv4_xdr.NFS4_OK, "sequence", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+				results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+					SrSessionid: [...]byte{
+						0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+						0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 					},
-					&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-						Opputrootfh: nfsv4_xdr.Putrootfh4res{
-							Status: nfsv4_xdr.NFS4_OK,
-						},
-					},
-					&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-						Opputrootfh: nfsv4_xdr.Putrootfh4res{
-							Status: nfsv4_xdr.NFS4_OK,
-						},
-					},
-				},
-				Status: nfsv4_xdr.NFS4_OK,
+					SrSequenceid:          33,
+					SrSlotid:              0,
+					SrHighestSlotid:       99,
+					SrTargetHighestSlotid: 99,
+					SrStatusFlags:         0,
+				})
+				results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+					Status: nfsv4_xdr.NFS4_OK,
+				})
+				results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+					Status: nfsv4_xdr.NFS4_OK,
+				})
 			}, res)
 		}
 
@@ -4481,36 +3296,22 @@ func TestNFS41ProgramCompound_OP_SEQUENCE(t *testing.T) {
 			// requests contains only contains two.
 			clock.EXPECT().Now().Return(time.Unix(1012, 0))
 
-			res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-				Tag:          "sequence",
-				Minorversion: 1,
-				Argarray: []nfsv4_xdr.NfsArgop4{
-					&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-						Opsequence: nfsv4_xdr.Sequence4args{
-							SaSessionid: [...]byte{
-								0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-								0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-							},
-							SaSequenceid:    33,
-							SaSlotid:        0,
-							SaHighestSlotid: 0,
-							SaCachethis:     true,
-						},
+			res, err := program.compound(ctx, "sequence", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+				operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+					SaSessionid: [...]byte{
+						0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+						0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 					},
-					&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				},
+					SaSequenceid:    33,
+					SaSlotid:        0,
+					SaHighestSlotid: 0,
+					SaCachethis:     true,
+				})
+				operations.Add().OP_PUTROOTFH()
 			})
 			require.NoError(t, err)
-			require.Equal(t, &nfsv4_xdr.Compound4res{
-				Tag: "sequence",
-				Resarray: []nfsv4_xdr.NfsResop4{
-					&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-						Opsequence: &nfsv4_xdr.Sequence4res_default{
-							SrStatus: nfsv4_xdr.NFS4ERR_SEQ_FALSE_RETRY,
-						},
-					},
-				},
-				Status: nfsv4_xdr.NFS4ERR_SEQ_FALSE_RETRY,
+			requireResponse(t, nfsv4_xdr.NFS4ERR_SEQ_FALSE_RETRY, "sequence", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+				results.Add().OP_SEQUENCE().Default(nfsv4_xdr.NFS4ERR_SEQ_FALSE_RETRY)
 			}, res)
 		})
 
@@ -4521,38 +3322,24 @@ func TestNFS41ProgramCompound_OP_SEQUENCE(t *testing.T) {
 			// as the cached response is successful.
 			clock.EXPECT().Now().Return(time.Unix(1013, 0))
 
-			res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-				Tag:          "sequence",
-				Minorversion: 1,
-				Argarray: []nfsv4_xdr.NfsArgop4{
-					&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-						Opsequence: nfsv4_xdr.Sequence4args{
-							SaSessionid: [...]byte{
-								0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-								0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-							},
-							SaSequenceid:    33,
-							SaSlotid:        0,
-							SaHighestSlotid: 0,
-							SaCachethis:     true,
-						},
+			res, err := program.compound(ctx, "sequence", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+				operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+					SaSessionid: [...]byte{
+						0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+						0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 					},
-					&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-					&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-					&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				},
+					SaSequenceid:    33,
+					SaSlotid:        0,
+					SaHighestSlotid: 0,
+					SaCachethis:     true,
+				})
+				operations.Add().OP_PUTROOTFH()
+				operations.Add().OP_PUTROOTFH()
+				operations.Add().OP_PUTROOTFH()
 			})
 			require.NoError(t, err)
-			require.Equal(t, &nfsv4_xdr.Compound4res{
-				Tag: "sequence",
-				Resarray: []nfsv4_xdr.NfsResop4{
-					&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-						Opsequence: &nfsv4_xdr.Sequence4res_default{
-							SrStatus: nfsv4_xdr.NFS4ERR_SEQ_FALSE_RETRY,
-						},
-					},
-				},
-				Status: nfsv4_xdr.NFS4ERR_SEQ_FALSE_RETRY,
+			requireResponse(t, nfsv4_xdr.NFS4ERR_SEQ_FALSE_RETRY, "sequence", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+				results.Add().OP_SEQUENCE().Default(nfsv4_xdr.NFS4ERR_SEQ_FALSE_RETRY)
 			}, res)
 		})
 
@@ -4562,53 +3349,153 @@ func TestNFS41ProgramCompound_OP_SEQUENCE(t *testing.T) {
 			// the operation types don't match.
 			clock.EXPECT().Now().Return(time.Unix(1014, 0))
 
-			res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-				Tag:          "sequence",
-				Minorversion: 1,
-				Argarray: []nfsv4_xdr.NfsArgop4{
-					&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-						Opsequence: nfsv4_xdr.Sequence4args{
-							SaSessionid: [...]byte{
-								0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
-								0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
-							},
-							SaSequenceid:    33,
-							SaSlotid:        0,
-							SaHighestSlotid: 0,
-							SaCachethis:     true,
-						},
+			res, err := program.compound(ctx, "sequence", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+				operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+					SaSessionid: [...]byte{
+						0x0c, 0x7a, 0x3c, 0x7a, 0xa2, 0xd4, 0x2d, 0x9e,
+						0xd3, 0x00, 0x96, 0x80, 0x6d, 0x93, 0xd1, 0x1c,
 					},
-					&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-					&nfsv4_xdr.NfsArgop4_OP_OPEN{
-						Opopen: nfsv4_xdr.Open4args{
-							ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH,
-							ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-							Owner: nfsv4_xdr.OpenOwner4{
-								Owner: []byte{0x8c, 0x2b, 0x0d, 0xca, 0xa2, 0x9c, 0x49, 0x08},
-							},
-							Openhow: &nfsv4_xdr.Openflag4_default{
-								Opentype: nfsv4_xdr.OPEN4_NOCREATE,
-							},
-							Claim: &nfsv4_xdr.OpenClaim4_CLAIM_NULL{
-								File: "Hello",
-							},
-						},
-					},
-				},
+					SaSequenceid:    33,
+					SaSlotid:        0,
+					SaHighestSlotid: 0,
+					SaCachethis:     true,
+				})
+				operations.Add().OP_PUTROOTFH()
+				args := operations.Add().OP_OPEN()
+				args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH)
+				args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+				args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+					Owner: []byte{0x8c, 0x2b, 0x0d, 0xca, 0xa2, 0x9c, 0x49, 0x08},
+				})
+				afterOwner := args.AfterOwner()
+				afterOwner.Openhow().Default(nfsv4_xdr.OPEN4_NOCREATE)
+				afterOwner.AfterOpenhow().Claim().CLAIM_NULL([]byte("Hello"))
 			})
 			require.NoError(t, err)
-			require.Equal(t, &nfsv4_xdr.Compound4res{
-				Tag: "sequence",
-				Resarray: []nfsv4_xdr.NfsResop4{
-					&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-						Opsequence: &nfsv4_xdr.Sequence4res_default{
-							SrStatus: nfsv4_xdr.NFS4ERR_SEQ_FALSE_RETRY,
-						},
-					},
-				},
-				Status: nfsv4_xdr.NFS4ERR_SEQ_FALSE_RETRY,
+			requireResponse(t, nfsv4_xdr.NFS4ERR_SEQ_FALSE_RETRY, "sequence", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+				results.Add().OP_SEQUENCE().Default(nfsv4_xdr.NFS4ERR_SEQ_FALSE_RETRY)
 			}, res)
 		})
+	})
+}
+
+func TestNFS41ProgramCompound_OP_SEQUENCE_Concurrent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+		rootDirectory := mock.NewMockVirtualDirectory(ctrl)
+		rootDirectory.EXPECT().VirtualGetAttributes(gomock.Any(), virtual.AttributesMaskFileHandle, gomock.Any()).
+			Do(func(ctx context.Context, requested virtual.AttributesMask, attributes *virtual.Attributes) {
+				attributes.SetFileHandle([]byte{0xce, 0xb3, 0xe0, 0x45, 0xd1, 0xf4, 0x9d, 0x58})
+			})
+		handleResolver := mock.NewMockHandleResolver(ctrl)
+		serverOwner := nfsv4_xdr.ServerOwner4{
+			SoMinorId: 0x7ce2ca8e8dba70ef,
+			SoMajorId: []byte{0xb8, 0x6d, 0x25, 0x82, 0xb1, 0x77, 0xe1, 0xf0},
+		}
+		serverScope := []byte{0x4a, 0x92, 0xbc, 0x46, 0xf9, 0xde, 0x21, 0xc1}
+		randomNumberGenerator := mock.NewMockSingleThreadedGenerator(ctrl)
+		rebootVerifier := nfsv4_xdr.Verifier4{0xe7, 0x04, 0x52, 0x70, 0xc4, 0x8a, 0x5b, 0xc3}
+		clock := mock.NewMockClock(ctrl)
+		program := newTestProgram(t, 1, nfsv4.NewNFS41Program(
+			rootDirectory,
+			nfsv4.NewOpenedFilesPool(handleResolver.Call),
+			serverOwner,
+			serverScope,
+			&nfsv4_xdr.ChannelAttrs4{
+				CaHeaderpadsize:         0,
+				CaMaxrequestsize:        1 * 1024 * 1024,
+				CaMaxresponsesize:       2 * 1024 * 1024,
+				CaMaxresponsesizeCached: 64 * 1024,
+				CaMaxoperations:         100,
+				CaMaxrequests:           100,
+			},
+			randomNumberGenerator,
+			rebootVerifier,
+			clock,
+			/* enforcedLeaseTime = */ 2*time.Minute,
+			/* announcedLeaseTime = */ time.Minute,
+			path.UNIXFormat,
+			[]rpcv2.AuthFlavor{rpcv2.AUTH_NONE},
+		))
+
+		sessionID := nfsv4_xdr.Sessionid4{
+			0x9b, 0x12, 0x6e, 0x5f, 0x33, 0x0c, 0x41, 0xd8,
+			0x7a, 0xe4, 0x02, 0xb6, 0xc5, 0x58, 0x90, 0x1f,
+		}
+		clock.EXPECT().Now().Return(time.Unix(1000, 0)).AnyTimes()
+		exchangeIDAndCreateSessionForTesting(
+			ctx,
+			t,
+			serverOwner,
+			serverScope,
+			randomNumberGenerator,
+			program,
+			sessionID,
+		)
+
+		// If a client retransmits a request while the server is
+		// still processing it, operations should only be
+		// performed once. All calls should receive the full
+		// response, even if the client didn't ask for it to be
+		// cached. Only the tag should be based on the request.
+		blocked := make(chan struct{})
+		rootDirectory.EXPECT().VirtualRemove(gomock.Any(), path.MustNewComponent("file"), true, true).
+			DoAndReturn(func(ctx context.Context, name path.Component, removeDirectory, removeLeaf bool) (virtual.ChangeInfo, virtual.Status) {
+				<-blocked
+				return virtual.ChangeInfo{
+					Before: 0x3e0b0ad2ac1c1b4e,
+					After:  0x3e0b0ad2ac1c1b4f,
+				}, virtual.StatusOK
+			})
+
+		tags := []string{"original", "retransmission 1", "retransmission 2"}
+		responses := make([][]byte, len(tags))
+		errs := make([]error, len(tags))
+		remove := func(i int) {
+			responses[i], errs[i] = program.compound(ctx, tags[i], func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+				operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+					SaSessionid:  sessionID,
+					SaSequenceid: 1,
+				})
+				operations.Add().OP_PUTROOTFH()
+				operations.Add().OP_REMOVE().WriteValue(nfsv4_xdr.Remove4args{
+					Target: []byte("file"),
+				})
+			})
+		}
+		for i := range tags {
+			go remove(i)
+			synctest.Wait()
+		}
+		close(blocked)
+		synctest.Wait()
+
+		for i, tag := range tags {
+			require.NoError(t, errs[i])
+			requireResponse(t, nfsv4_xdr.NFS4_OK, tag, func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+				results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+					SrSessionid:           sessionID,
+					SrSequenceid:          1,
+					SrHighestSlotid:       99,
+					SrTargetHighestSlotid: 99,
+				})
+				results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{})
+				results.Add().OP_REMOVE().NFS4_OK(nfsv4_xdr.Remove4resok{
+					Cinfo: nfsv4_xdr.ChangeInfo4{
+						Atomic: true,
+						Before: 0x3e0b0ad2ac1c1b4e,
+						After:  0x3e0b0ad2ac1c1b4f,
+					},
+				})
+			}, responses[i])
+		}
+
+		// Later retransmissions should fail, as the full
+		// response is no longer available.
+		remove(0)
+		require.NoError(t, errs[0])
+		require.Equal(t, nfsv4_xdr.NFS4ERR_RETRY_UNCACHED_REP, decodeCompoundResponse(t, responses[0]).Status)
 	})
 }
 
@@ -4629,7 +3516,7 @@ func TestNFS41ProgramCompound_OP_TEST_STATEID(t *testing.T) {
 	randomNumberGenerator := mock.NewMockSingleThreadedGenerator(ctrl)
 	rebootVerifier := nfsv4_xdr.Verifier4{0xde, 0x24, 0xc6, 0x26, 0x14, 0x94, 0x39, 0x64}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS41Program(
+	program := newTestProgram(t, 1, nfsv4.NewNFS41Program(
 		rootDirectory,
 		nfsv4.NewOpenedFilesPool(handleResolver.Call),
 		serverOwner,
@@ -4648,8 +3535,8 @@ func TestNFS41ProgramCompound_OP_TEST_STATEID(t *testing.T) {
 		/* enforcedLeaseTime = */ 2*time.Minute,
 		/* announcedLeaseTime = */ time.Minute,
 		path.UNIXFormat,
-		[]nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}},
-	)
+		[]rpcv2.AuthFlavor{rpcv2.AUTH_NONE},
+	))
 
 	// The remainder of the test assumes the presence of a session.
 	clock.EXPECT().Now().Return(time.Unix(1001, 0)).Times(2)
@@ -4680,312 +3567,239 @@ func TestNFS41ProgramCompound_OP_TEST_STATEID(t *testing.T) {
 	)
 	leaf.EXPECT().VirtualClose(virtual.ShareMaskWrite)
 
-	res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag:          "open_and_lock",
-		Minorversion: 1,
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-				Opsequence: nfsv4_xdr.Sequence4args{
-					SaSessionid: [...]byte{
-						0x22, 0xa7, 0xd9, 0xef, 0x49, 0x6c, 0x95, 0x0a,
-						0x9f, 0xc5, 0xab, 0xe3, 0x91, 0x57, 0x45, 0x7a,
-					},
-					SaSequenceid:    1,
-					SaSlotid:        0,
-					SaHighestSlotid: 0,
+	res, err := program.compound(ctx, "open_and_lock", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+			SaSessionid: [...]byte{
+				0x22, 0xa7, 0xd9, 0xef, 0x49, 0x6c, 0x95, 0x0a,
+				0x9f, 0xc5, 0xab, 0xe3, 0x91, 0x57, 0x45, 0x7a,
+			},
+			SaSequenceid:    1,
+			SaSlotid:        0,
+			SaHighestSlotid: 0,
+		})
+		operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+			Object: nfsv4_xdr.NfsFh4{0xe8, 0x60, 0x20, 0x59, 0x75, 0x10, 0x74, 0x9b},
+		})
+		args := operations.Add().OP_OPEN()
+		args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH)
+		args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+		args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+			Owner: []byte{0x5c, 0x95, 0xf6, 0xf0, 0x49, 0xbc, 0xf0, 0xe0},
+		})
+		afterOwner := args.AfterOwner()
+		afterOwner.Openhow().Default(nfsv4_xdr.OPEN4_NOCREATE)
+		afterOwner.AfterOpenhow().Claim().CLAIM_FH()
+		operations.Add().OP_OPEN_DOWNGRADE(nfsv4_xdr.OpenDowngrade4args{
+			OpenStateid: nfsv4_xdr.Stateid4{
+				Seqid: 1,
+				Other: [...]byte{
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
 				},
 			},
-			&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-				Opputfh: nfsv4_xdr.Putfh4args{
-					Object: nfsv4_xdr.NfsFh4{0xe8, 0x60, 0x20, 0x59, 0x75, 0x10, 0x74, 0x9b},
+			ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
+			ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+		})
+		args2 := operations.Add().OP_LOCK()
+		args2.SetLocktype(nfsv4_xdr.READ_LT)
+		args2.SetReclaim(false)
+		args2.SetOffset(100)
+		args2.SetLength(100)
+		args2.Locker().TRUE().WriteValue(nfsv4_xdr.OpenToLockOwner4{
+			OpenStateid: nfsv4_xdr.Stateid4{
+				Seqid: 1,
+				Other: [...]byte{
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
 				},
 			},
-			&nfsv4_xdr.NfsArgop4_OP_OPEN{
-				Opopen: nfsv4_xdr.Open4args{
-					ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH,
-					ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-					Owner: nfsv4_xdr.OpenOwner4{
-						Owner: []byte{0x5c, 0x95, 0xf6, 0xf0, 0x49, 0xbc, 0xf0, 0xe0},
-					},
-					Openhow: &nfsv4_xdr.Openflag4_default{
-						Opentype: nfsv4_xdr.OPEN4_NOCREATE,
-					},
-					Claim: &nfsv4_xdr.OpenClaim4_CLAIM_FH{},
+			LockOwner: nfsv4_xdr.LockOwner4{
+				Owner: []byte{0xb5, 0x4e, 0x5b, 0x6f, 0x30, 0xb7, 0x32, 0xbf},
+			},
+		})
+		operations.Add().OP_LOCKU(nfsv4_xdr.Locku4args{
+			Locktype: nfsv4_xdr.READ_LT,
+			LockStateid: nfsv4_xdr.Stateid4{
+				Seqid: 1,
+				Other: [...]byte{
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
 				},
 			},
-			&nfsv4_xdr.NfsArgop4_OP_OPEN_DOWNGRADE{
-				OpopenDowngrade: nfsv4_xdr.OpenDowngrade4args{
-					OpenStateid: nfsv4_xdr.Stateid4{
-						Seqid: 1,
-						Other: [...]byte{
-							0x00, 0x00, 0x00, 0x00,
-							0x00, 0x00, 0x00, 0x00,
-							0x00, 0x00, 0x00, 0x00,
-						},
-					},
-					ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-					ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-				},
-			},
-			&nfsv4_xdr.NfsArgop4_OP_LOCK{
-				Oplock: nfsv4_xdr.Lock4args{
-					Locktype: nfsv4_xdr.READ_LT,
-					Reclaim:  false,
-					Offset:   100,
-					Length:   100,
-					Locker: &nfsv4_xdr.Locker4_TRUE{
-						OpenOwner: nfsv4_xdr.OpenToLockOwner4{
-							OpenStateid: nfsv4_xdr.Stateid4{
-								Seqid: 1,
-								Other: [...]byte{
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-							LockOwner: nfsv4_xdr.LockOwner4{
-								Owner: []byte{0xb5, 0x4e, 0x5b, 0x6f, 0x30, 0xb7, 0x32, 0xbf},
-							},
-						},
-					},
-				},
-			},
-			&nfsv4_xdr.NfsArgop4_OP_LOCKU{
-				Oplocku: nfsv4_xdr.Locku4args{
-					Locktype: nfsv4_xdr.READ_LT,
-					LockStateid: nfsv4_xdr.Stateid4{
-						Seqid: 1,
-						Other: [...]byte{
-							0x00, 0x00, 0x00, 0x00,
-							0x00, 0x00, 0x00, 0x00,
-							0x00, 0x00, 0x00, 0x00,
-						},
-					},
-					Offset: 100,
-					Length: 100,
-				},
-			},
-		},
+			Offset: 100,
+			Length: 100,
+		})
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "open_and_lock",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-				Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-					SrResok4: nfsv4_xdr.Sequence4resok{
-						SrSessionid: [...]byte{
-							0x22, 0xa7, 0xd9, 0xef, 0x49, 0x6c, 0x95, 0x0a,
-							0x9f, 0xc5, 0xab, 0xe3, 0x91, 0x57, 0x45, 0x7a,
-						},
-						SrSequenceid:          1,
-						SrSlotid:              0,
-						SrHighestSlotid:       99,
-						SrTargetHighestSlotid: 99,
-						SrStatusFlags:         0,
-					},
+	requireResponse(t, nfsv4_xdr.NFS4_OK, "open_and_lock", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+			SrSessionid: [...]byte{
+				0x22, 0xa7, 0xd9, 0xef, 0x49, 0x6c, 0x95, 0x0a,
+				0x9f, 0xc5, 0xab, 0xe3, 0x91, 0x57, 0x45, 0x7a,
+			},
+			SrSequenceid:          1,
+			SrSlotid:              0,
+			SrHighestSlotid:       99,
+			SrTargetHighestSlotid: 99,
+			SrStatusFlags:         0,
+		})
+		results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+			Status: nfsv4_xdr.NFS4_OK,
+		})
+		resok := results.Add().OP_OPEN().NFS4_OK()
+		resok.SetStateid(nfsv4_xdr.Stateid4{
+			Seqid: 1,
+			Other: [...]byte{
+				0x01, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00,
+			},
+		})
+		resok.SetCinfo(nfsv4_xdr.ChangeInfo4{Atomic: true})
+		resok.SetRflags(nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED)
+		resok.Attrset()
+		resok.AfterAttrset().Delegation().OPEN_DELEGATE_NONE()
+		results.Add().OP_OPEN_DOWNGRADE().NFS4_OK(nfsv4_xdr.OpenDowngrade4resok{
+			OpenStateid: nfsv4_xdr.Stateid4{
+				Seqid: 2,
+				Other: [...]byte{
+					0x01, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
 				},
 			},
-			&nfsv4_xdr.NfsResop4_OP_PUTFH{
-				Opputfh: nfsv4_xdr.Putfh4res{
-					Status: nfsv4_xdr.NFS4_OK,
+		})
+		results.Add().OP_LOCK().NFS4_OK(nfsv4_xdr.Lock4resok{
+			LockStateid: nfsv4_xdr.Stateid4{
+				Seqid: 1,
+				Other: [...]byte{
+					0x02, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x00, 0x00,
 				},
 			},
-			&nfsv4_xdr.NfsResop4_OP_OPEN{
-				Opopen: &nfsv4_xdr.Open4res_NFS4_OK{
-					Resok4: nfsv4_xdr.Open4resok{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0x01, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-						Cinfo:      nfsv4_xdr.ChangeInfo4{Atomic: true},
-						Rflags:     nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED,
-						Attrset:    nfsv4_xdr.Bitmap4{},
-						Delegation: &nfsv4_xdr.OpenDelegation4_OPEN_DELEGATE_NONE{},
-					},
-				},
+		})
+		results.Add().OP_LOCKU().NFS4_OK(nfsv4_xdr.Stateid4{
+			Seqid: 2,
+			Other: [...]byte{
+				0x02, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00,
 			},
-			&nfsv4_xdr.NfsResop4_OP_OPEN_DOWNGRADE{
-				OpopenDowngrade: &nfsv4_xdr.OpenDowngrade4res_NFS4_OK{
-					Resok4: nfsv4_xdr.OpenDowngrade4resok{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 2,
-							Other: [...]byte{
-								0x01, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-					},
-				},
-			},
-			&nfsv4_xdr.NfsResop4_OP_LOCK{
-				Oplock: &nfsv4_xdr.Lock4res_NFS4_OK{
-					Resok4: nfsv4_xdr.Lock4resok{
-						LockStateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0x02, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-								0x00, 0x00, 0x00, 0x00,
-							},
-						},
-					},
-				},
-			},
-			&nfsv4_xdr.NfsResop4_OP_LOCKU{
-				Oplocku: &nfsv4_xdr.Locku4res_NFS4_OK{
-					LockStateid: nfsv4_xdr.Stateid4{
-						Seqid: 2,
-						Other: [...]byte{
-							0x02, 0x00, 0x00, 0x00,
-							0x00, 0x00, 0x00, 0x00,
-							0x00, 0x00, 0x00, 0x00,
-						},
-					},
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4_OK,
+		})
 	}, res)
 
 	t.Run("Success", func(t *testing.T) {
 		clock.EXPECT().Now().Return(time.Unix(1001, 0)).Times(2)
 
-		res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag:          "test_stateid",
-			Minorversion: 1,
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-					Opsequence: nfsv4_xdr.Sequence4args{
-						SaSessionid: [...]byte{
-							0x22, 0xa7, 0xd9, 0xef, 0x49, 0x6c, 0x95, 0x0a,
-							0x9f, 0xc5, 0xab, 0xe3, 0x91, 0x57, 0x45, 0x7a,
-						},
-						SaSequenceid:    2,
-						SaSlotid:        0,
-						SaHighestSlotid: 0,
+		res, err = program.compound(ctx, "test_stateid", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+				SaSessionid: [...]byte{
+					0x22, 0xa7, 0xd9, 0xef, 0x49, 0x6c, 0x95, 0x0a,
+					0x9f, 0xc5, 0xab, 0xe3, 0x91, 0x57, 0x45, 0x7a,
+				},
+				SaSequenceid:    2,
+				SaSlotid:        0,
+				SaHighestSlotid: 0,
+			})
+			operations.Add().OP_TEST_STATEID().TsStateids().Add(
+				// Open-owner.
+				nfsv4_xdr.Stateid4{
+					Seqid: 0,
+					Other: [...]byte{
+						0x01, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_TEST_STATEID{
-					OptestStateid: nfsv4_xdr.TestStateid4args{
-						TsStateids: []nfsv4_xdr.Stateid4{
-							// Open-owner.
-							{
-								Seqid: 0,
-								Other: [...]byte{
-									0x01, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-							{
-								Seqid: 1,
-								Other: [...]byte{
-									0x01, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-							{
-								Seqid: 2,
-								Other: [...]byte{
-									0x01, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-							{
-								Seqid: 3,
-								Other: [...]byte{
-									0x01, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-
-							// Lock-owner.
-							{
-								Seqid: 0,
-								Other: [...]byte{
-									0x02, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-							{
-								Seqid: 1,
-								Other: [...]byte{
-									0x02, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-							{
-								Seqid: 2,
-								Other: [...]byte{
-									0x02, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-							{
-								Seqid: 3,
-								Other: [...]byte{
-									0x02, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-									0x00, 0x00, 0x00, 0x00,
-								},
-							},
-						},
+				nfsv4_xdr.Stateid4{
+					Seqid: 1,
+					Other: [...]byte{
+						0x01, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
 					},
 				},
-			},
+				nfsv4_xdr.Stateid4{
+					Seqid: 2,
+					Other: [...]byte{
+						0x01, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+					},
+				},
+				nfsv4_xdr.Stateid4{
+					Seqid: 3,
+					Other: [...]byte{
+						0x01, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+					},
+				},
+				// Lock-owner.
+				nfsv4_xdr.Stateid4{
+					Seqid: 0,
+					Other: [...]byte{
+						0x02, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+					},
+				},
+				nfsv4_xdr.Stateid4{
+					Seqid: 1,
+					Other: [...]byte{
+						0x02, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+					},
+				},
+				nfsv4_xdr.Stateid4{
+					Seqid: 2,
+					Other: [...]byte{
+						0x02, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+					},
+				},
+				nfsv4_xdr.Stateid4{
+					Seqid: 3,
+					Other: [...]byte{
+						0x02, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+						0x00, 0x00, 0x00, 0x00,
+					},
+				},
+			)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "test_stateid",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4_xdr.Sequence4resok{
-							SrSessionid: [...]byte{
-								0x22, 0xa7, 0xd9, 0xef, 0x49, 0x6c, 0x95, 0x0a,
-								0x9f, 0xc5, 0xab, 0xe3, 0x91, 0x57, 0x45, 0x7a,
-							},
-							SrSequenceid:          2,
-							SrSlotid:              0,
-							SrHighestSlotid:       99,
-							SrTargetHighestSlotid: 99,
-							SrStatusFlags:         0,
-						},
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "test_stateid", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SEQUENCE().NFS4_OK(nfsv4_xdr.Sequence4resok{
+				SrSessionid: [...]byte{
+					0x22, 0xa7, 0xd9, 0xef, 0x49, 0x6c, 0x95, 0x0a,
+					0x9f, 0xc5, 0xab, 0xe3, 0x91, 0x57, 0x45, 0x7a,
 				},
-				&nfsv4_xdr.NfsResop4_OP_TEST_STATEID{
-					OptestStateid: &nfsv4_xdr.TestStateid4res_NFS4_OK{
-						TsrResok4: nfsv4_xdr.TestStateid4resok{
-							TsrStatusCodes: []nfsv4_xdr.Nfsstat4{
-								// Open-owner.
-								nfsv4_xdr.NFS4_OK,
-								nfsv4_xdr.NFS4ERR_OLD_STATEID,
-								nfsv4_xdr.NFS4_OK,
-								nfsv4_xdr.NFS4ERR_BAD_STATEID,
+				SrSequenceid:          2,
+				SrSlotid:              0,
+				SrHighestSlotid:       99,
+				SrTargetHighestSlotid: 99,
+				SrStatusFlags:         0,
+			})
+			results.Add().OP_TEST_STATEID().NFS4_OK().TsrStatusCodes().Add(
+				// Open-owner.
+				nfsv4_xdr.NFS4_OK,
+				nfsv4_xdr.NFS4ERR_OLD_STATEID,
+				nfsv4_xdr.NFS4_OK,
+				nfsv4_xdr.NFS4ERR_BAD_STATEID,
 
-								// Lock-owner.
-								nfsv4_xdr.NFS4_OK,
-								nfsv4_xdr.NFS4ERR_OLD_STATEID,
-								nfsv4_xdr.NFS4_OK,
-								nfsv4_xdr.NFS4ERR_BAD_STATEID,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+				// Lock-owner.
+				nfsv4_xdr.NFS4_OK,
+				nfsv4_xdr.NFS4ERR_OLD_STATEID,
+				nfsv4_xdr.NFS4_OK,
+				nfsv4_xdr.NFS4ERR_BAD_STATEID,
+			)
 		}, res)
 	})
 
@@ -4995,33 +3809,19 @@ func TestNFS41ProgramCompound_OP_TEST_STATEID(t *testing.T) {
 	clock.EXPECT().Now().Return(time.Unix(10000, 0)).Times(2)
 	leaf.EXPECT().VirtualClose(virtual.ShareMaskRead)
 
-	res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag:          "sequence",
-		Minorversion: 1,
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
-				Opsequence: nfsv4_xdr.Sequence4args{
-					SaSessionid: [...]byte{
-						0x22, 0xa7, 0xd9, 0xef, 0x49, 0x6c, 0x95, 0x0a,
-						0x9f, 0xc5, 0xab, 0xe3, 0x91, 0x57, 0x45, 0x7a,
-					},
-					SaSequenceid:    3,
-					SaSlotid:        0,
-					SaHighestSlotid: 0,
-				},
+	res, err = program.compound(ctx, "sequence", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		operations.Add().OP_SEQUENCE(nfsv4_xdr.Sequence4args{
+			SaSessionid: [...]byte{
+				0x22, 0xa7, 0xd9, 0xef, 0x49, 0x6c, 0x95, 0x0a,
+				0x9f, 0xc5, 0xab, 0xe3, 0x91, 0x57, 0x45, 0x7a,
 			},
-		},
+			SaSequenceid:    3,
+			SaSlotid:        0,
+			SaHighestSlotid: 0,
+		})
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "sequence",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
-				Opsequence: &nfsv4_xdr.Sequence4res_default{
-					SrStatus: nfsv4_xdr.NFS4ERR_BADSESSION,
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4ERR_BADSESSION,
+	requireResponse(t, nfsv4_xdr.NFS4ERR_BADSESSION, "sequence", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		results.Add().OP_SEQUENCE().Default(nfsv4_xdr.NFS4ERR_BADSESSION)
 	}, res)
 }

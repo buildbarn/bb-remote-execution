@@ -39,6 +39,9 @@ func NewOpenedFilesPool(handleResolver virtual.HandleResolver) *OpenedFilesPool 
 // Open is invoked as part of the OPEN operation to either create new
 // opened file state, or return a reference to existing opened file
 // state.
+//
+// The provided handle is stored by reference. It may not refer to memory
+// owned by the request.
 func (ofp *OpenedFilesPool) Open(handle nfsv4.NfsFh4, leaf virtual.Leaf) *OpenedFile {
 	ofp.lock.Lock()
 	defer ofp.lock.Unlock()
@@ -62,15 +65,17 @@ func (ofp *OpenedFilesPool) Open(handle nfsv4.NfsFh4, leaf virtual.Leaf) *Opened
 
 // TestLock returns whether a new byte-range lock can be acquired
 // without conflicting with any of the locks that are already present.
-// It can be used to implement the LOCKT operation.
-func (ofp *OpenedFilesPool) TestLock(handle nfsv4.NfsFh4, lockOwner *nfsv4.LockOwner4, offset nfsv4.Offset4, length nfsv4.Length4, lockType nfsv4.NfsLockType4) nfsv4.Lockt4res {
+// It can be used to implement the LOCKT operation. If the lock cannot be
+// acquired, NFS4ERR_DENIED is returned, together with information on the
+// conflicting lock.
+func (ofp *OpenedFilesPool) TestLock(handle nfsv4.NfsFh4, lockOwner *nfsv4.LockOwner4, offset nfsv4.Offset4, length nfsv4.Length4, lockType nfsv4.NfsLockType4) (nfsv4.Lock4denied, nfsv4.Nfsstat4) {
 	start, end, st := offsetLengthToStartEnd(offset, length)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Lockt4res_default{Status: st}
+		return nfsv4.Lock4denied{}, st
 	}
 	byteRangeLockType, st := nfsLockType4ToByteRangeLockType(lockType)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Lockt4res_default{Status: st}
+		return nfsv4.Lock4denied{}, st
 	}
 
 	ofp.lock.RLock()
@@ -80,7 +85,7 @@ func (ofp *OpenedFilesPool) TestLock(handle nfsv4.NfsFh4, lockOwner *nfsv4.LockO
 	if !ok {
 		// File isn't opened by anyone, meaning no locks may
 		// cause a conflict.
-		return &nfsv4.Lockt4res_NFS4_OK{}
+		return nfsv4.Lock4denied{}, nfsv4.NFS4_OK
 	}
 
 	lock := virtual.ByteRangeLock[*nfsv4.LockOwner4]{
@@ -95,11 +100,9 @@ func (ofp *OpenedFilesPool) TestLock(handle nfsv4.NfsFh4, lockOwner *nfsv4.LockO
 
 	// Test whether a lock exists that conflicts.
 	if conflictingLock := of.locks.Test(&lock); conflictingLock != nil {
-		return &nfsv4.Lockt4res_NFS4ERR_DENIED{
-			Denied: byteRangeLockToLock4Denied(conflictingLock),
-		}
+		return byteRangeLockToLock4Denied(conflictingLock), nfsv4.NFS4ERR_DENIED
 	}
-	return &nfsv4.Lockt4res_NFS4_OK{}
+	return nfsv4.Lock4denied{}, nfsv4.NFS4_OK
 }
 
 // Resolve the virtual file system node corresponding to a given file
@@ -153,19 +156,21 @@ func (of *OpenedFile) GetLeaf() virtual.Leaf {
 }
 
 // Lock a byte range in the file. This method can be used to implement
-// the LOCK operation.
+// the LOCK operation. It returns by how much the number of locks held by
+// the lock-owner changed. If the lock cannot be acquired, NFS4ERR_DENIED
+// is returned, together with information on the conflicting lock.
 //
 // Note that the provided lock-owner is stored by reference. Exactly the
 // same memory address must to be provided to TestLock(), Unlock() and
 // UnlockAll() to make these functions work as expected.
-func (of *OpenedFile) Lock(lockOwner *nfsv4.LockOwner4, offset nfsv4.Offset4, length nfsv4.Length4, lockType nfsv4.NfsLockType4) (int, nfsv4.Lock4res) {
+func (of *OpenedFile) Lock(lockOwner *nfsv4.LockOwner4, offset nfsv4.Offset4, length nfsv4.Length4, lockType nfsv4.NfsLockType4) (int, nfsv4.Lock4denied, nfsv4.Nfsstat4) {
 	start, end, st := offsetLengthToStartEnd(offset, length)
 	if st != nfsv4.NFS4_OK {
-		return 0, &nfsv4.Lock4res_default{Status: st}
+		return 0, nfsv4.Lock4denied{}, st
 	}
 	byteRangeLockType, st := nfsLockType4ToByteRangeLockType(lockType)
 	if st != nfsv4.NFS4_OK {
-		return 0, &nfsv4.Lock4res_default{Status: st}
+		return 0, nfsv4.Lock4denied{}, st
 	}
 
 	lock := virtual.ByteRangeLock[*nfsv4.LockOwner4]{
@@ -180,11 +185,9 @@ func (of *OpenedFile) Lock(lockOwner *nfsv4.LockOwner4, offset nfsv4.Offset4, le
 
 	// Test whether the new lock conflicts with an existing one.
 	if conflictingLock := of.locks.Test(&lock); conflictingLock != nil {
-		return 0, &nfsv4.Lock4res_NFS4ERR_DENIED{
-			Denied: byteRangeLockToLock4Denied(conflictingLock),
-		}
+		return 0, byteRangeLockToLock4Denied(conflictingLock), nfsv4.NFS4ERR_DENIED
 	}
-	return of.locks.Set(&lock), nil
+	return of.locks.Set(&lock), nfsv4.Lock4denied{}, nfsv4.NFS4_OK
 }
 
 // Unlock a byte range in the file. This method can be used to implement
