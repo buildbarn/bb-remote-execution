@@ -200,6 +200,7 @@ func main() {
 			uploadBatchSize := blobstore.RecommendedFindMissingDigestsCount
 			var maximumExecutionTimeoutCompensation time.Duration
 			var maximumWritableFileUploadDelay time.Duration
+			fileTimestampClock := clock.SystemClock
 			switch backend := buildDirectoryConfiguration.Backend.(type) {
 			case *bb_worker.BuildDirectoryConfiguration_Virtual:
 				var mount virtual_configuration.Mount
@@ -213,6 +214,12 @@ func main() {
 				)
 				if err != nil {
 					return util.StatusWrap(err, "Failed to create build directory mount")
+				}
+				if backend.Virtual.Mount.GetFuse() != nil {
+					// The kernel may set modification
+					// times of files itself. Ensure that
+					// ours are not ahead of those.
+					fileTimestampClock = re_clock.FileTimestampClock
 				}
 
 				hiddenFilesPattern := func(s string) bool { return false }
@@ -247,6 +254,7 @@ func main() {
 						virtual.NewPoolBackedFileAllocator(
 							pool.EmptyFilePool,
 							util.DefaultErrorLogger,
+							fileTimestampClock,
 							defaultAttributesSetter,
 							virtual.NoNamedAttributesFactory,
 						),
@@ -257,7 +265,7 @@ func main() {
 					handleAllocator,
 					initialContentsSorter,
 					hiddenFilesPattern,
-					clock.SystemClock,
+					fileTimestampClock,
 					normalizer,
 					defaultAttributesSetter,
 					virtual.NoNamedAttributesFactory,
@@ -434,7 +442,7 @@ func main() {
 							characterDeviceFactory,
 							handleAllocator,
 							defaultAttributesSetter,
-							clock.SystemClock,
+							fileTimestampClock,
 						)
 					} else {
 						buildDirectory = builder.NewNaiveBuildDirectory(

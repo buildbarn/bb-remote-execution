@@ -826,12 +826,15 @@ func TestInMemoryPrepopulatedDirectoryVirtualGetAttributes(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	clock := mock.NewMockClock(ctrl)
-	clock.EXPECT().Now().Return(time.Unix(1000, 0))
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
+	// As the directory has not been modified, it should report
+	// the modification time provided by the default attributes
+	// setter.
 	defaultAttributesSetter.EXPECT().Call(inMemoryPrepopulatedDirectoryAttributesMask, gomock.Any()).
 		Do(func(attributesMask virtual.AttributesMask, attributes *virtual.Attributes) {
+			attributes.SetLastDataModificationTime(time.Unix(1320937200, 0))
 			attributes.SetOwnerUserID(1000)
 		})
 	dHandle.EXPECT().GetAttributes(inMemoryPrepopulatedDirectoryAttributesMask, gomock.Any()).
@@ -848,13 +851,129 @@ func TestInMemoryPrepopulatedDirectoryVirtualGetAttributes(t *testing.T) {
 			SetHasNamedAttributes(false).
 			SetInodeNumber(100).
 			SetIsInNamedAttributeDirectory(false).
-			SetLastDataModificationTime(time.Unix(1000, 0)).
+			SetLastDataModificationTime(time.Unix(1320937200, 0)).
 			SetLinkCount(virtual.ImplicitDirectoryLinkCount).
 			SetOwnerUserID(1000).
 			SetPermissions(virtual.PermissionsRead | virtual.PermissionsWrite | virtual.PermissionsExecute).
 			SetSizeBytes(0),
 		attr1,
 	)
+}
+
+func TestInMemoryPrepopulatedDirectoryLastDataModificationTime(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	fileAllocator := mock.NewMockFileAllocator(ctrl)
+	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
+	errorLogger := mock.NewMockErrorLogger(ctrl)
+	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
+	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	clock := mock.NewMockClock(ctrl)
+	defaultAttributesSetter := func(requested virtual.AttributesMask, attributes *virtual.Attributes) {
+		attributes.SetLastDataModificationTime(time.Unix(1320937200, 0))
+	}
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter, virtual.NoNamedAttributesFactory)
+
+	// Create a subdirectory whose contents are loaded lazily.
+	// Only the parent directory is modified by doing so.
+	subdirHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	subdirHandle.EXPECT().GetAttributes(gomock.Any(), gomock.Any()).AnyTimes()
+	initialContentsFetcher := mock.NewMockInitialContentsFetcher(ctrl)
+	clock.EXPECT().Now().Return(time.Unix(1000, 0))
+	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
+		path.MustNewComponent("subdir"): virtual.InitialChild{}.FromDirectory(initialContentsFetcher),
+	}, false))
+	child, err := d.LookupChild(path.MustNewComponent("subdir"))
+	require.NoError(t, err)
+	subdir, _ := child.GetPair()
+
+	getLastDataModificationTime := func() time.Time {
+		var attributes virtual.Attributes
+		subdir.VirtualGetAttributes(ctx, virtual.AttributesMaskLastDataModificationTime, &attributes)
+		lastDataModificationTime, ok := attributes.GetLastDataModificationTime()
+		require.True(t, ok)
+		return lastDataModificationTime
+	}
+
+	t.Run("Unmodified", func(t *testing.T) {
+		// As the subdirectory has not been modified, it
+		// should report the time provided by the default
+		// attributes setter.
+		require.Equal(t, time.Unix(1320937200, 0), getLastDataModificationTime())
+	})
+
+	t.Run("InitialContentsLoaded", func(t *testing.T) {
+		// Loading the initial contents of the subdirectory is
+		// not a modification. Neither the subdirectory, nor
+		// any directories contained within should report the
+		// current time.
+		nestedHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+		nestedHandle.EXPECT().GetAttributes(gomock.Any(), gomock.Any())
+		file := mock.NewMockLinkableLeaf(ctrl)
+		initialContentsFetcher.EXPECT().FetchContents(gomock.Any()).Return(map[path.Component]virtual.InitialChild{
+			path.MustNewComponent("file"):   virtual.InitialChild{}.FromLeaf(file),
+			path.MustNewComponent("nested"): virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
+		}, nil)
+
+		var nestedAttributes virtual.Attributes
+		nested, s := subdir.VirtualLookup(ctx, path.MustNewComponent("nested"), virtual.AttributesMaskLastDataModificationTime, &nestedAttributes)
+		require.Equal(t, virtual.StatusOK, s)
+		nestedDirectory, _ := nested.GetPair()
+		require.NotNil(t, nestedDirectory)
+		lastDataModificationTime, ok := nestedAttributes.GetLastDataModificationTime()
+		require.True(t, ok)
+		require.Equal(t, time.Unix(1320937200, 0), lastDataModificationTime)
+
+		require.Equal(t, time.Unix(1320937200, 0), getLastDataModificationTime())
+	})
+
+	t.Run("Modified", func(t *testing.T) {
+		// Creating a directory inside the subdirectory should
+		// cause the subdirectory to report the current time.
+		newHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+		newHandle.EXPECT().GetAttributes(gomock.Any(), gomock.Any())
+		clock.EXPECT().Now().Return(time.Unix(1001, 0))
+		_, _, s := subdir.VirtualMkdir(ctx, path.MustNewComponent("newdir"), &virtual.Attributes{}, 0, &virtual.Attributes{})
+		require.Equal(t, virtual.StatusOK, s)
+
+		require.Equal(t, time.Unix(1001, 0), getLastDataModificationTime())
+	})
+
+	t.Run("ExplicitTime", func(t *testing.T) {
+		// Explicitly setting the modification time should
+		// cause it to be stored, and the change ID to be
+		// incremented. Times before 1970 should be retained.
+		var attributesBefore virtual.Attributes
+		subdir.VirtualGetAttributes(ctx, virtual.AttributesMaskChangeID, &attributesBefore)
+
+		var attributesAfter virtual.Attributes
+		require.Equal(t, virtual.StatusOK, subdir.VirtualSetAttributes(
+			ctx,
+			(&virtual.Attributes{}).SetLastDataModificationTime(time.Unix(-1, 500)),
+			virtual.AttributesMaskChangeID|virtual.AttributesMaskLastDataModificationTime,
+			&attributesAfter,
+		))
+		require.Equal(t, attributesBefore.GetChangeID()+1, attributesAfter.GetChangeID())
+		lastDataModificationTime, ok := attributesAfter.GetLastDataModificationTime()
+		require.True(t, ok)
+		require.Equal(t, time.Unix(-1, 500), lastDataModificationTime)
+
+		require.Equal(t, time.Unix(-1, 500), getLastDataModificationTime())
+	})
+
+	t.Run("CurrentTime", func(t *testing.T) {
+		// The zero time indicates that the current time should
+		// be used, as is done by utimensat() with UTIME_NOW.
+		clock.EXPECT().Now().Return(time.Unix(1002, 0))
+		require.Equal(t, virtual.StatusOK, subdir.VirtualSetAttributes(
+			ctx,
+			(&virtual.Attributes{}).SetLastDataModificationTime(time.Time{}),
+			0,
+			&virtual.Attributes{},
+		))
+
+		require.Equal(t, time.Unix(1002, 0), getLastDataModificationTime())
+	})
 }
 
 func TestInMemoryPrepopulatedDirectoryVirtualLinkExists(t *testing.T) {
@@ -986,14 +1105,14 @@ func TestInMemoryPrepopulatedDirectoryVirtualLookup(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	clock := mock.NewMockClock(ctrl)
-	clock.EXPECT().Now().Return(time.Unix(1000, 0))
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
-	// Create an example directory and file that we'll try to look up.
+	// Create an example directory and file that we'll try to look
+	// up. This only modifies the parent directory.
 	subdirHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	file := mock.NewMockLinkableLeaf(ctrl)
-	clock.EXPECT().Now().Return(time.Unix(1001, 0)).Times(3)
+	clock.EXPECT().Now().Return(time.Unix(1001, 0))
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("dir"):  virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
 		path.MustNewComponent("file"): virtual.InitialChild{}.FromLeaf(file),
@@ -1026,7 +1145,6 @@ func TestInMemoryPrepopulatedDirectoryVirtualLookup(t *testing.T) {
 				SetHasNamedAttributes(false).
 				SetInodeNumber(101).
 				SetIsInNamedAttributeDirectory(false).
-				SetLastDataModificationTime(time.Unix(1001, 0)).
 				SetLinkCount(virtual.ImplicitDirectoryLinkCount).
 				SetOwnerUserID(1000).
 				SetPermissions(virtual.PermissionsRead | virtual.PermissionsWrite | virtual.PermissionsExecute).
@@ -1065,7 +1183,6 @@ func TestInMemoryPrepopulatedDirectoryVirtualMkdir(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	clock := mock.NewMockClock(ctrl)
-	clock.EXPECT().Now().Return(time.Unix(1000, 0))
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
@@ -1073,7 +1190,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualMkdir(t *testing.T) {
 		// Create a subdirectory that has an initial contents fetcher.
 		inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 		initialContentsFetcher := mock.NewMockInitialContentsFetcher(ctrl)
-		clock.EXPECT().Now().Return(time.Unix(1001, 0)).Times(2)
+		clock.EXPECT().Now().Return(time.Unix(1001, 0))
 		require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 			path.MustNewComponent("subdir"): virtual.InitialChild{}.FromDirectory(initialContentsFetcher),
 		}, false))
@@ -1111,9 +1228,13 @@ func TestInMemoryPrepopulatedDirectoryVirtualMkdir(t *testing.T) {
 	})
 
 	t.Run("Success", func(t *testing.T) {
-		clock.EXPECT().Now().Return(time.Unix(1003, 0)).Times(2)
+		// Directories created through mkdir() should report the
+		// time at which they were created, as opposed to the
+		// time provided by the default attributes setter.
+		clock.EXPECT().Now().Return(time.Unix(1003, 0))
 		defaultAttributesSetter.EXPECT().Call(inMemoryPrepopulatedDirectoryAttributesMask, gomock.Any()).
 			Do(func(attributesMask virtual.AttributesMask, attributes *virtual.Attributes) {
+				attributes.SetLastDataModificationTime(time.Unix(1320937200, 0))
 				attributes.SetOwnerUserID(1000)
 			})
 		subdirHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
@@ -1359,7 +1480,6 @@ func TestInMemoryPrepopulatedDirectoryVirtualReadDir(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	clock := mock.NewMockClock(ctrl)
-	clock.EXPECT().Now().Return(time.Unix(1000, 0))
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
@@ -1369,7 +1489,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualReadDir(t *testing.T) {
 	childDirectory := mock.NewMockInitialContentsFetcher(ctrl)
 	childFile1 := mock.NewMockLinkableLeaf(ctrl)
 	childFile2 := mock.NewMockLinkableLeaf(ctrl)
-	clock.EXPECT().Now().Return(time.Unix(1001, 0)).Times(4)
+	clock.EXPECT().Now().Return(time.Unix(1001, 0))
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("directory"):     virtual.InitialChild{}.FromDirectory(childDirectory),
 		path.MustNewComponent("file"):          virtual.InitialChild{}.FromLeaf(childFile1),
@@ -1408,7 +1528,6 @@ func TestInMemoryPrepopulatedDirectoryVirtualReadDir(t *testing.T) {
 			SetHasNamedAttributes(false).
 			SetInodeNumber(101).
 			SetIsInNamedAttributeDirectory(false).
-			SetLastDataModificationTime(time.Unix(1001, 0)).
 			SetLinkCount(virtual.ImplicitDirectoryLinkCount).
 			SetOwnerUserID(1000).
 			SetPermissions(virtual.PermissionsRead|virtual.PermissionsWrite|virtual.PermissionsExecute).

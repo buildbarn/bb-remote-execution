@@ -82,6 +82,7 @@ go_test(
         "cas_initial_contents_fetcher_test.go",
         "character_device_factory_test.go",
         "fuse_handle_allocator_test.go",
+        "in_memory_named_attributes_factory_test.go",
         "in_memory_prepopulated_directory_test.go",
         "nfs_handle_allocator_test.go",
         "pool_backed_file_allocator_test.go",

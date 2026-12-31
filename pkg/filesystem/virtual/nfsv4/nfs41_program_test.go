@@ -4846,3 +4846,137 @@ func TestNFS41ProgramCompound_OP_TEST_STATEID(t *testing.T) {
 		Status: nfsv4_xdr.NFS4ERR_BADSESSION,
 	}, res)
 }
+
+func TestNFS41ProgramCompound_OP_WRITE(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
+	rootDirectory.EXPECT().VirtualGetAttributes(gomock.Any(), virtual.AttributesMaskFileHandle, gomock.Any()).
+		Do(func(ctx context.Context, requested virtual.AttributesMask, attributes *virtual.Attributes) {
+			attributes.SetFileHandle([]byte{0x36, 0x00, 0x34, 0x9d, 0xad, 0x05, 0x2e, 0xc9})
+		})
+	handleResolver := mock.NewMockHandleResolver(ctrl)
+	serverOwner := nfsv4_xdr.ServerOwner4{
+		SoMinorId: 0x9845dcbaf41ca916,
+		SoMajorId: []byte{0xae, 0x56, 0x12, 0x3b, 0x7c, 0x2c, 0xee, 0xc8},
+	}
+	serverScope := []byte{0x4a, 0x92, 0xbc, 0x46, 0xf9, 0xde, 0x21, 0xc1}
+	randomNumberGenerator := mock.NewMockSingleThreadedGenerator(ctrl)
+	rebootVerifier := nfsv4_xdr.Verifier4{0x27, 0xa3, 0x1b, 0x72, 0xab, 0x10, 0xb4, 0xcd}
+	clock := mock.NewMockClock(ctrl)
+	program := nfsv4.NewNFS41Program(
+		rootDirectory,
+		nfsv4.NewOpenedFilesPool(handleResolver.Call),
+		serverOwner,
+		serverScope,
+		&nfsv4_xdr.ChannelAttrs4{
+			CaHeaderpadsize:         0,
+			CaMaxrequestsize:        1 * 1024 * 1024,
+			CaMaxresponsesize:       2 * 1024 * 1024,
+			CaMaxresponsesizeCached: 64 * 1024,
+			CaMaxoperations:         100,
+			CaMaxrequests:           100,
+		},
+		randomNumberGenerator,
+		rebootVerifier,
+		clock,
+		/* enforcedLeaseTime = */ 2*time.Minute,
+		/* announcedLeaseTime = */ time.Minute,
+		path.UNIXFormat,
+		[]nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}},
+	)
+
+	clock.EXPECT().Now().Return(time.Unix(1000, 0)).Times(2)
+	exchangeIDAndCreateSessionForTesting(
+		ctx,
+		t,
+		serverOwner,
+		serverScope,
+		randomNumberGenerator,
+		program,
+		/* sessionID = */ [...]byte{
+			0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+			0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
+		},
+	)
+
+	t.Run("Success", func(t *testing.T) {
+		// The server is responsible for maintaining
+		// modification times. Writes should thus request that
+		// the file's modification time is updated.
+		leaf := mock.NewMockVirtualLeaf(ctrl)
+		handleResolverExpectCall(t, handleResolver, []byte{4, 5, 6}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
+		clock.EXPECT().Now().Return(time.Unix(1001, 0)).Times(2)
+		gomock.InOrder(
+			leaf.EXPECT().VirtualOpenSelf(gomock.Any(), virtual.ShareMaskWrite, &virtual.OpenExistingOptions{}, virtual.AttributesMask(0), gomock.Any()),
+			leaf.EXPECT().VirtualWrite(gomock.Any(), []byte("Hello"), uint64(1000), true).Return(5, virtual.StatusOK),
+			leaf.EXPECT().VirtualClose(virtual.ShareMaskWrite),
+		)
+
+		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+			Tag:          "write",
+			Minorversion: 1,
+			Argarray: []nfsv4_xdr.NfsArgop4{
+				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
+					Opsequence: nfsv4_xdr.Sequence4args{
+						SaSessionid: [...]byte{
+							0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+							0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
+						},
+						SaSequenceid:    1,
+						SaSlotid:        0,
+						SaHighestSlotid: 0,
+					},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4args{
+						Object: nfsv4_xdr.NfsFh4{4, 5, 6},
+					},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_WRITE{
+					Opwrite: nfsv4_xdr.Write4args{
+						Offset: 1000,
+						Stable: nfsv4_xdr.UNSTABLE4,
+						Data:   []byte("Hello"),
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, &nfsv4_xdr.Compound4res{
+			Tag: "write",
+			Resarray: []nfsv4_xdr.NfsResop4{
+				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
+					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
+						SrResok4: nfsv4_xdr.Sequence4resok{
+							SrSessionid: [...]byte{
+								0x07, 0xcc, 0xb4, 0x52, 0x2d, 0x64, 0xa1, 0xf0,
+								0x9f, 0xaa, 0x61, 0x6b, 0x7a, 0x63, 0xf7, 0xaa,
+							},
+							SrSequenceid:          1,
+							SrSlotid:              0,
+							SrHighestSlotid:       99,
+							SrTargetHighestSlotid: 99,
+							SrStatusFlags:         0,
+						},
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4res{
+						Status: nfsv4_xdr.NFS4_OK,
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_WRITE{
+					Opwrite: &nfsv4_xdr.Write4res_NFS4_OK{
+						Resok4: nfsv4_xdr.Write4resok{
+							Count:     5,
+							Committed: nfsv4_xdr.FILE_SYNC4,
+							Writeverf: rebootVerifier,
+						},
+					},
+				},
+			},
+			Status: nfsv4_xdr.NFS4_OK,
+		}, res)
+	})
+}

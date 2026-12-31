@@ -51,7 +51,15 @@ type Leaf interface {
 	VirtualOpenSelf(ctx context.Context, shareAccess ShareMask, options *OpenExistingOptions, requested AttributesMask, attributes *Attributes) Status
 	VirtualRead(ctx context.Context, buf []byte, offset uint64) (n int, eof bool, s Status)
 	VirtualClose(shareAccess ShareMask)
-	VirtualWrite(ctx context.Context, buf []byte, offset uint64) (int, Status)
+	// VirtualWrite writes data into the file.
+	//
+	// If updateLastDataModificationTime is set, the file's
+	// modification time is set to the current time as part of the
+	// write. Callers should leave it unset if modification times
+	// are maintained by the kernel, and provided through
+	// VirtualSetAttributes(). As writes may be processed after the
+	// kernel has provided its time, they should not replace it.
+	VirtualWrite(ctx context.Context, buf []byte, offset uint64, updateLastDataModificationTime bool) (int, Status)
 }
 
 // StatelessLeafLinkCount is the value that should be assigned to

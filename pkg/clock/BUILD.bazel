@@ -3,6 +3,10 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "clock",
     srcs = [
+        "coarse_realtime_clock_linux_32bit.go",
+        "coarse_realtime_clock_linux_64bit.go",
+        "file_timestamp_clock_linux.go",
+        "file_timestamp_clock_other.go",
         "http_suspender.go",
         "joined_suspendable.go",
         "suspendable.go",
@@ -16,12 +20,72 @@ go_library(
         "@com_github_buildbarn_bb_storage//pkg/util",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
-    ],
+    ] + select({
+        "@rules_go//go/platform:android_386": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:android_amd64": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:android_arm": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:android_arm64": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:linux_386": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:linux_amd64": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:linux_arm": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:linux_arm64": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:linux_mips": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:linux_mips64": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:linux_mips64le": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:linux_mipsle": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:linux_ppc64": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:linux_ppc64le": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:linux_riscv64": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:linux_s390x": [
+            "@org_golang_x_sys//unix",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 go_test(
     name = "clock_test",
-    srcs = ["suspendable_clock_test.go"],
+    srcs = [
+        "suspendable_clock_test.go",
+    ] + select({
+        "@rules_go//go/platform:android": [
+            "file_timestamp_clock_linux_test.go",
+        ],
+        "@rules_go//go/platform:linux": [
+            "file_timestamp_clock_linux_test.go",
+        ],
+        "//conditions:default": [],
+    }),
     deps = [
         ":clock",
         "//internal/mock",

@@ -98,6 +98,7 @@ func createWinFSPWithAttributesForTest(t *testing.T, terminationGroup program.Gr
 					sectorSizeBytes,
 				),
 				util.DefaultErrorLogger,
+				clock.SystemClock,
 				defaultAttributesSetter,
 				virtual.NoNamedAttributesFactory,
 			),

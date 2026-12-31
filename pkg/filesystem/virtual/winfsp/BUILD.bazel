@@ -6,6 +6,7 @@ go_library(
     name = "winfsp",
     srcs = [
         "file_system.go",
+        "filetime.go",
         "opened_files_pool.go",
     ],
     importpath = "github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual/winfsp",
@@ -18,7 +19,6 @@ go_library(
             "@com_github_buildbarn_bb_storage//pkg/filesystem/windowsext",
             "@com_github_buildbarn_bb_storage//pkg/util",
             "@com_github_winfsp_go_winfsp//:go-winfsp",
-            "@com_github_winfsp_go_winfsp//filetime",
             "@org_golang_x_sys//windows",
         ],
         "//conditions:default": [],
@@ -88,4 +88,11 @@ go_test(
         ],
         "//conditions:default": [],
     }),
+)
+
+go_test(
+    name = "filetime_test",
+    srcs = ["filetime_test.go"],
+    embed = [":winfsp"],
+    deps = ["@com_github_stretchr_testify//require"],
 )

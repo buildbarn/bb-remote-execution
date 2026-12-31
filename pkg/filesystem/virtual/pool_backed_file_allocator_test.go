@@ -5,6 +5,7 @@ import (
 	"io"
 	"syscall"
 	"testing"
+	"time"
 
 	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"github.com/buildbarn/bb-remote-execution/internal/mock"
@@ -13,6 +14,7 @@ import (
 	"github.com/buildbarn/bb-remote-execution/pkg/proto/bazeloutputservice"
 	bazeloutputservicerev2 "github.com/buildbarn/bb-remote-execution/pkg/proto/bazeloutputservice/rev2"
 	"github.com/buildbarn/bb-remote-execution/pkg/proto/outputpathpersistency"
+	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/digest"
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
@@ -37,12 +39,12 @@ func TestPoolBackedFileAllocatorGetBazelOutputServiceStat(t *testing.T) {
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	defaultAttributesSetter.EXPECT().Call(gomock.Any(), gomock.Any()).AnyTimes()
 
-	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
+	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, clock.SystemClock, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
 		NewFile(pool.ZeroHoleSource, false, 0, virtual.ShareMaskRead|virtual.ShareMaskWrite)
 	require.NoError(t, err)
 
 	underlyingFile.EXPECT().WriteAt([]byte("Hello"), int64(0)).Return(5, nil)
-	n, s := f.VirtualWrite(ctx, []byte("Hello"), 0)
+	n, s := f.VirtualWrite(ctx, []byte("Hello"), 0, false)
 	require.Equal(t, virtual.StatusOK, s)
 	require.Equal(t, 5, n)
 
@@ -113,7 +115,7 @@ func TestPoolBackedFileAllocatorGetBazelOutputServiceStat(t *testing.T) {
 	// should recompute the digest.
 	require.Equal(t, virtual.StatusOK, f.VirtualOpenSelf(ctx, virtual.ShareMaskWrite, &virtual.OpenExistingOptions{}, 0, &virtual.Attributes{}))
 	underlyingFile.EXPECT().WriteAt([]byte(" world"), int64(5)).Return(6, nil)
-	n, s = f.VirtualWrite(ctx, []byte(" world"), 5)
+	n, s = f.VirtualWrite(ctx, []byte(" world"), 5, false)
 	require.Equal(t, virtual.StatusOK, s)
 	require.Equal(t, 6, n)
 	f.VirtualClose(virtual.ShareMaskWrite)
@@ -211,7 +213,7 @@ func TestPoolBackedFileAllocatorVirtualSeek(t *testing.T) {
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	defaultAttributesSetter.EXPECT().Call(gomock.Any(), gomock.Any()).AnyTimes()
 
-	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
+	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, clock.SystemClock, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
 		NewFile(pool.ZeroHoleSource, false, 0, virtual.ShareMaskRead|virtual.ShareMaskWrite)
 	require.NoError(t, err)
 
@@ -281,7 +283,7 @@ func TestPoolBackedFileAllocatorVirtualOpenSelfStaleAfterUnlink(t *testing.T) {
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 
-	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
+	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, clock.SystemClock, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
 		NewFile(pool.ZeroHoleSource, false, 0, virtual.ShareMaskWrite)
 	require.NoError(t, err)
 
@@ -308,7 +310,7 @@ func TestPoolBackedFileAllocatorVirtualOpenSelfStaleAfterClose(t *testing.T) {
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 
-	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
+	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, clock.SystemClock, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
 		NewFile(pool.ZeroHoleSource, false, 0, virtual.ShareMaskWrite)
 	require.NoError(t, err)
 
@@ -331,7 +333,7 @@ func TestPoolBackedFileAllocatorVirtualRead(t *testing.T) {
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 
-	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
+	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, clock.SystemClock, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
 		NewFile(pool.ZeroHoleSource, false, 0, virtual.ShareMaskRead|virtual.ShareMaskWrite)
 	require.NoError(t, err)
 
@@ -354,7 +356,7 @@ func TestPoolBackedFileAllocatorVirtualRead(t *testing.T) {
 
 	// Let the remainder of the tests assume a non-empty file.
 	underlyingFile.EXPECT().WriteAt([]byte("Hello"), int64(0)).Return(5, nil)
-	n, s := f.VirtualWrite(ctx, []byte("Hello"), 0)
+	n, s := f.VirtualWrite(ctx, []byte("Hello"), 0, false)
 	require.Equal(t, virtual.StatusOK, s)
 	require.Equal(t, 5, n)
 
@@ -413,7 +415,7 @@ func TestPoolBackedFileAllocatorFUSETruncateFailure(t *testing.T) {
 
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 
-	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
+	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, clock.SystemClock, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
 		NewFile(pool.ZeroHoleSource, false, 0, virtual.ShareMaskWrite)
 	require.NoError(t, err)
 
@@ -444,10 +446,10 @@ func TestPoolBackedFileAllocatorVirtualWriteFailure(t *testing.T) {
 
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 
-	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
+	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, clock.SystemClock, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
 		NewFile(pool.ZeroHoleSource, false, 0, virtual.ShareMaskWrite)
 	require.NoError(t, err)
-	_, s := f.VirtualWrite(ctx, p[:], 42)
+	_, s := f.VirtualWrite(ctx, p[:], 42, false)
 	require.Equal(t, virtual.StatusErrIO, s)
 	f.VirtualClose(virtual.ShareMaskWrite)
 	f.Unlink()
@@ -464,13 +466,13 @@ func TestPoolBackedFileAllocatorUploadFile(t *testing.T) {
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	defaultAttributesSetter.EXPECT().Call(gomock.Any(), gomock.Any()).AnyTimes()
 
-	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
+	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, clock.SystemClock, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
 		NewFile(pool.ZeroHoleSource, false, 0, virtual.ShareMaskWrite)
 	require.NoError(t, err)
 
 	// Initialize the file with the contents "Hello".
 	underlyingFile.EXPECT().WriteAt([]byte("Hello"), int64(0)).Return(5, nil)
-	n, s := f.VirtualWrite(ctx, []byte("Hello"), 0)
+	n, s := f.VirtualWrite(ctx, []byte("Hello"), 0, false)
 	require.Equal(t, virtual.StatusOK, s)
 	require.Equal(t, 5, n)
 
@@ -561,7 +563,7 @@ func TestPoolBackedFileAllocatorUploadFile(t *testing.T) {
 
 				a4 := make(chan struct{})
 				go func() {
-					n, s := f.VirtualWrite(ctx, []byte("Foo"), 120)
+					n, s := f.VirtualWrite(ctx, []byte("Foo"), 120, false)
 					require.Equal(t, virtual.StatusOK, s)
 					require.Equal(t, 3, n)
 					close(a4)
@@ -629,6 +631,145 @@ func TestPoolBackedFileAllocatorUploadFile(t *testing.T) {
 	})
 }
 
+func TestPoolBackedFileAllocatorLastDataModificationTime(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	filePool := mock.NewMockFilePool(ctrl)
+	underlyingFile := mock.NewMockFileReadWriter(ctrl)
+	filePool.EXPECT().NewFile(pool.ZeroHoleSource, uint64(0)).Return(underlyingFile, nil)
+	errorLogger := mock.NewMockErrorLogger(ctrl)
+	clock := mock.NewMockClock(ctrl)
+	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
+	defaultAttributesSetter.EXPECT().Call(gomock.Any(), gomock.Any()).
+		Do(func(requested virtual.AttributesMask, attributes *virtual.Attributes) {
+			attributes.SetLastDataModificationTime(time.Unix(946684800, 0))
+		}).
+		AnyTimes()
+
+	// Newly created files should report the time at which they
+	// were created, as opposed to the one provided by the default
+	// attributes setter.
+	clock.EXPECT().Now().Return(time.Unix(1000, 0))
+	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, clock, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
+		NewFile(pool.ZeroHoleSource, false, 0, virtual.ShareMaskWrite)
+	require.NoError(t, err)
+
+	getAttributes := func() *virtual.Attributes {
+		var attributes virtual.Attributes
+		f.VirtualGetAttributes(ctx, virtual.AttributesMaskChangeID|virtual.AttributesMaskLastDataModificationTime, &attributes)
+		return &attributes
+	}
+	requireLastDataModificationTime := func(expected time.Time, attributes *virtual.Attributes) {
+		lastDataModificationTime, ok := attributes.GetLastDataModificationTime()
+		require.True(t, ok)
+		require.Equal(t, expected, lastDataModificationTime)
+	}
+	requireLastDataModificationTime(time.Unix(1000, 0), getAttributes())
+
+	t.Run("WriteAndTruncate", func(t *testing.T) {
+		// Unless requested, writes and truncations should not
+		// alter the modification time. With the FUSE writeback cache
+		// enabled, the kernel updates the modification time
+		// explicitly. Writes of dirty pages may be sent after
+		// that, and should not cause the time to be replaced
+		// by a later one.
+		underlyingFile.EXPECT().WriteAt([]byte("Hello"), int64(0)).Return(5, nil)
+		n, s := f.VirtualWrite(ctx, []byte("Hello"), 0, false)
+		require.Equal(t, virtual.StatusOK, s)
+		require.Equal(t, 5, n)
+
+		underlyingFile.EXPECT().Truncate(int64(3))
+		require.Equal(t, virtual.StatusOK, f.VirtualSetAttributes(
+			ctx,
+			(&virtual.Attributes{}).SetSizeBytes(3),
+			0,
+			&virtual.Attributes{},
+		))
+
+		requireLastDataModificationTime(time.Unix(1000, 0), getAttributes())
+	})
+
+	t.Run("WriteWithUpdate", func(t *testing.T) {
+		// If requested, writes should set the modification time
+		// to the current time.
+		clock.EXPECT().Now().Return(time.Unix(1001, 0))
+		underlyingFile.EXPECT().WriteAt([]byte("Hello"), int64(0)).Return(5, nil)
+		n, s := f.VirtualWrite(ctx, []byte("Hello"), 0, true)
+		require.Equal(t, virtual.StatusOK, s)
+		require.Equal(t, 5, n)
+
+		requireLastDataModificationTime(time.Unix(1001, 0), getAttributes())
+
+		// Writes that fail without storing any data should
+		// leave the modification time unaltered.
+		underlyingFile.EXPECT().WriteAt([]byte("Hello"), int64(0)).Return(0, status.Error(codes.Unavailable, "Storage backends offline"))
+		errorLogger.EXPECT().Log(testutil.EqStatus(t, status.Error(codes.Unavailable, "Failed to write to file at offset 0: Storage backends offline")))
+		_, s = f.VirtualWrite(ctx, []byte("Hello"), 0, true)
+		require.Equal(t, virtual.StatusErrIO, s)
+
+		requireLastDataModificationTime(time.Unix(1001, 0), getAttributes())
+	})
+
+	t.Run("ExplicitTime", func(t *testing.T) {
+		// Explicitly setting the modification time should
+		// cause it to be stored, and cause the change ID to be
+		// incremented. Times before 1970 should be retained.
+		changeIDBefore := getAttributes().GetChangeID()
+		var attributes virtual.Attributes
+		require.Equal(t, virtual.StatusOK, f.VirtualSetAttributes(
+			ctx,
+			(&virtual.Attributes{}).SetLastDataModificationTime(time.Unix(-1, 500)),
+			virtual.AttributesMaskChangeID|virtual.AttributesMaskLastDataModificationTime,
+			&attributes,
+		))
+		requireLastDataModificationTime(time.Unix(-1, 500), &attributes)
+		require.Equal(t, changeIDBefore+1, attributes.GetChangeID())
+
+		requireLastDataModificationTime(time.Unix(-1, 500), getAttributes())
+	})
+
+	t.Run("CurrentTime", func(t *testing.T) {
+		// The zero time indicates that the current time should
+		// be used, as is done by utimensat() with UTIME_NOW.
+		clock.EXPECT().Now().Return(time.Unix(1002, 0))
+		require.Equal(t, virtual.StatusOK, f.VirtualSetAttributes(
+			ctx,
+			(&virtual.Attributes{}).SetLastDataModificationTime(time.Time{}),
+			0,
+			&virtual.Attributes{},
+		))
+
+		requireLastDataModificationTime(time.Unix(1002, 0), getAttributes())
+	})
+
+	t.Run("OpenTruncate", func(t *testing.T) {
+		// Opening the file should only set the modification
+		// time to the current time if it is truncated.
+		var attributes virtual.Attributes
+		require.Equal(t, virtual.StatusOK, f.VirtualOpenSelf(
+			ctx,
+			virtual.ShareMaskWrite,
+			&virtual.OpenExistingOptions{},
+			virtual.AttributesMaskLastDataModificationTime,
+			&attributes,
+		))
+		requireLastDataModificationTime(time.Unix(1002, 0), &attributes)
+		f.VirtualClose(virtual.ShareMaskWrite)
+
+		clock.EXPECT().Now().Return(time.Unix(1003, 0))
+		underlyingFile.EXPECT().Truncate(int64(0))
+		require.Equal(t, virtual.StatusOK, f.VirtualOpenSelf(
+			ctx,
+			virtual.ShareMaskWrite,
+			&virtual.OpenExistingOptions{Truncate: true},
+			virtual.AttributesMaskLastDataModificationTime,
+			&attributes,
+		))
+		requireLastDataModificationTime(time.Unix(1003, 0), &attributes)
+		f.VirtualClose(virtual.ShareMaskWrite)
+	})
+}
+
 func TestPoolBackedFileAllocatorVirtualClose(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(context.Background(), t)
 
@@ -640,7 +781,7 @@ func TestPoolBackedFileAllocatorVirtualClose(t *testing.T) {
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	defaultAttributesSetter.EXPECT().Call(gomock.Any(), gomock.Any()).AnyTimes()
 
-	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
+	f, err := virtual.NewPoolBackedFileAllocator(filePool, errorLogger, clock.SystemClock, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory).
 		NewFile(pool.ZeroHoleSource, false, 0, virtual.ShareMaskWrite)
 	require.NoError(t, err)
 

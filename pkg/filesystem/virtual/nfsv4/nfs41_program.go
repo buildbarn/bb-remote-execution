@@ -2715,7 +2715,7 @@ func (s *sequenceState) opSetAttr(ctx context.Context, args *nfsv4.Setattr4args)
 	}
 
 	var attributes virtual.Attributes
-	if st := fattr4ToAttributes(&args.ObjAttributes, &attributes); st != nfsv4.NFS4_OK {
+	if st := setattrToAttributes(&args.ObjAttributes, &attributes); st != nfsv4.NFS4_OK {
 		return nfsv4.Setattr4res{Status: st}
 	}
 	if vs := currentNode.VirtualSetAttributes(ctx, &attributes, 0, &virtual.Attributes{}); vs != virtual.StatusOK {
@@ -2767,7 +2767,14 @@ func (s *sequenceState) opWrite(ctx context.Context, args *nfsv4.Write4args) nfs
 	}
 	defer cleanup()
 
-	n, vs := currentLeaf.VirtualWrite(ctx, args.Data, args.Offset)
+	// On NFSv4 mounts the server is responsible for maintaining
+	// modification times.
+	n, vs := currentLeaf.VirtualWrite(
+		ctx,
+		args.Data,
+		args.Offset,
+		/* updateLastDataModificationTime = */ true,
+	)
 	if vs != virtual.StatusOK {
 		return &nfsv4.Write4res_default{Status: toNFSv4Status(vs)}
 	}

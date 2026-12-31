@@ -1870,6 +1870,68 @@ func TestNFS40ProgramCompound_OP_GETATTR(t *testing.T) {
 		}, res)
 	})
 
+	t.Run("ModificationTimeBefore1970", func(t *testing.T) {
+		// Times before 1970 have negative seconds, but
+		// nanoseconds that should remain non-negative.
+		leaf := mock.NewMockVirtualLeaf(ctrl)
+		handleResolverExpectCall(t, handleResolver, []byte{0x4b, 0x17, 0xe0, 0x95, 0x2f, 0x36, 0xa1, 0x0c}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
+		leaf.EXPECT().VirtualGetAttributes(
+			ctx,
+			virtual.AttributesMaskLastDataModificationTime,
+			gomock.Any(),
+		).Do(func(ctx context.Context, requested virtual.AttributesMask, attributes *virtual.Attributes) {
+			attributes.SetLastDataModificationTime(time.Unix(-2, 300))
+		})
+
+		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+			Tag: "stat",
+			Argarray: []nfsv4_xdr.NfsArgop4{
+				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4args{
+						Object: nfsv4_xdr.NfsFh4{0x4b, 0x17, 0xe0, 0x95, 0x2f, 0x36, 0xa1, 0x0c},
+					},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_GETATTR{
+					Opgetattr: nfsv4_xdr.Getattr4args{
+						AttrRequest: nfsv4_xdr.Bitmap4{
+							0,
+							1 << (nfsv4_xdr.FATTR4_TIME_MODIFY - 32),
+						},
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, &nfsv4_xdr.Compound4res{
+			Tag: "stat",
+			Resarray: []nfsv4_xdr.NfsResop4{
+				&nfsv4_xdr.NfsResop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4res{
+						Status: nfsv4_xdr.NFS4_OK,
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_GETATTR{
+					Opgetattr: &nfsv4_xdr.Getattr4res_NFS4_OK{
+						Resok4: nfsv4_xdr.Getattr4resok{
+							ObjAttributes: nfsv4_xdr.Fattr4{
+								Attrmask: nfsv4_xdr.Bitmap4{
+									0,
+									1 << (nfsv4_xdr.FATTR4_TIME_MODIFY - 32),
+								},
+								AttrVals: nfsv4_xdr.Attrlist4{
+									// FATTR4_TIME_MODIFY == 1969-12-31T23:59:58.0000003Z.
+									0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe,
+									0x00, 0x00, 0x01, 0x2c,
+								},
+							},
+						},
+					},
+				},
+			},
+			Status: nfsv4_xdr.NFS4_OK,
+		}, res)
+	})
+
 	t.Run("NamedAttributeDirectory", func(t *testing.T) {
 		// Even though a named attribute directory reports file
 		// type filesystem.FileTypeDirectory, at the NFSv4
@@ -6887,10 +6949,16 @@ func TestNFS40ProgramCompound_OP_SETATTR(t *testing.T) {
 	}, res)
 
 	t.Run("RegularStateID", func(t *testing.T) {
+		// The server is responsible for maintaining
+		// modification times. Truncating a file should thus
+		// cause its modification time to be set to the
+		// server's current time.
 		clock.EXPECT().Now().Return(time.Unix(1010, 0))
 		leaf.EXPECT().VirtualSetAttributes(
 			ctx,
-			(&virtual.Attributes{}).SetSizeBytes(8192),
+			(&virtual.Attributes{}).
+				SetLastDataModificationTime(time.Time{}).
+				SetSizeBytes(8192),
 			virtual.AttributesMask(0),
 			gomock.Any(),
 		)
@@ -6941,6 +7009,82 @@ func TestNFS40ProgramCompound_OP_SETATTR(t *testing.T) {
 						Status: nfsv4_xdr.NFS4_OK,
 						Attrsset: nfsv4_xdr.Bitmap4{
 							1 << nfsv4_xdr.FATTR4_SIZE,
+						},
+					},
+				},
+			},
+			Status: nfsv4_xdr.NFS4_OK,
+		}, res)
+	})
+
+	t.Run("TruncateWithExplicitTime", func(t *testing.T) {
+		// If the client provides a modification time
+		// explicitly, it should be used instead of the
+		// server's current time.
+		clock.EXPECT().Now().Return(time.Unix(1012, 0))
+		leaf.EXPECT().VirtualSetAttributes(
+			ctx,
+			(&virtual.Attributes{}).
+				SetLastDataModificationTime(time.Unix(1320937200, 7)).
+				SetSizeBytes(8192),
+			virtual.AttributesMask(0),
+			gomock.Any(),
+		)
+		clock.EXPECT().Now().Return(time.Unix(1013, 0))
+
+		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+			Tag: "truncate",
+			Argarray: []nfsv4_xdr.NfsArgop4{
+				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4args{
+						Object: nfsv4_xdr.NfsFh4{0x4e, 0xd7, 0x49, 0x8a, 0x14, 0xa0, 0xf7, 0x33},
+					},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_SETATTR{
+					Opsetattr: nfsv4_xdr.Setattr4args{
+						Stateid: nfsv4_xdr.Stateid4{
+							Seqid: 3,
+							Other: [...]byte{
+								0x04, 0xe2, 0x2c, 0x0b,
+								0xc3, 0xad, 0x03, 0x35,
+								0x15, 0x81, 0x06, 0xf7,
+							},
+						},
+						ObjAttributes: nfsv4_xdr.Fattr4{
+							Attrmask: nfsv4_xdr.Bitmap4{
+								1 << nfsv4_xdr.FATTR4_SIZE,
+								1 << (nfsv4_xdr.FATTR4_TIME_MODIFY_SET - 32),
+							},
+							AttrVals: nfsv4_xdr.Attrlist4{
+								// FATTR4_SIZE == 8192.
+								0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00,
+								// FATTR4_TIME_MODIFY_SET == SET_TO_CLIENT_TIME4.
+								0x00, 0x00, 0x00, 0x01,
+								// Seconds == 1320937200.
+								0x00, 0x00, 0x00, 0x00, 0x4e, 0xbb, 0xe6, 0xf0,
+								// Nanoseconds == 7.
+								0x00, 0x00, 0x00, 0x07,
+							},
+						},
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, &nfsv4_xdr.Compound4res{
+			Tag: "truncate",
+			Resarray: []nfsv4_xdr.NfsResop4{
+				&nfsv4_xdr.NfsResop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4res{
+						Status: nfsv4_xdr.NFS4_OK,
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_SETATTR{
+					Opsetattr: nfsv4_xdr.Setattr4res{
+						Status: nfsv4_xdr.NFS4_OK,
+						Attrsset: nfsv4_xdr.Bitmap4{
+							1 << nfsv4_xdr.FATTR4_SIZE,
+							1 << (nfsv4_xdr.FATTR4_TIME_MODIFY_SET - 32),
 						},
 					},
 				},
@@ -7611,4 +7755,116 @@ func TestNFS40ProgramCompound_OP_VERIFY(t *testing.T) {
 	})
 }
 
-// TODO: WRITE
+func TestNFS40ProgramCompound_OP_WRITE(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
+	rootDirectory.EXPECT().VirtualGetAttributes(gomock.Any(), virtual.AttributesMaskFileHandle, gomock.Any()).
+		Do(func(ctx context.Context, requested virtual.AttributesMask, attributes *virtual.Attributes) {
+			attributes.SetFileHandle([]byte{0x9f, 0x2a, 0x61, 0x0e, 0x5c, 0x4b, 0x18, 0xd3})
+		})
+	handleResolver := mock.NewMockHandleResolver(ctrl)
+	randomNumberGenerator := mock.NewMockSingleThreadedGenerator(ctrl)
+	rebootVerifier := nfsv4_xdr.Verifier4{0x0c, 0x71, 0xe4, 0x3b, 0xa8, 0x26, 0x95, 0x5f}
+	stateIDOtherPrefix := [...]byte{0x3d, 0x8e, 0x12, 0x74}
+	clock := mock.NewMockClock(ctrl)
+	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+
+	t.Run("WriteFailure", func(t *testing.T) {
+		// Failures to write should be propagated.
+		leaf := mock.NewMockVirtualLeaf(ctrl)
+		handleResolverExpectCall(t, handleResolver, []byte{4, 5, 6}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
+		gomock.InOrder(
+			leaf.EXPECT().VirtualOpenSelf(ctx, virtual.ShareMaskWrite, &virtual.OpenExistingOptions{}, virtual.AttributesMask(0), gomock.Any()),
+			leaf.EXPECT().VirtualWrite(ctx, []byte("Hello"), uint64(1000), true).Return(0, virtual.StatusErrIO),
+			leaf.EXPECT().VirtualClose(virtual.ShareMaskWrite),
+		)
+
+		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+			Tag: "write",
+			Argarray: []nfsv4_xdr.NfsArgop4{
+				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4args{
+						Object: nfsv4_xdr.NfsFh4{4, 5, 6},
+					},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_WRITE{
+					Opwrite: nfsv4_xdr.Write4args{
+						Offset: 1000,
+						Stable: nfsv4_xdr.UNSTABLE4,
+						Data:   []byte("Hello"),
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, &nfsv4_xdr.Compound4res{
+			Tag: "write",
+			Resarray: []nfsv4_xdr.NfsResop4{
+				&nfsv4_xdr.NfsResop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4res{
+						Status: nfsv4_xdr.NFS4_OK,
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_WRITE{
+					Opwrite: &nfsv4_xdr.Write4res_default{
+						Status: nfsv4_xdr.NFS4ERR_IO,
+					},
+				},
+			},
+			Status: nfsv4_xdr.NFS4ERR_IO,
+		}, res)
+	})
+
+	t.Run("Success", func(t *testing.T) {
+		// The server is responsible for maintaining
+		// modification times. Writes should thus request that
+		// the file's modification time is updated.
+		leaf := mock.NewMockVirtualLeaf(ctrl)
+		handleResolverExpectCall(t, handleResolver, []byte{4, 5, 6}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
+		gomock.InOrder(
+			leaf.EXPECT().VirtualOpenSelf(ctx, virtual.ShareMaskWrite, &virtual.OpenExistingOptions{}, virtual.AttributesMask(0), gomock.Any()),
+			leaf.EXPECT().VirtualWrite(ctx, []byte("Hello"), uint64(1000), true).Return(5, virtual.StatusOK),
+			leaf.EXPECT().VirtualClose(virtual.ShareMaskWrite),
+		)
+
+		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+			Tag: "write",
+			Argarray: []nfsv4_xdr.NfsArgop4{
+				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4args{
+						Object: nfsv4_xdr.NfsFh4{4, 5, 6},
+					},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_WRITE{
+					Opwrite: nfsv4_xdr.Write4args{
+						Offset: 1000,
+						Stable: nfsv4_xdr.UNSTABLE4,
+						Data:   []byte("Hello"),
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, &nfsv4_xdr.Compound4res{
+			Tag: "write",
+			Resarray: []nfsv4_xdr.NfsResop4{
+				&nfsv4_xdr.NfsResop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4res{
+						Status: nfsv4_xdr.NFS4_OK,
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_WRITE{
+					Opwrite: &nfsv4_xdr.Write4res_NFS4_OK{
+						Resok4: nfsv4_xdr.Write4resok{
+							Count:     5,
+							Committed: nfsv4_xdr.FILE_SYNC4,
+							Writeverf: rebootVerifier,
+						},
+					},
+				},
+			},
+			Status: nfsv4_xdr.NFS4_OK,
+		}, res)
+	})
+}

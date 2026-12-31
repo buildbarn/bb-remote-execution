@@ -11,6 +11,7 @@ import (
 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/pool"
 	"github.com/buildbarn/bb-remote-execution/pkg/proto/bazeloutputservice"
 	bazeloutputservicerev2 "github.com/buildbarn/bb-remote-execution/pkg/proto/bazeloutputservice/rev2"
+	"github.com/buildbarn/bb-storage/pkg/clock"
 	"github.com/buildbarn/bb-storage/pkg/digest"
 	"github.com/buildbarn/bb-storage/pkg/filesystem"
 	"github.com/buildbarn/bb-storage/pkg/util"
@@ -46,6 +47,7 @@ var (
 type poolBackedFileAllocator struct {
 	pool                    pool.FilePool
 	errorLogger             util.ErrorLogger
+	clock                   clock.Clock
 	defaultAttributesSetter DefaultAttributesSetter
 	namedAttributesFactory  NamedAttributesFactory
 }
@@ -59,7 +61,19 @@ type poolBackedFileAllocator struct {
 // file descriptor count reach zero), Close() is called on the
 // underlying backing file descriptor. This may be used to request
 // deletion from underlying storage.
-func NewPoolBackedFileAllocator(pool pool.FilePool, errorLogger util.ErrorLogger, defaultAttributesSetter DefaultAttributesSetter, namedAttributesFactory NamedAttributesFactory) FileAllocator {
+//
+// Files are given the clock's current time as their modification time
+// upon creation. The same happens when the file is opened with
+// truncation, and when VirtualWrite() is called with
+// updateLastDataModificationTime set. Otherwise, the modification time
+// only changes when set explicitly through VirtualSetAttributes(). This
+// permits the FUSE front end to let the kernel manage modification
+// times when the writeback cache is enabled, while the NFSv4 front end
+// requests that writes update them. When the kernel manages them, the
+// clock should not be ahead of the kernel's (e.g., FileTimestampClock
+// in pkg/clock), as files could otherwise appear to be newer than files
+// written by the kernel afterwards.
+func NewPoolBackedFileAllocator(pool pool.FilePool, errorLogger util.ErrorLogger, clock clock.Clock, defaultAttributesSetter DefaultAttributesSetter, namedAttributesFactory NamedAttributesFactory) FileAllocator {
 	poolBackedFileAllocatorPrometheusMetrics.Do(func() {
 		prometheus.MustRegister(poolBackedFileAllocatorWritableFileUploadDelaySeconds)
 		prometheus.MustRegister(poolBackedFileAllocatorWritableFileUploadDelayTimeouts)
@@ -68,6 +82,7 @@ func NewPoolBackedFileAllocator(pool pool.FilePool, errorLogger util.ErrorLogger
 	return &poolBackedFileAllocator{
 		pool:                    pool,
 		errorLogger:             errorLogger,
+		clock:                   clock,
 		defaultAttributesSetter: defaultAttributesSetter,
 		namedAttributesFactory:  namedAttributesFactory,
 	}
@@ -82,11 +97,12 @@ func (fa *poolBackedFileAllocator) NewFile(holeSource pool.HoleSource, isExecuta
 		NamedAttributes: fa.namedAttributesFactory.NewNamedAttributes(),
 		allocator:       fa,
 
-		file:           file,
-		isExecutable:   isExecutable,
-		size:           size,
-		referenceCount: 1,
-		cachedDigest:   digest.BadDigest,
+		file:                     file,
+		isExecutable:             isExecutable,
+		size:                     size,
+		referenceCount:           1,
+		cachedDigest:             digest.BadDigest,
+		lastDataModificationTime: fa.clock.Now(),
 	}
 	f.acquireShareAccessLocked(shareAccess)
 	return f, nil
@@ -107,6 +123,7 @@ type fileBackedFile struct {
 	unfreezeWakeup           chan struct{}
 	cachedDigest             digest.Digest
 	changeID                 uint64
+	lastDataModificationTime time.Time
 }
 
 // lockMutatingData picks up the exclusive lock of the file and waits
@@ -332,13 +349,14 @@ func (f *fileBackedFile) virtualGetAttributesLocked(attributes *Attributes) {
 	}
 	attributes.SetPermissions(permissions)
 	attributes.SetSizeBytes(f.size)
+	attributes.SetLastDataModificationTime(f.lastDataModificationTime)
 }
 
 func (f *fileBackedFile) VirtualGetAttributes(ctx context.Context, requested AttributesMask, attributes *Attributes) {
 	// Only pick up the file's lock when the caller requests
 	// attributes that require locking.
 	f.virtualGetAttributesUnlocked(requested, attributes)
-	if requested&(AttributesMaskChangeID|AttributesMaskPermissions|AttributesMaskSizeBytes) != 0 {
+	if requested&(AttributesMaskChangeID|AttributesMaskLastDataModificationTime|AttributesMaskPermissions|AttributesMaskSizeBytes) != 0 {
 		f.lock.RLock()
 		f.virtualGetAttributesLocked(attributes)
 		f.lock.RUnlock()
@@ -426,6 +444,7 @@ func (f *fileBackedFile) VirtualOpenSelf(ctx context.Context, shareAccess ShareM
 		if s := f.virtualTruncate(0); s != StatusOK {
 			return s
 		}
+		f.lastDataModificationTime = f.allocator.clock.Now()
 	}
 
 	f.acquireShareAccessLocked(shareAccess)
@@ -502,13 +521,22 @@ func (f *fileBackedFile) VirtualSetAttributes(ctx context.Context, in *Attribute
 		f.isExecutable = (permissions & PermissionsExecute) != 0
 		f.changeID++
 	}
+	if lastDataModificationTime, ok := in.GetLastDataModificationTime(); ok {
+		// A zero time indicates that the current time should
+		// be used (e.g., utimensat() with UTIME_NOW).
+		if lastDataModificationTime.IsZero() {
+			lastDataModificationTime = f.allocator.clock.Now()
+		}
+		f.lastDataModificationTime = lastDataModificationTime
+		f.changeID++
+	}
 
 	f.virtualGetAttributesUnlocked(requested, out)
 	f.virtualGetAttributesLocked(out)
 	return StatusOK
 }
 
-func (f *fileBackedFile) VirtualWrite(ctx context.Context, buf []byte, offset uint64) (int, Status) {
+func (f *fileBackedFile) VirtualWrite(ctx context.Context, buf []byte, offset uint64, updateLastDataModificationTime bool) (int, Status) {
 	f.lockMutatingData()
 	defer f.lock.Unlock()
 
@@ -517,6 +545,9 @@ func (f *fileBackedFile) VirtualWrite(ctx context.Context, buf []byte, offset ui
 		f.cachedDigest = digest.BadDigest
 		if end := offset + uint64(nWritten); f.size < end {
 			f.size = end
+		}
+		if updateLastDataModificationTime {
+			f.lastDataModificationTime = f.allocator.clock.Now()
 		}
 		f.changeID++
 	}

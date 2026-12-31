@@ -2167,7 +2167,7 @@ func (s *compoundState) opSetattr(ctx context.Context, args *nfsv4.Setattr4args)
 	}
 
 	var attributes virtual.Attributes
-	if st := fattr4ToAttributes(&args.ObjAttributes, &attributes); st != nfsv4.NFS4_OK {
+	if st := setattrToAttributes(&args.ObjAttributes, &attributes); st != nfsv4.NFS4_OK {
 		return nfsv4.Setattr4res{Status: st}
 	}
 	if vs := currentNode.VirtualSetAttributes(ctx, &attributes, 0, &virtual.Attributes{}); vs != virtual.StatusOK {
@@ -2284,7 +2284,14 @@ func (s *compoundState) opWrite(ctx context.Context, args *nfsv4.Write4args) nfs
 	}
 	defer cleanup()
 
-	n, vs := currentLeaf.VirtualWrite(ctx, args.Data, args.Offset)
+	// On NFSv4 mounts the server is responsible for maintaining
+	// modification times.
+	n, vs := currentLeaf.VirtualWrite(
+		ctx,
+		args.Data,
+		args.Offset,
+		/* updateLastDataModificationTime = */ true,
+	)
 	if vs != virtual.StatusOK {
 		return &nfsv4.Write4res_default{Status: toNFSv4Status(vs)}
 	}
@@ -3300,6 +3307,23 @@ func (r *readdirReporter) ReportEntry(nextCookie uint64, name path.Component, ch
 	return true
 }
 
+// setattrToAttributes converts the attributes provided to SETATTR to
+// the format used by VirtualSetAttributes(). On NFSv4 mounts the
+// server is responsible for maintaining modification times, meaning
+// that setting the size of a file needs to update its modification
+// time, unless the client sets one explicitly.
+func setattrToAttributes(in *nfsv4.Fattr4, out *virtual.Attributes) nfsv4.Nfsstat4 {
+	if st := fattr4ToAttributes(in, out); st != nfsv4.NFS4_OK {
+		return st
+	}
+	if _, ok := out.GetSizeBytes(); ok {
+		if _, ok := out.GetLastDataModificationTime(); !ok {
+			out.SetLastDataModificationTime(time.Time{})
+		}
+	}
+	return nfsv4.NFS4_OK
+}
+
 // fattr4ToAttributes converts a client-provided NFSv4 fattr4 to a set
 // of virtual file system attributes. Only attributes that are both
 // writable and supported by this implementation are accepted.
@@ -3472,10 +3496,12 @@ func nfsv4NewComponent(name string) (path.Component, nfsv4.Nfsstat4) {
 
 // timeToNfstime4 converts a timestamp to its NFSv4 equivalent.
 func timeToNfstime4(t time.Time) nfsv4.Nfstime4 {
-	nanos := t.UnixNano()
+	// Unlike UnixNano(), Unix() and Nanosecond() yield the
+	// non-negative nanoseconds that nfstime4 requires for times
+	// before 1970, and don't overflow after 2262.
 	return nfsv4.Nfstime4{
-		Seconds:  nanos / 1e9,
-		Nseconds: uint32(nanos % 1e9),
+		Seconds:  t.Unix(),
+		Nseconds: uint32(t.Nanosecond()),
 	}
 }
 
