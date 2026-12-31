@@ -762,6 +762,33 @@ type compoundState struct {
 	savedFileHandle   nfs40FileHandle
 }
 
+// openedLeaf is a leaf that has been obtained through getOpenedLeaf().
+// It must be closed after performing the I/O operation.
+type openedLeaf struct {
+	virtual.Leaf
+
+	shareAccess virtual.ShareMask
+
+	// Only set if the client provided a regular state ID.
+	openOwnerFile      *nfs40OpenOwnerFileState
+	clientConfirmation *clientConfirmationState
+}
+
+func (ol *openedLeaf) close(p *nfs40Program) {
+	oofs := ol.openOwnerFile
+	if oofs == nil {
+		ol.VirtualClose(ol.shareAccess)
+		return
+	}
+
+	var ll leavesToClose
+	p.enter()
+	oofs.downgradeShareAccess(&ol.shareAccess, 0, &ll)
+	ol.clientConfirmation.release(p)
+	p.leave()
+	ll.closeAll()
+}
+
 // getOpenOwnerFileByStateID obtains an open-owner file by open state
 // ID. It also checks whether the open state ID corresponds to the
 // current file handle, and that the client provided sequence ID matches
@@ -826,11 +853,11 @@ func (s *compoundState) getLockOwnerFileByStateID(stateID nfs40RegularStateID) (
 // temporarily opened for the duration of the operation. When a
 // non-special state ID is provided, it ensures that the file was
 // originally opened with the correct share access mask.
-func (s *compoundState) getOpenedLeaf(ctx context.Context, stateID *nfsv4.Stateid4, shareAccess virtual.ShareMask) (virtual.Leaf, func(), nfsv4.Nfsstat4) {
+func (s *compoundState) getOpenedLeaf(ctx context.Context, stateID *nfsv4.Stateid4, shareAccess virtual.ShareMask) (openedLeaf, nfsv4.Nfsstat4) {
 	p := s.program
 	internalStateID, isRegular, st := p.internalizeStateID(stateID)
 	if st != nfsv4.NFS4_OK {
-		return nil, nil, st
+		return openedLeaf{}, st
 	}
 	if isRegular {
 		return s.getOpenedLeafWithRegularStateID(internalStateID, shareAccess)
@@ -840,7 +867,7 @@ func (s *compoundState) getOpenedLeaf(ctx context.Context, stateID *nfsv4.Statei
 	// ID. Temporarily open the file to perform the operation.
 	currentLeaf, st := s.currentFileHandle.getLeaf()
 	if st != nfsv4.NFS4_OK {
-		return nil, nil, st
+		return openedLeaf{}, st
 	}
 	if vs := currentLeaf.VirtualOpenSelf(
 		ctx,
@@ -849,17 +876,18 @@ func (s *compoundState) getOpenedLeaf(ctx context.Context, stateID *nfsv4.Statei
 		0,
 		&virtual.Attributes{},
 	); vs != virtual.StatusOK {
-		return nil, nil, toNFSv4Status(vs)
+		return openedLeaf{}, toNFSv4Status(vs)
 	}
-	return currentLeaf, func() {
-		currentLeaf.VirtualClose(shareAccess)
+	return openedLeaf{
+		Leaf:        currentLeaf,
+		shareAccess: shareAccess,
 	}, nfsv4.NFS4_OK
 }
 
 // getOpenedLeafWithRegularStateID is used by READ, SETATTR and WRITE
 // operations to obtain an opened leaf corresponding to a file handle
 // and regular state ID.
-func (s *compoundState) getOpenedLeafWithRegularStateID(stateID nfs40RegularStateID, shareAccess virtual.ShareMask) (virtual.Leaf, func(), nfsv4.Nfsstat4) {
+func (s *compoundState) getOpenedLeafWithRegularStateID(stateID nfs40RegularStateID, shareAccess virtual.ShareMask) (openedLeaf, nfsv4.Nfsstat4) {
 	p := s.program
 	p.enter()
 	defer p.leave()
@@ -870,13 +898,13 @@ func (s *compoundState) getOpenedLeafWithRegularStateID(stateID nfs40RegularStat
 		if shareAccess&^oofs.shareAccess != 0 {
 			// Attempting to write to a file opened for
 			// reading, or vice versa.
-			return nil, nil, nfsv4.NFS4ERR_OPENMODE
+			return openedLeaf{}, nfsv4.NFS4ERR_OPENMODE
 		}
 	case nfsv4.NFS4ERR_BAD_STATEID:
 		// Client may have provided a lock state ID.
 		lofs, st := s.getLockOwnerFileByStateID(stateID)
 		if st != nfsv4.NFS4_OK {
-			return nil, nil, st
+			return openedLeaf{}, st
 		}
 		oofs = lofs.openOwnerFile
 		if shareAccess&^lofs.shareAccess != 0 {
@@ -886,24 +914,21 @@ func (s *compoundState) getOpenedLeafWithRegularStateID(stateID nfs40RegularStat
 			//
 			// More details: RFC 7530, section 9.1.6,
 			// paragraph 7.
-			return nil, nil, nfsv4.NFS4ERR_OPENMODE
+			return openedLeaf{}, nfsv4.NFS4ERR_OPENMODE
 		}
 	default:
-		return nil, nil, st
+		return openedLeaf{}, st
 	}
 
 	// Ensure that both the client and file are not released while
 	// the I/O operation is taking place.
 	clientConfirmation := oofs.openOwner.confirmedClient.confirmation
 	clientConfirmation.hold(p)
-	clonedShareAccess := oofs.shareCount.clone(shareAccess)
-	return oofs.openedFile.GetLeaf(), func() {
-		var ll leavesToClose
-		p.enter()
-		oofs.downgradeShareAccess(&clonedShareAccess, 0, &ll)
-		clientConfirmation.release(p)
-		p.leave()
-		ll.closeAll()
+	return openedLeaf{
+		Leaf:               oofs.openedFile.GetLeaf(),
+		shareAccess:        oofs.shareCount.clone(shareAccess),
+		openOwnerFile:      oofs,
+		clientConfirmation: clientConfirmation,
 	}, nfsv4.NFS4_OK
 }
 
@@ -1910,11 +1935,11 @@ func (s *compoundState) opPutrootfh() nfsv4.Putrootfh4res {
 }
 
 func (s *compoundState) opRead(ctx context.Context, args *nfsv4.Read4args) nfsv4.Read4res {
-	currentLeaf, cleanup, st := s.getOpenedLeaf(ctx, &args.Stateid, virtual.ShareMaskRead)
+	currentLeaf, st := s.getOpenedLeaf(ctx, &args.Stateid, virtual.ShareMaskRead)
 	if st != nfsv4.NFS4_OK {
 		return &nfsv4.Read4res_default{Status: st}
 	}
-	defer cleanup()
+	defer currentLeaf.close(s.program)
 
 	buf := make([]byte, args.Count)
 	n, eof, vs := currentLeaf.VirtualRead(ctx, buf, args.Offset)
@@ -2168,12 +2193,12 @@ func (s *compoundState) opSetattr(ctx context.Context, args *nfsv4.Setattr4args)
 			return nfsv4.Setattr4res{Status: st}
 		}
 	} else {
-		currentLeaf, cleanup, st := s.getOpenedLeafWithRegularStateID(internalStateID, virtual.ShareMaskWrite)
+		currentLeaf, st := s.getOpenedLeafWithRegularStateID(internalStateID, virtual.ShareMaskWrite)
 		if st != nfsv4.NFS4_OK {
 			return nfsv4.Setattr4res{Status: st}
 		}
-		defer cleanup()
-		currentNode = currentLeaf
+		defer currentLeaf.close(p)
+		currentNode = currentLeaf.Leaf
 	}
 
 	var attributes virtual.Attributes
@@ -2288,11 +2313,11 @@ func (s *compoundState) opSetclientidConfirm(args *nfsv4.SetclientidConfirm4args
 }
 
 func (s *compoundState) opWrite(ctx context.Context, args *nfsv4.Write4args) nfsv4.Write4res {
-	currentLeaf, cleanup, st := s.getOpenedLeaf(ctx, &args.Stateid, virtual.ShareMaskWrite)
+	currentLeaf, st := s.getOpenedLeaf(ctx, &args.Stateid, virtual.ShareMaskWrite)
 	if st != nfsv4.NFS4_OK {
 		return &nfsv4.Write4res_default{Status: st}
 	}
-	defer cleanup()
+	defer currentLeaf.close(s.program)
 
 	n, vs := currentLeaf.VirtualWrite(ctx, args.Data, args.Offset)
 	if vs != virtual.StatusOK {
