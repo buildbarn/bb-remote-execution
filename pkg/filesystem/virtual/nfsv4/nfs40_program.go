@@ -497,22 +497,22 @@ func (p *nfs40Program) newRegularStateID(seqID nfsv4.Seqid4) (stateID nfs40Regul
 // internalizeStateID converts a state ID that's provided as part of a
 // request to the format that's used internally.
 //
-// This method returns a nil state ID when the provided state ID is
-// special (i.e., an anonymous state ID or READ bypass state ID).
-func (p *nfs40Program) internalizeStateID(stateID *nfsv4.Stateid4) (*nfs40RegularStateID, nfsv4.Nfsstat4) {
+// This method returns false when the provided state ID is special (i.e.,
+// an anonymous state ID or READ bypass state ID).
+func (p *nfs40Program) internalizeStateID(stateID *nfsv4.Stateid4) (nfs40RegularStateID, bool, nfsv4.Nfsstat4) {
 	switch stateID.Other {
 	case [nfsv4.NFS4_OTHER_SIZE]byte{}:
 		// Anonymous state ID.
 		if stateID.Seqid != 0 {
-			return nil, nfsv4.NFS4ERR_BAD_STATEID
+			return nfs40RegularStateID{}, false, nfsv4.NFS4ERR_BAD_STATEID
 		}
-		return nil, nfsv4.NFS4_OK
+		return nfs40RegularStateID{}, false, nfsv4.NFS4_OK
 	case [...]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}:
 		// READ bypass state ID.
 		if stateID.Seqid != 0xffffffff {
-			return nil, nfsv4.NFS4ERR_BAD_STATEID
+			return nfs40RegularStateID{}, false, nfsv4.NFS4ERR_BAD_STATEID
 		}
-		return nil, nfsv4.NFS4_OK
+		return nfs40RegularStateID{}, false, nfsv4.NFS4_OK
 	default:
 		// Regular state ID. Only permit state IDs with a given
 		// prefix, so that we can accurately distinguish between
@@ -521,25 +521,25 @@ func (p *nfs40Program) internalizeStateID(stateID *nfsv4.Stateid4) (*nfs40Regula
 		copy(prefix[:], stateID.Other[:])
 		if prefix != p.stateIDOtherPrefix {
 			// State ID is from before a reboot/restart.
-			return nil, nfsv4.NFS4ERR_STALE_STATEID
+			return nfs40RegularStateID{}, false, nfsv4.NFS4ERR_STALE_STATEID
 		}
-		internalStateID := &nfs40RegularStateID{seqID: stateID.Seqid}
+		internalStateID := nfs40RegularStateID{seqID: stateID.Seqid}
 		copy(internalStateID.other[:], stateID.Other[stateIDOtherPrefixLength:])
-		return internalStateID, nfsv4.NFS4_OK
+		return internalStateID, true, nfsv4.NFS4_OK
 	}
 }
 
 // internalizeRegularStateID is identical to internalizeStateID, except
 // that it denies the use of special state IDs.
 func (p *nfs40Program) internalizeRegularStateID(stateID *nfsv4.Stateid4) (nfs40RegularStateID, nfsv4.Nfsstat4) {
-	internalStateID, st := p.internalizeStateID(stateID)
+	internalStateID, isRegular, st := p.internalizeStateID(stateID)
 	if st != nfsv4.NFS4_OK {
 		return nfs40RegularStateID{}, st
 	}
-	if internalStateID == nil {
+	if !isRegular {
 		return nfs40RegularStateID{}, nfsv4.NFS4ERR_BAD_STATEID
 	}
-	return *internalStateID, nfsv4.NFS4_OK
+	return internalStateID, nfsv4.NFS4_OK
 }
 
 // externalizeStateID converts a regular state ID that's encoded in the
@@ -828,12 +828,12 @@ func (s *compoundState) getLockOwnerFileByStateID(stateID nfs40RegularStateID) (
 // originally opened with the correct share access mask.
 func (s *compoundState) getOpenedLeaf(ctx context.Context, stateID *nfsv4.Stateid4, shareAccess virtual.ShareMask) (virtual.Leaf, func(), nfsv4.Nfsstat4) {
 	p := s.program
-	internalStateID, st := p.internalizeStateID(stateID)
+	internalStateID, isRegular, st := p.internalizeStateID(stateID)
 	if st != nfsv4.NFS4_OK {
 		return nil, nil, st
 	}
-	if internalStateID != nil {
-		return s.getOpenedLeafWithRegularStateID(*internalStateID, shareAccess)
+	if isRegular {
+		return s.getOpenedLeafWithRegularStateID(internalStateID, shareAccess)
 	}
 
 	// Client provided the anonymous state ID or READ bypass state
@@ -2157,18 +2157,18 @@ func (s *compoundState) opSecinfo(ctx context.Context, args *nfsv4.Secinfo4args)
 
 func (s *compoundState) opSetattr(ctx context.Context, args *nfsv4.Setattr4args) nfsv4.Setattr4res {
 	p := s.program
-	internalStateID, st := p.internalizeStateID(&args.Stateid)
+	internalStateID, isRegular, st := p.internalizeStateID(&args.Stateid)
 	if st != nfsv4.NFS4_OK {
 		return nfsv4.Setattr4res{Status: st}
 	}
 	var currentNode virtual.Node
-	if internalStateID == nil {
+	if !isRegular {
 		currentNode, _, st = s.currentFileHandle.getNode()
 		if st != nfsv4.NFS4_OK {
 			return nfsv4.Setattr4res{Status: st}
 		}
 	} else {
-		currentLeaf, cleanup, st := s.getOpenedLeafWithRegularStateID(*internalStateID, virtual.ShareMaskWrite)
+		currentLeaf, cleanup, st := s.getOpenedLeafWithRegularStateID(internalStateID, virtual.ShareMaskWrite)
 		if st != nfsv4.NFS4_OK {
 			return nfsv4.Setattr4res{Status: st}
 		}
