@@ -28,7 +28,7 @@ type fakeTestRunner struct {
 	calls          int
 }
 
-func (r *fakeTestRunner) CheckReadiness(ctx context.Context, request *runner_pb.CheckReadinessRequest) (*emptypb.Empty, error) {
+func (*fakeTestRunner) CheckReadiness(ctx context.Context, request *runner_pb.CheckReadinessRequest) (*emptypb.Empty, error) {
 	return &emptypb.Empty{}, nil
 }
 
