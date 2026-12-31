@@ -31,16 +31,17 @@ type StatefulHandleAllocation interface {
 }
 
 // StatefulDirectoryHandle is a handle that needs to be embedded into
-// stateful directories. It can be used to report mutations to the
-// directory through NotifyRemoval(), or report deletion through
-// Release().
+// stateful directories. It can be used to report entries that are
+// added, replaced or removed through NotifyEntries(), or report deletion
+// of the directory itself through Release(). NotifyEntries() must be
+// called without holding any locks.
 //
 // The directory type that embeds the handle must call GetAttributes()
 // as part of Directory.VirtualGetAttributes() to augment the attributes
 // with an inode number and/or file handle.
 type StatefulDirectoryHandle interface {
 	GetAttributes(requested AttributesMask, attributes *Attributes)
-	NotifyRemoval(name path.Component)
+	NotifyEntries(names []path.Component)
 	Release()
 }
 

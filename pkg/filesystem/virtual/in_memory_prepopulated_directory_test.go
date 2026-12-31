@@ -74,11 +74,12 @@ func TestInMemoryPrepopulatedDirectoryLookupChildFile(t *testing.T) {
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	leaf := mock.NewMockLinkableLeaf(ctrl)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("file")})
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("file"): virtual.InitialChild{}.FromLeaf(leaf),
 	}, false))
@@ -95,11 +96,12 @@ func TestInMemoryPrepopulatedDirectoryLookupChildDirectory(t *testing.T) {
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("subdir")})
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("subdir"): virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
 	}, false))
@@ -119,12 +121,13 @@ func TestInMemoryPrepopulatedDirectoryLookupAllChildrenFailure(t *testing.T) {
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	initialContentsFetcher := mock.NewMockInitialContentsFetcher(ctrl)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("subdir")})
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("subdir"): virtual.InitialChild{}.FromDirectory(initialContentsFetcher),
 	}, false))
@@ -152,22 +155,28 @@ func TestInMemoryPrepopulatedDirectoryLookupAllChildrenSuccess(t *testing.T) {
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Populate the directory with files and directories.
 	leaf1 := mock.NewMockLinkableLeaf(ctrl)
 	leaf2 := mock.NewMockLinkableLeaf(ctrl)
+	dHandle.EXPECT().NotifyEntries(gomock.InAnyOrder([]path.Component{
+		path.MustNewComponent("leaf1"),
+		path.MustNewComponent("._leaf2"),
+	}))
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("leaf1"):   virtual.InitialChild{}.FromLeaf(leaf1),
 		path.MustNewComponent("._leaf2"): virtual.InitialChild{}.FromLeaf(leaf2),
 	}, false))
 
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("subdir1")})
 	subdir1, err := d.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("subdir1"))
 	require.NoError(t, err)
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("subdir2")})
 	subdir2, err := d.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("subdir2"))
 	require.NoError(t, err)
 
@@ -191,7 +200,7 @@ func TestInMemoryPrepopulatedDirectoryReadDir(t *testing.T) {
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
@@ -199,6 +208,11 @@ func TestInMemoryPrepopulatedDirectoryReadDir(t *testing.T) {
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	leaf1 := mock.NewMockLinkableLeaf(ctrl)
 	leaf2 := mock.NewMockLinkableLeaf(ctrl)
+	dHandle.EXPECT().NotifyEntries(gomock.InAnyOrder([]path.Component{
+		path.MustNewComponent("directory"),
+		path.MustNewComponent("file"),
+		path.MustNewComponent("._hidden_file"),
+	}))
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("directory"):     virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
 		path.MustNewComponent("file"):          virtual.InitialChild{}.FromLeaf(leaf1),
@@ -249,13 +263,14 @@ func TestInMemoryPrepopulatedDirectoryRemoveDirectory(t *testing.T) {
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	subdirHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("directory")})
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("directory"): virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
 	}, false))
 
 	// Test that removing a directory through filesystem.Directory
 	// also triggers FUSE invalidations.
-	dHandle.EXPECT().NotifyRemoval(path.MustNewComponent("directory"))
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("directory")})
 	subdirHandle.EXPECT().Release()
 	require.NoError(t, d.Remove(path.MustNewComponent("directory")))
 }
@@ -267,12 +282,13 @@ func TestInMemoryPrepopulatedDirectoryRemoveDirectoryNotEmpty(t *testing.T) {
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	initialContentsFetcher := mock.NewMockInitialContentsFetcher(ctrl)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("directory")})
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("directory"): virtual.InitialChild{}.FromDirectory(initialContentsFetcher),
 	}, false))
@@ -296,12 +312,13 @@ func TestInMemoryPrepopulatedDirectoryRemoveFile(t *testing.T) {
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	leaf := mock.NewMockLinkableLeaf(ctrl)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("file")})
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("file"): virtual.InitialChild{}.FromLeaf(leaf),
 	}, false))
 
 	leaf.EXPECT().Unlink()
-	dHandle.EXPECT().NotifyRemoval(path.MustNewComponent("file"))
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("file")})
 	require.NoError(t, d.Remove(path.MustNewComponent("file")))
 }
 
@@ -315,7 +332,7 @@ func TestInMemoryPrepopulatedDirectoryCreateChildrenSuccess(t *testing.T) {
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
@@ -323,6 +340,10 @@ func TestInMemoryPrepopulatedDirectoryCreateChildrenSuccess(t *testing.T) {
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	subdirectoryFetcher := mock.NewMockInitialContentsFetcher(ctrl)
 	topLevelFile := mock.NewMockLinkableLeaf(ctrl)
+	dHandle.EXPECT().NotifyEntries(gomock.InAnyOrder([]path.Component{
+		path.MustNewComponent("dir"),
+		path.MustNewComponent("file"),
+	}))
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("dir"):  virtual.InitialChild{}.FromDirectory(subdirectoryFetcher),
 		path.MustNewComponent("file"): virtual.InitialChild{}.FromLeaf(topLevelFile),
@@ -369,6 +390,46 @@ func TestInMemoryPrepopulatedDirectoryCreateChildrenSuccess(t *testing.T) {
 		})
 }
 
+func TestInMemoryPrepopulatedDirectoryCreateChildrenOverwrite(t *testing.T) {
+	ctrl := gomock.NewController(t)
+
+	fileAllocator := mock.NewMockFileAllocator(ctrl)
+	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
+	errorLogger := mock.NewMockErrorLogger(ctrl)
+	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseInsensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+
+	leaf1 := mock.NewMockLinkableLeaf(ctrl)
+	leaf2 := mock.NewMockLinkableLeaf(ctrl)
+	dHandle.EXPECT().NotifyEntries(gomock.InAnyOrder([]path.Component{
+		path.MustNewComponent("same_name"),
+		path.MustNewComponent("other_case"),
+	}))
+	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
+		path.MustNewComponent("same_name"):  virtual.InitialChild{}.FromLeaf(leaf1),
+		path.MustNewComponent("other_case"): virtual.InitialChild{}.FromLeaf(leaf2),
+	}, false))
+
+	// Entries should only be reported once if they are replaced by
+	// ones having the same name. If the name differs, both the old
+	// and new name should be reported.
+	leaf1.EXPECT().Unlink()
+	leaf2.EXPECT().Unlink()
+	dHandle.EXPECT().NotifyEntries(gomock.InAnyOrder([]path.Component{
+		path.MustNewComponent("same_name"),
+		path.MustNewComponent("other_case"),
+		path.MustNewComponent("OTHER_CASE"),
+		path.MustNewComponent("new"),
+	}))
+	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
+		path.MustNewComponent("same_name"):  virtual.InitialChild{}.FromLeaf(mock.NewMockLinkableLeaf(ctrl)),
+		path.MustNewComponent("OTHER_CASE"): virtual.InitialChild{}.FromLeaf(mock.NewMockLinkableLeaf(ctrl)),
+		path.MustNewComponent("new"):        virtual.InitialChild{}.FromLeaf(mock.NewMockLinkableLeaf(ctrl)),
+	}, true))
+}
+
 func TestInMemoryPrepopulatedDirectoryCreateChildrenInRemovedDirectory(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
@@ -382,9 +443,10 @@ func TestInMemoryPrepopulatedDirectoryCreateChildrenInRemovedDirectory(t *testin
 
 	// Create a reference to a removed child directory.
 	childHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("directory")})
 	child, err := d.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("directory"))
 	require.NoError(t, err)
-	dHandle.EXPECT().NotifyRemoval(path.MustNewComponent("directory"))
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("directory")})
 	childHandle.EXPECT().Release()
 	require.NoError(t, d.Remove(path.MustNewComponent("directory")))
 
@@ -400,7 +462,7 @@ func TestInMemoryPrepopulatedDirectoryInstallHooks(t *testing.T) {
 	symlinkFactory1 := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger1 := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter1 := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator1, symlinkFactory1, errorLogger1, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter1.Call, virtual.NoNamedAttributesFactory)
 	fileAllocator2 := mock.NewMockFileAllocator(ctrl)
@@ -458,6 +520,7 @@ func TestInMemoryPrepopulatedDirectoryInstallHooks(t *testing.T) {
 	// Validate that a subdirectory uses the new file allocator
 	// and error logger as well.
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("dir")})
 	child, err := d.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("dir"))
 	require.NoError(t, err)
 	errorLogger2.EXPECT().Log(testutil.EqStatus(t, status.Error(codes.Internal, "Failed to create new file: Disk is full")))
@@ -531,6 +594,12 @@ func TestInMemoryPrepopulatedDirectoryFilterChildren(t *testing.T) {
 	directory2 := mock.NewMockInitialContentsFetcher(ctrl)
 	leaf1 := mock.NewMockLinkableLeaf(ctrl)
 	leaf2 := mock.NewMockLinkableLeaf(ctrl)
+	dHandle.EXPECT().NotifyEntries(gomock.InAnyOrder([]path.Component{
+		path.MustNewComponent("directory1"),
+		path.MustNewComponent("directory2"),
+		path.MustNewComponent("leaf1"),
+		path.MustNewComponent("leaf2"),
+	}))
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("directory1"): virtual.InitialChild{}.FromDirectory(directory1),
 		path.MustNewComponent("directory2"): virtual.InitialChild{}.FromDirectory(directory2),
@@ -548,7 +617,7 @@ func TestInMemoryPrepopulatedDirectoryFilterChildren(t *testing.T) {
 	childFilter3.EXPECT().Call(virtual.InitialChild{}.FromLeaf(leaf1), gomock.Any()).
 		DoAndReturn(func(initialChild virtual.InitialChild, remove func() error) bool {
 			leaf1.EXPECT().Unlink()
-			dHandle.EXPECT().NotifyRemoval(path.MustNewComponent("leaf1"))
+			dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("leaf1")})
 			require.NoError(t, remove())
 			return true
 		})
@@ -570,16 +639,18 @@ func TestInMemoryPrepopulatedDirectoryCaseInsensitive(t *testing.T) {
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseInsensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	leaf := mock.NewMockLinkableLeaf(ctrl)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("MyFile")})
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("MyFile"): virtual.InitialChild{}.FromLeaf(leaf),
 	}, false))
 
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("MyDir")})
 	_, err := d.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("MyDir"))
 	require.NoError(t, err)
 
@@ -614,6 +685,7 @@ func TestInMemoryPrepopulatedDirectoryCaseInsensitive(t *testing.T) {
 	t.Run("InitialContentsCollision", func(t *testing.T) {
 		inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 		initialContentsFetcher := mock.NewMockInitialContentsFetcher(ctrl)
+		dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("Subdir")})
 		require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 			path.MustNewComponent("Subdir"): virtual.InitialChild{}.FromDirectory(initialContentsFetcher),
 		}, false))
@@ -642,12 +714,13 @@ func TestInMemoryPrepopulatedDirectoryVirtualOpenChildFileExists(t *testing.T) {
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Create a file at the desired target location.
 	leaf := mock.NewMockLinkableLeaf(ctrl)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("target")})
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("target"): virtual.InitialChild{}.FromLeaf(leaf),
 	}, false))
@@ -673,12 +746,13 @@ func TestInMemoryPrepopulatedDirectoryVirtualOpenChildDirectoryExists(t *testing
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Create a directory at the desired target location.
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("target")})
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("target"): virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
 	}, false))
@@ -739,9 +813,10 @@ func TestInMemoryPrepopulatedDirectoryVirtualOpenChildInRemovedDirectory(t *test
 
 	// Create a reference to a removed child directory.
 	childHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("directory")})
 	child, err := d.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("directory"))
 	require.NoError(t, err)
-	dHandle.EXPECT().NotifyRemoval(path.MustNewComponent("directory"))
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("directory")})
 	childHandle.EXPECT().Release()
 	require.NoError(t, d.Remove(path.MustNewComponent("directory")))
 
@@ -865,12 +940,13 @@ func TestInMemoryPrepopulatedDirectoryVirtualLinkExists(t *testing.T) {
 	child := mock.NewMockLinkableLeaf(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Attempting to link to a file that already exists should fail.
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("dir")})
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("dir"): virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
 	}, false))
@@ -893,9 +969,10 @@ func TestInMemoryPrepopulatedDirectoryVirtualLinkInRemovedDirectory(t *testing.T
 
 	// Create a reference to a removed child directory.
 	childHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("directory")})
 	child, err := d.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("directory"))
 	require.NoError(t, err)
-	dHandle.EXPECT().NotifyRemoval(path.MustNewComponent("directory"))
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("directory")})
 	childHandle.EXPECT().Release()
 	require.NoError(t, d.Remove(path.MustNewComponent("directory")))
 
@@ -984,7 +1061,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualLookup(t *testing.T) {
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	clock := mock.NewMockClock(ctrl)
 	clock.EXPECT().Now().Return(time.Unix(1000, 0))
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
@@ -994,6 +1071,10 @@ func TestInMemoryPrepopulatedDirectoryVirtualLookup(t *testing.T) {
 	subdirHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	file := mock.NewMockLinkableLeaf(ctrl)
 	clock.EXPECT().Now().Return(time.Unix(1001, 0)).Times(3)
+	dHandle.EXPECT().NotifyEntries(gomock.InAnyOrder([]path.Component{
+		path.MustNewComponent("dir"),
+		path.MustNewComponent("file"),
+	}))
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("dir"):  virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
 		path.MustNewComponent("file"): virtual.InitialChild{}.FromLeaf(file),
@@ -1063,7 +1144,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualMkdir(t *testing.T) {
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	clock := mock.NewMockClock(ctrl)
 	clock.EXPECT().Now().Return(time.Unix(1000, 0))
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
@@ -1074,6 +1155,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualMkdir(t *testing.T) {
 		inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 		initialContentsFetcher := mock.NewMockInitialContentsFetcher(ctrl)
 		clock.EXPECT().Now().Return(time.Unix(1001, 0)).Times(2)
+		dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("subdir")})
 		require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 			path.MustNewComponent("subdir"): virtual.InitialChild{}.FromDirectory(initialContentsFetcher),
 		}, false))
@@ -1102,6 +1184,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualMkdir(t *testing.T) {
 		// already exists under the provided name.
 		existingFile := mock.NewMockLinkableLeaf(ctrl)
 		clock.EXPECT().Now().Return(time.Unix(1002, 0))
+		dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("existing_file")})
 		require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 			path.MustNewComponent("existing_file"): virtual.InitialChild{}.FromLeaf(existingFile),
 		}, false))
@@ -1155,7 +1238,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualMknod(t *testing.T) {
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
@@ -1163,6 +1246,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualMknod(t *testing.T) {
 		// Create a subdirectory that has an initial contents fetcher.
 		inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 		initialContentsFetcher := mock.NewMockInitialContentsFetcher(ctrl)
+		dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("subdir")})
 		require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 			path.MustNewComponent("subdir"): virtual.InitialChild{}.FromDirectory(initialContentsFetcher),
 		}, false))
@@ -1198,6 +1282,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualMknod(t *testing.T) {
 		// The operation should fail if a file or directory
 		// already exists under the provided name.
 		existingFile := mock.NewMockLinkableLeaf(ctrl)
+		dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("existing_file")})
 		require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 			path.MustNewComponent("existing_file"): virtual.InitialChild{}.FromLeaf(existingFile),
 		}, false))
@@ -1357,7 +1442,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualReadDir(t *testing.T) {
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	clock := mock.NewMockClock(ctrl)
 	clock.EXPECT().Now().Return(time.Unix(1000, 0))
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
@@ -1370,6 +1455,11 @@ func TestInMemoryPrepopulatedDirectoryVirtualReadDir(t *testing.T) {
 	childFile1 := mock.NewMockLinkableLeaf(ctrl)
 	childFile2 := mock.NewMockLinkableLeaf(ctrl)
 	clock.EXPECT().Now().Return(time.Unix(1001, 0)).Times(4)
+	dHandle.EXPECT().NotifyEntries(gomock.InAnyOrder([]path.Component{
+		path.MustNewComponent("directory"),
+		path.MustNewComponent("file"),
+		path.MustNewComponent("._hidden_file"),
+	}))
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("directory"):     virtual.InitialChild{}.FromDirectory(childDirectory),
 		path.MustNewComponent("file"):          virtual.InitialChild{}.FromLeaf(childFile1),
@@ -1433,16 +1523,18 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameSelfDirectory(t *testing.T) {
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Renaming a directory to itself should be permitted, even when
 	// it is not empty.
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	childHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("dir")})
 	child, err := d.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("dir"))
 	require.NoError(t, err)
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	childHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("subdir")})
 	require.NoError(t, child.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("subdir"): virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
 	}, false))
@@ -1472,11 +1564,12 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameSelfFile(t *testing.T) {
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	leaf := mock.NewMockLinkableLeaf(ctrl)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("a")})
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("a"): virtual.InitialChild{}.FromLeaf(leaf),
 	}, false))
@@ -1542,14 +1635,16 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameDirectoryInRemovedDirectory(t
 
 	// Create a reference to a removed child directory.
 	childHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("removed")})
 	child, err := d.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("removed"))
 	require.NoError(t, err)
-	dHandle.EXPECT().NotifyRemoval(path.MustNewComponent("removed"))
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("removed")})
 	childHandle.EXPECT().Release()
 	require.NoError(t, d.Remove(path.MustNewComponent("removed")))
 
 	// Moving a directory into it should fail with ENOENT.
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("dir")})
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("dir"): virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
 	}, false))
@@ -1577,14 +1672,16 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameFileInRemovedDirectory(t *tes
 
 	// Create a reference to a removed child directory.
 	childHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("removed")})
 	child, err := d.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("removed"))
 	require.NoError(t, err)
-	dHandle.EXPECT().NotifyRemoval(path.MustNewComponent("removed"))
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("removed")})
 	childHandle.EXPECT().Release()
 	require.NoError(t, d.Remove(path.MustNewComponent("removed")))
 
 	// Moving a file into it should fail with ENOENT.
 	leaf := mock.NewMockLinkableLeaf(ctrl)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("file")})
 	require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("file"): virtual.InitialChild{}.FromLeaf(leaf),
 	}, false))
@@ -1614,15 +1711,17 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameDirectoryTwice(t *testing.T) 
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Create two empty directories.
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	childAHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("a")})
 	childA, err := d.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("a"))
 	require.NoError(t, err)
 	childBHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("b")})
 	childB, err := d.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("b"))
 	require.NoError(t, err)
 
@@ -1659,6 +1758,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameDirectoryTwice(t *testing.T) 
 	// Directory "a" got moved over "b", meaning that only the
 	// former should still be usable. The latter has been deleted.
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	childAHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("subdirectory")})
 	require.NoError(t, childA.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("subdirectory"): virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
 	}, false))
@@ -1694,7 +1794,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameCrossDevice2(t *testing.T) {
 	symlinkFactory1 := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger1 := mock.NewMockErrorLogger(ctrl)
 	handleAllocator1 := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator1)
+	d1Handle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator1)
 	defaultAttributesSetter1 := mock.NewMockDefaultAttributesSetter(ctrl)
 	d1 := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator1, symlinkFactory1, errorLogger1, handleAllocator1, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter1.Call, virtual.NoNamedAttributesFactory)
 
@@ -1702,7 +1802,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameCrossDevice2(t *testing.T) {
 	symlinkFactory2 := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger2 := mock.NewMockErrorLogger(ctrl)
 	handleAllocator2 := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator2)
+	d2Handle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator2)
 	defaultAttributesSetter2 := mock.NewMockDefaultAttributesSetter(ctrl)
 	d2 := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator2, symlinkFactory2, errorLogger2, handleAllocator2, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter2.Call, virtual.NoNamedAttributesFactory)
 
@@ -1710,10 +1810,12 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameCrossDevice2(t *testing.T) {
 	// hierarchy to another, as this completely messes up
 	// InMemoryPrepopulatedDirectory's internal bookkeeping.
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator1)
+	d1Handle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("src")})
 	require.NoError(t, d1.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("src"): virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
 	}, false))
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator2)
+	d2Handle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("dst")})
 	require.NoError(t, d2.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("dst"): virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
 	}, false))
@@ -1727,6 +1829,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameCrossDevice2(t *testing.T) {
 	// even if we disallowed this explicitly, it would still be
 	// possible to achieve this by hardlinking.
 	leaf := mock.NewMockLinkableLeaf(ctrl)
+	d1Handle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("leaf")})
 	require.NoError(t, d1.CreateChildren(map[path.Component]virtual.InitialChild{
 		path.MustNewComponent("leaf"): virtual.InitialChild{}.FromLeaf(leaf),
 	}, false))
@@ -1749,7 +1852,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRemove(t *testing.T) {
 	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger := mock.NewMockErrorLogger(ctrl)
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
-	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
 	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
@@ -1764,6 +1867,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRemove(t *testing.T) {
 		// directory removal should not be performed.
 		inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 		initialContentsFetcher := mock.NewMockInitialContentsFetcher(ctrl)
+		dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("no_directory_removal")})
 		require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 			path.MustNewComponent("no_directory_removal"): virtual.InitialChild{}.FromDirectory(initialContentsFetcher),
 		}, false))
@@ -1776,6 +1880,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRemove(t *testing.T) {
 		// Attempting to remove a leaf, even though leaf removal
 		// should not be performed.
 		leaf := mock.NewMockLinkableLeaf(ctrl)
+		dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("no_file_removal")})
 		require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 			path.MustNewComponent("no_file_removal"): virtual.InitialChild{}.FromLeaf(leaf),
 		}, false))
@@ -1790,6 +1895,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRemove(t *testing.T) {
 		// removed.
 		inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 		initialContentsFetcher := mock.NewMockInitialContentsFetcher(ctrl)
+		dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("broken_directory")})
 		require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 			path.MustNewComponent("broken_directory"): virtual.InitialChild{}.FromDirectory(initialContentsFetcher),
 		}, false))
@@ -1804,6 +1910,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRemove(t *testing.T) {
 	t.Run("ChildDirectoryNotEmpty", func(t *testing.T) {
 		inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 		initialContentsFetcher := mock.NewMockInitialContentsFetcher(ctrl)
+		dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("non_empty_directory")})
 		require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 			path.MustNewComponent("non_empty_directory"): virtual.InitialChild{}.FromDirectory(initialContentsFetcher),
 		}, false))
@@ -1818,6 +1925,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRemove(t *testing.T) {
 
 	t.Run("SuccessFile", func(t *testing.T) {
 		leaf := mock.NewMockLinkableLeaf(ctrl)
+		dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("success")})
 		require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 			path.MustNewComponent("success"): virtual.InitialChild{}.FromLeaf(leaf),
 		}, false))
@@ -1835,8 +1943,9 @@ func TestInMemoryPrepopulatedDirectoryVirtualRemove(t *testing.T) {
 		// Directories may be removed, even if they are not
 		// empty. In that case they should exclusively consist
 		// of hidden files.
-		dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+		childHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 		initialContentsFetcher := mock.NewMockInitialContentsFetcher(ctrl)
+		dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("directory_with_hidden_files")})
 		require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
 			path.MustNewComponent("directory_with_hidden_files"): virtual.InitialChild{}.FromDirectory(initialContentsFetcher),
 		}, false))
@@ -1848,7 +1957,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRemove(t *testing.T) {
 		}, nil)
 		leaf1.EXPECT().Unlink()
 		leaf2.EXPECT().Unlink()
-		dHandle.EXPECT().Release()
+		childHandle.EXPECT().Release()
 
 		changeInfo, s := d.VirtualRemove(ctx, path.MustNewComponent("directory_with_hidden_files"), true, true)
 		require.Equal(t, virtual.StatusOK, s)

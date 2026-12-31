@@ -20,8 +20,8 @@ func TestFUSEHandleAllocator(t *testing.T) {
 	handleAllocator := virtual.NewFUSEHandleAllocator(randomNumberGenerator)
 	attributesMask := virtual.AttributesMaskInodeNumber | virtual.AttributesMaskLinkCount | virtual.AttributesMaskSizeBytes
 
-	removalNotifier := mock.NewMockFUSERemovalNotifier(ctrl)
-	handleAllocator.RegisterRemovalNotifier(removalNotifier.Call)
+	entryNotifier := mock.NewMockFUSEEntryNotifier(ctrl)
+	handleAllocator.RegisterEntryNotifier(entryNotifier.Call)
 
 	t.Run("StatefulDirectory", func(t *testing.T) {
 		// Create a stateful directory. The handle that is
@@ -40,11 +40,11 @@ func TestFUSEHandleAllocator(t *testing.T) {
 			&attr,
 		)
 
-		// Removal notifications should be forwarded, to the
+		// Entry notifications should be forwarded to the
 		// FUSE server, containing the inode number of the
 		// parent directory.
-		removalNotifier.EXPECT().Call(uint64(0xfccd1fc99a8c3425), path.MustNewComponent("output.o"))
-		directoryHandle.NotifyRemoval(path.MustNewComponent("output.o"))
+		entryNotifier.EXPECT().Call(uint64(0xfccd1fc99a8c3425), []path.Component{path.MustNewComponent("output.d"), path.MustNewComponent("output.o")})
+		directoryHandle.NotifyEntries([]path.Component{path.MustNewComponent("output.d"), path.MustNewComponent("output.o")})
 
 		directoryHandle.Release()
 	})
