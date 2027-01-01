@@ -1,6 +1,14 @@
 package configuration
 
 import (
+	"errors"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync/atomic"
+
 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual"
 	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual/nfsv4"
 	pb "github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/filesystem/virtual"
@@ -48,6 +56,30 @@ type winfspMount struct {
 	mountPath     string
 	fsName        string
 	caseSensitive bool
+}
+
+// newDarwinDirectoryRefresher creates a callback that forces the macOS
+// NFSv4 client to discard what it has cached for a directory.
+//
+// NFSv4 gives servers no means of invalidating directories cached by the
+// client, and macOS doesn't implement CB_NOTIFY. However, when macOS
+// looks up a name that it hasn't cached, it also requests the attributes
+// of the parent directory. If its change ID differs, it discards
+// everything it has cached for that directory.
+// https://github.com/apple-oss-distributions/NFS/blob/NFS-343.100.5/kext/nfs4_vnops.c#L1256-L1277
+//
+// Names must be unique, as macOS may cache that they don't exist.
+func newDarwinDirectoryRefresher(mountPath string) virtual.DirectoryRefresher {
+	var counter atomic.Uint64
+	return func(directoryPath string) {
+		if _, err := os.Lstat(filepath.Join(
+			mountPath,
+			directoryPath,
+			".bb_refresh_"+strconv.FormatUint(counter.Add(1), 10),
+		)); !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("Failed to refresh directory %#v: %v", directoryPath, err)
+		}
+	}
 }
 
 func (m *nfsv4Mount) Expose(terminationGroup program.Group, rootDirectory virtual.Directory) error {
@@ -160,8 +192,7 @@ func NewMountFromConfiguration(configuration *pb.MountConfiguration, fsName stri
 		}, handleAllocator, nil
 	case *pb.MountConfiguration_Nfsv4:
 		handleAllocator := virtual.NewNFSHandleAllocator(random.NewFastSingleThreadedGenerator())
-
-		return &nfsv4Mount{
+		mount := &nfsv4Mount{
 			mountPath:                        configuration.MountPath,
 			configuration:                    backend.Nfsv4,
 			handleAllocator:                  handleAllocator,
@@ -169,7 +200,14 @@ func NewMountFromConfiguration(configuration *pb.MountConfiguration, fsName stri
 			rootDirectoryAttributeCaching:    rootDirectoryAttributeCaching,
 			childDirectoriesAttributeCaching: childDirectoriesAttributeCaching,
 			leavesAttributeCaching:           leavesAttributeCaching,
-		}, handleAllocator, nil
+		}
+		if backend.Nfsv4.GetDarwin() != nil && childDirectoriesAttributeCaching != NoAttributeCaching {
+			return mount, virtual.NewDirectoryRefreshingHandleAllocator(
+				handleAllocator,
+				newDarwinDirectoryRefresher(configuration.MountPath),
+			), nil
+		}
+		return mount, handleAllocator, nil
 	case *pb.MountConfiguration_Winfsp:
 		handleAllocator := virtual.NewFUSEHandleAllocator(random.FastThreadSafeGenerator)
 		return &winfspMount{
