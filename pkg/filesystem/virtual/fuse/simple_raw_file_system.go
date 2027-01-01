@@ -93,8 +93,8 @@ type leafEntry struct {
 }
 
 type simpleRawFileSystem struct {
-	removalNotifierRegistrar virtual.FUSERemovalNotifierRegistrar
-	authenticator            Authenticator
+	entryNotifierRegistrar virtual.FUSEEntryNotifierRegistrar
+	authenticator          Authenticator
 
 	// Maps to resolve node IDs to directories and leaves.
 	nodeLock    sync.RWMutex
@@ -119,10 +119,10 @@ type simpleRawFileSystem struct {
 // Separation between these two interfaces was added to make it easier
 // to understand which operations actually get called against a given
 // object type.
-func NewSimpleRawFileSystem(rootDirectory virtual.Directory, removalNotifierRegistrar virtual.FUSERemovalNotifierRegistrar, authenticator Authenticator) RawFileSystem {
+func NewSimpleRawFileSystem(rootDirectory virtual.Directory, entryNotifierRegistrar virtual.FUSEEntryNotifierRegistrar, authenticator Authenticator) RawFileSystem {
 	return &simpleRawFileSystem{
-		removalNotifierRegistrar: removalNotifierRegistrar,
-		authenticator:            authenticator,
+		entryNotifierRegistrar: entryNotifierRegistrar,
+		authenticator:          authenticator,
 
 		directories: map[uint64]directoryEntry{
 			fuse.FUSE_ROOT_ID: {
@@ -988,16 +988,18 @@ func (rfs *simpleRawFileSystem) Init(server fs.ServerCallbacks) {
 	rootDirectory.VirtualGetAttributes(context.Background(), virtual.AttributesMaskInodeNumber, &attributes)
 	rootDirectoryInodeNumber := attributes.GetInodeNumber()
 
-	rfs.removalNotifierRegistrar(func(parent uint64, name path.Component) {
+	rfs.entryNotifierRegistrar(func(parent uint64, names []path.Component) {
 		// EntryNotify can be called to report that directory entries
-		// have been removed. This causes them to be removed from the
-		// directory entry cache used by FUSE as well.
+		// have been added, replaced or removed. This causes the kernel
+		// to discard them from its directory entry cache.
 		if parent == rootDirectoryInodeNumber {
 			// Even though we permit the root directory to
 			// have an arbitrary inode number, FUSE requires
 			// that the root directory uses node ID 1.
-			if s := server.EntryNotify(fuse.FUSE_ROOT_ID, name.String()); s != fuse.OK && s != fuse.ENOENT {
-				log.Printf("Failed to invalidate %#v in root directory: %s", name.String(), s)
+			for _, name := range names {
+				if s := server.EntryNotify(fuse.FUSE_ROOT_ID, name.String()); s != fuse.OK && s != fuse.ENOENT {
+					log.Printf("Failed to invalidate %#v in root directory: %s", name.String(), s)
+				}
 			}
 		} else {
 			// Discard invalidations for directory entries
@@ -1007,8 +1009,10 @@ func (rfs *simpleRawFileSystem) Init(server fs.ServerCallbacks) {
 			_, ok := rfs.directories[parent]
 			rfs.nodeLock.RUnlock()
 			if ok {
-				if s := server.EntryNotify(parent, name.String()); s != fuse.OK && s != fuse.ENOENT {
-					log.Printf("Failed to invalidate %#v in directory %d: %s", name.String(), parent, s)
+				for _, name := range names {
+					if s := server.EntryNotify(parent, name.String()); s != fuse.OK && s != fuse.ENOENT {
+						log.Printf("Failed to invalidate %#v in directory %d: %s", name.String(), parent, s)
+					}
 				}
 			}
 		}

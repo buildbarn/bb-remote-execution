@@ -24,8 +24,8 @@ func TestSimpleRawFileSystemAccess(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	t.Run("Failure", func(t *testing.T) {
 		rootDirectory.EXPECT().VirtualGetAttributes(gomock.Any(), virtual.AttributesMaskPermissions, gomock.Any()).DoAndReturn(
@@ -62,8 +62,8 @@ func TestSimpleRawFileSystemLookup(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	t.Run("NotFound", func(t *testing.T) {
 		// Lookup failure errors should be propagated.
@@ -154,8 +154,8 @@ func TestSimpleRawFileSystemForget(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	for i := 0; i < 10; i++ {
 		// Perform ten lookups of the same directory.
@@ -290,8 +290,8 @@ func TestSimpleRawFileSystemGetAttr(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	t.Run("Success", func(t *testing.T) {
 		rootDirectory.EXPECT().VirtualGetAttributes(gomock.Any(), fuse.AttributesMaskForFUSEAttr, gomock.Any()).DoAndReturn(
@@ -325,8 +325,8 @@ func TestSimpleRawFileSystemSetAttr(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	t.Run("Chown", func(t *testing.T) {
 		// chown() requests are forwarded to VirtualSetAttributes;
@@ -416,8 +416,8 @@ func TestSimpleRawFileSystemMknod(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	t.Run("BlockDevice", func(t *testing.T) {
 		// An mknod() call for a block device should be
@@ -493,8 +493,8 @@ func TestSimpleRawFileSystemMkdir(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	t.Run("Failure", func(t *testing.T) {
 		// An mkdir() call that fails due to an I/O error.
@@ -554,8 +554,8 @@ func TestSimpleRawFileSystemUnlink(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	t.Run("Failure", func(t *testing.T) {
 		// An unlink() call that fails due to an I/O error.
@@ -585,8 +585,8 @@ func TestSimpleRawFileSystemRmdir(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	t.Run("Failure", func(t *testing.T) {
 		// An rmdir() call that fails due to an I/O error.
@@ -616,8 +616,8 @@ func TestSimpleRawFileSystemSymlink(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	t.Run("Failure", func(t *testing.T) {
 		rootDirectory.EXPECT().VirtualMknod(
@@ -694,8 +694,8 @@ func TestSimpleRawFileSystemCreate(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	t.Run("ReadWriteCreateExcl", func(t *testing.T) {
 		rootDirectory.EXPECT().VirtualOpenChild(
@@ -744,8 +744,8 @@ func TestSimpleRawFileSystemOpenDir(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	t.Run("PermissionDenied", func(t *testing.T) {
 		// FUSE on Linux doesn't check permissions on the
@@ -772,8 +772,8 @@ func TestSimpleRawFileSystemReadDir(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	// Open the root directory.
 	rootDirectory.EXPECT().VirtualGetAttributes(gomock.Any(), virtual.AttributesMaskPermissions, gomock.Any()).DoAndReturn(
@@ -1021,8 +1021,8 @@ func TestSimpleRawFileSystemReadDirPlus(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	// Open the root directory.
 	rootDirectory.EXPECT().VirtualGetAttributes(gomock.Any(), virtual.AttributesMaskPermissions, gomock.Any()).DoAndReturn(
@@ -1233,8 +1233,8 @@ func TestSimpleRawFileSystemReadlink(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	symlink := mock.NewMockVirtualLeaf(ctrl)
 	rootDirectory.EXPECT().VirtualLookup(gomock.Any(), path.MustNewComponent("symlink"), fuse.AttributesMaskForFUSEAttr, gomock.Any()).DoAndReturn(
@@ -1286,8 +1286,8 @@ func TestSimpleRawFileSystemOpen(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	leaf := mock.NewMockVirtualLeaf(ctrl)
 	rootDirectory.EXPECT().VirtualLookup(gomock.Any(), path.MustNewComponent("file"), fuse.AttributesMaskForFUSEAttr, gomock.Any()).DoAndReturn(
@@ -1348,8 +1348,8 @@ func TestSimpleRawFileSystemStatFs(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	t.Run("Success", func(t *testing.T) {
 		// OSXFUSE lets the statvfs() system call succeed, even
@@ -1373,8 +1373,8 @@ func TestSimpleRawFileSystemInit(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
-	removalNotifierRegistrar := mock.NewMockFUSERemovalNotifierRegistrar(ctrl)
-	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, removalNotifierRegistrar.Call, fuse.AllowAuthenticator)
+	entryNotifierRegistrar := mock.NewMockFUSEEntryNotifierRegistrar(ctrl)
+	rfs := fuse.NewSimpleRawFileSystem(rootDirectory, entryNotifierRegistrar.Call, fuse.AllowAuthenticator)
 
 	// An Init() operation should cause SimpleRawFileSystem to
 	// register a removal notifier that forwards calls to
@@ -1389,9 +1389,9 @@ func TestSimpleRawFileSystemInit(t *testing.T) {
 		Do(func(ctx context.Context, requested virtual.AttributesMask, attributes *virtual.Attributes) {
 			attributes.SetInodeNumber(123)
 		})
-	var removalNotifier virtual.FUSERemovalNotifier
-	removalNotifierRegistrar.EXPECT().Call(gomock.Any()).Do(func(rn virtual.FUSERemovalNotifier) {
-		removalNotifier = rn
+	var entryNotifier virtual.FUSEEntryNotifier
+	entryNotifierRegistrar.EXPECT().Call(gomock.Any()).Do(func(rn virtual.FUSEEntryNotifier) {
+		entryNotifier = rn
 	})
 	mockServerCallbacks := mock.NewMockServerCallbacks(ctrl)
 	rfs.Init(mockServerCallbacks)
@@ -1402,7 +1402,8 @@ func TestSimpleRawFileSystemInit(t *testing.T) {
 		// node ID that the FUSE protocol uses for the root
 		// directory object.
 		mockServerCallbacks.EXPECT().EntryNotify(uint64(go_fuse.FUSE_ROOT_ID), "Hello")
-		removalNotifier(123, path.MustNewComponent("Hello"))
+		mockServerCallbacks.EXPECT().EntryNotify(uint64(go_fuse.FUSE_ROOT_ID), "World")
+		entryNotifier(123, []path.Component{path.MustNewComponent("Hello"), path.MustNewComponent("World")})
 	})
 
 	t.Run("ChildDirectory", func(t *testing.T) {
@@ -1437,13 +1438,14 @@ func TestSimpleRawFileSystemInit(t *testing.T) {
 		// Calls to EntryNotify() should be forwarded to the
 		// underlying server in unmodified form.
 		mockServerCallbacks.EXPECT().EntryNotify(uint64(456), "hello")
-		removalNotifier(456, path.MustNewComponent("hello"))
+		mockServerCallbacks.EXPECT().EntryNotify(uint64(456), "world")
+		entryNotifier(456, []path.Component{path.MustNewComponent("hello"), path.MustNewComponent("world")})
 
 		// Once the kernel requests that the directory is
 		// forgotten, there is no longer any need for calling
 		// into the kernel to forget directory entries.
 		rfs.Forget(456, 1)
-		removalNotifier(456, path.MustNewComponent("hello"))
+		entryNotifier(456, []path.Component{path.MustNewComponent("hello"), path.MustNewComponent("world")})
 	})
 }
 

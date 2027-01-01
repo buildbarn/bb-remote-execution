@@ -87,7 +87,7 @@ func (m *fuseMount) Expose(terminationGroup program.Group, rootDirectory virtual
 				fuse.NewDefaultAttributesInjectingRawFileSystem(
 					fuse.NewSimpleRawFileSystem(
 						rootDirectory,
-						m.handleAllocator.RegisterRemovalNotifier,
+						m.handleAllocator.RegisterEntryNotifier,
 						authenticator,
 					),
 					directoryEntryValidity,

@@ -384,8 +384,8 @@ func (dh *nfsStatefulDirectoryHandle) GetAttributes(requested AttributesMask, at
 	attributes.SetInodeNumber(dh.inodeNumber)
 }
 
-func (nfsStatefulDirectoryHandle) NotifyRemoval(name path.Component) {
-	// Removal notification could be supported using NFSv4.1's
+func (nfsStatefulDirectoryHandle) NotifyEntries(names []path.Component) {
+	// Entry notification could be supported using NFSv4.1's
 	// CB_NOTIFY operation. Unfortunately, none of the major client
 	// implementations seem to support it.
 	// https://github.com/torvalds/linux/blob/b05bf5c63b326ce1da84ef42498d8e0e292e694c/fs/nfs/callback_xdr.c#L779-L783

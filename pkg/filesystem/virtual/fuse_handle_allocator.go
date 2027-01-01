@@ -23,20 +23,21 @@ func (w *fnv1aHasher) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// FUSERemovalNotifier is a callback method that can be registered to
-// report the removal of files from stateful directories.
-type FUSERemovalNotifier func(parent uint64, name path.Component)
+// FUSEEntryNotifier is a callback method that can be registered to
+// report the addition, replacement and removal of files in stateful
+// directories.
+type FUSEEntryNotifier func(parent uint64, names []path.Component)
 
-// FUSERemovalNotifierRegistrar has the same signature as
-// FUSEStatefulHandleAllocator.RegisterRemovalNotifier(). It has been
+// FUSEEntryNotifierRegistrar has the same signature as
+// FUSEStatefulHandleAllocator.RegisterEntryNotifier(). It has been
 // added to aid testing.
-type FUSERemovalNotifierRegistrar func(removalNotifier FUSERemovalNotifier)
+type FUSEEntryNotifierRegistrar func(entryNotifier FUSEEntryNotifier)
 
 type fuseHandleOptions struct {
 	randomNumberGenerator random.ThreadSafeGenerator
 
-	removalNotifiersLock sync.RWMutex
-	removalNotifiers     []FUSERemovalNotifier
+	entryNotifiersLock sync.RWMutex
+	entryNotifiers     []FUSEEntryNotifier
 }
 
 // FUSEStatefulHandleAllocator creates a handle allocator for the
@@ -70,19 +71,19 @@ func NewFUSEHandleAllocator(randomNumberGenerator random.ThreadSafeGenerator) *F
 	}
 }
 
-// RegisterRemovalNotifier adds a new file removal notifier to the
-// handle allocator. Any future calls to Release() against
-// DirectoryHandles returned by this handle allocator will call into the
-// FUSERemovalNotifier, providing it the inode number of the parent
-// directory.
+// RegisterEntryNotifier adds a new entry notifier to the handle
+// allocator. Any future calls to NotifyEntries() against
+// StatefulDirectoryHandles returned by this handle allocator will call
+// into the FUSEEntryNotifier, providing it the inode number of the
+// parent directory.
 //
 // This method is used by the FUSE server to register a callback that
 // sends "entry notify" events to the kernel, causing the directory
 // entry to be removed from the kernel's cache.
-func (hr *FUSEStatefulHandleAllocator) RegisterRemovalNotifier(removalNotifier FUSERemovalNotifier) {
-	hr.options.removalNotifiersLock.Lock()
-	hr.options.removalNotifiers = append(hr.options.removalNotifiers, removalNotifier)
-	hr.options.removalNotifiersLock.Unlock()
+func (hr *FUSEStatefulHandleAllocator) RegisterEntryNotifier(entryNotifier FUSEEntryNotifier) {
+	hr.options.entryNotifiersLock.Lock()
+	hr.options.entryNotifiers = append(hr.options.entryNotifiers, entryNotifier)
+	hr.options.entryNotifiersLock.Unlock()
 }
 
 // New creates a new stateful handle allocation.
@@ -223,7 +224,7 @@ func (hr *fuseResolvableHandleAllocator) New(w io.WriterTo) ResolvableHandleAllo
 
 // fuseStatefulDirectoryHandle is a handle for stateful directories that
 // augments the results of VirtualGetAttributes() to contain an inode
-// number. It also provides a removal notifier that can call into the
+// number. It also provides an entry notifier that can call into the
 // FUSE server.
 type fuseStatefulDirectoryHandle struct {
 	options     *fuseHandleOptions
@@ -234,13 +235,13 @@ func (dh *fuseStatefulDirectoryHandle) GetAttributes(requested AttributesMask, a
 	attributes.SetInodeNumber(dh.inodeNumber)
 }
 
-func (dh *fuseStatefulDirectoryHandle) NotifyRemoval(name path.Component) {
-	dh.options.removalNotifiersLock.RLock()
-	removalNotifiers := dh.options.removalNotifiers
-	dh.options.removalNotifiersLock.RUnlock()
+func (dh *fuseStatefulDirectoryHandle) NotifyEntries(names []path.Component) {
+	dh.options.entryNotifiersLock.RLock()
+	entryNotifiers := dh.options.entryNotifiers
+	dh.options.entryNotifiersLock.RUnlock()
 
-	for _, removalNotifier := range removalNotifiers {
-		removalNotifier(dh.inodeNumber, name)
+	for _, entryNotifier := range entryNotifiers {
+		entryNotifier(dh.inodeNumber, names)
 	}
 }
 

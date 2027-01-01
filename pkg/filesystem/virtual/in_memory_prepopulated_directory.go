@@ -353,7 +353,7 @@ func (i *inMemoryPrepopulatedDirectory) markDeleted() {
 		// The directory may still contain hidden files. Remove
 		// these prior to marking the directory as deleted.
 		//
-		// TODO: This should call i.handle.NotifyRemoval(), but
+		// TODO: This should call i.handle.NotifyEntries(), but
 		// that cannot be done while locks are held. Is this
 		// even necessary, considering that the directory is
 		// removed entirely?
@@ -474,7 +474,7 @@ func (i *inMemoryPrepopulatedDirectory) Remove(name path.Component) error {
 		}
 		contents.detach(i.subtree, entry)
 		lockPile.UnlockAll()
-		i.handle.NotifyRemoval(name)
+		i.handle.NotifyEntries([]path.Component{name})
 		return nil
 	}
 
@@ -494,7 +494,7 @@ func (i *inMemoryPrepopulatedDirectory) RemoveAll(name path.Component) error {
 	if entry, ok := contents.entriesMap[normalizedName]; ok {
 		contents.detach(i.subtree, entry)
 		i.lock.Unlock()
-		i.handle.NotifyRemoval(name)
+		i.handle.NotifyEntries([]path.Component{name})
 		if directory, leaf := entry.child.GetPair(); directory != nil {
 			// The directory has a child directory under
 			// that name. Perform a recursive removal.
@@ -531,10 +531,12 @@ func (i *inMemoryPrepopulatedDirectory) removeAllChildren(deleteSelf bool) {
 		i.lock.Unlock()
 	} else {
 		// Detach all contents from the directory.
+		var names []path.Component
 		var entries *inMemoryDirectoryEntry
 		for i.contents.entriesList.next != &i.contents.entriesList {
 			entry := i.contents.entriesList.next
 			i.contents.detach(i.subtree, entry)
+			names = append(names, entry.name)
 			entry.previous = entries
 			entries = entry
 		}
@@ -543,17 +545,18 @@ func (i *inMemoryPrepopulatedDirectory) removeAllChildren(deleteSelf bool) {
 		}
 		i.lock.Unlock()
 
-		i.postRemoveChildren(entries)
+		if len(names) > 0 {
+			i.handle.NotifyEntries(names)
+		}
+		removeDetachedEntries(entries)
 	}
 }
 
-// postRemoveChildren is called after bulk unlinking files and
-// directories and dropping the parent directory lock. It invalidates
-// all entries in the FUSE directory entry cache and recursively removes
-// all files.
-func (i *inMemoryPrepopulatedDirectory) postRemoveChildren(entries *inMemoryDirectoryEntry) {
+// removeDetachedEntries is called after bulk detaching files and
+// directories and dropping the parent directory lock. It recursively
+// removes all of them.
+func removeDetachedEntries(entries *inMemoryDirectoryEntry) {
 	for entry := entries; entry != nil; entry = entry.previous {
-		i.handle.NotifyRemoval(entry.name)
 		if directory, leaf := entry.child.GetPair(); directory != nil {
 			directory.removeAllChildren(true)
 		} else {
@@ -594,6 +597,11 @@ func (i *inMemoryPrepopulatedDirectory) CreateChildren(children map[path.Compone
 		return err
 	}
 
+	names := make([]path.Component, 0, len(children))
+	for name := range children {
+		names = append(names, name)
+	}
+
 	// Remove entries that are about to be overwritten.
 	var overwrittenEntries *inMemoryDirectoryEntry
 	if overwrite {
@@ -603,6 +611,9 @@ func (i *inMemoryPrepopulatedDirectory) CreateChildren(children map[path.Compone
 				contents.detach(i.subtree, entry)
 				entry.previous = overwrittenEntries
 				overwrittenEntries = entry
+				if entry.name != name {
+					names = append(names, entry.name)
+				}
 			}
 		}
 	} else {
@@ -618,7 +629,10 @@ func (i *inMemoryPrepopulatedDirectory) CreateChildren(children map[path.Compone
 	contents.createChildren(i.subtree, children)
 	i.lock.Unlock()
 
-	i.postRemoveChildren(overwrittenEntries)
+	if len(names) > 0 {
+		i.handle.NotifyEntries(names)
+	}
+	removeDetachedEntries(overwrittenEntries)
 	return nil
 }
 
@@ -644,7 +658,7 @@ func (i *inMemoryPrepopulatedDirectory) CreateAndEnterPrepopulatedDirectory(name
 		leaf.Unlink()
 		newChild := contents.attachNewDirectory(i.subtree, name, normalizedName, EmptyInitialContentsFetcher)
 		i.lock.Unlock()
-		i.handle.NotifyRemoval(name)
+		i.handle.NotifyEntries([]path.Component{name})
 		return newChild, nil
 	}
 
@@ -654,6 +668,7 @@ func (i *inMemoryPrepopulatedDirectory) CreateAndEnterPrepopulatedDirectory(name
 	}
 	child := contents.attachNewDirectory(i.subtree, name, normalizedName, EmptyInitialContentsFetcher)
 	i.lock.Unlock()
+	i.handle.NotifyEntries([]path.Component{name})
 	return child, nil
 }
 
