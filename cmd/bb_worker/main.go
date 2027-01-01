@@ -259,7 +259,7 @@ func main() {
 					hiddenFilesPattern,
 					clock.SystemClock,
 					normalizer,
-					virtual.RootDirectoryParentLookupFunc,
+					virtual.LookupRootDirectoryParent,
 					defaultAttributesSetter,
 					virtual.NoNamedAttributesFactory,
 				)

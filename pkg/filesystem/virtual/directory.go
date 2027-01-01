@@ -32,10 +32,16 @@ type DirectoryChild = Child[Directory, Leaf, Node]
 // Directory.VirtualLookupParent().
 type ParentLookupFunc func() (Directory, path.Component, Status)
 
-// RootDirectoryParentLookupFunc is an implementation of ParentLookupFunc
+// LookupRootDirectoryParent is an implementation of ParentLookupFunc
 // for directories that are placed at the root of the file system.
-func RootDirectoryParentLookupFunc() (Directory, path.Component, Status) {
+func LookupRootDirectoryParent() (Directory, path.Component, Status) {
 	return nil, path.Component{}, StatusOK
+}
+
+// LookupUnknownDirectoryParent is an implementation of
+// ParentLookupFunc for directories whose parent is not known.
+func LookupUnknownDirectoryParent() (Directory, path.Component, Status) {
+	return nil, path.Component{}, StatusErrNoEnt
 }
 
 // Directory node that is exposed through FUSE using
