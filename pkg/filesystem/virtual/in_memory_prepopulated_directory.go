@@ -34,6 +34,7 @@ type inMemoryFilesystem struct {
 	hiddenFilesMatcher      StringMatcher
 	clock                   clock.Clock
 	normalizer              ComponentNormalizer
+	lookupParent            ParentLookupFunc
 }
 
 // inMemorySubtree contains state that is shared across all
@@ -53,7 +54,7 @@ type inMemorySubtree struct {
 	namedAttributesFactory  NamedAttributesFactory
 }
 
-func newInMemorySubtree(fileAllocator FileAllocator, symlinkFactory SymlinkFactory, errorLogger util.ErrorLogger, handleAllocator StatefulHandleAllocator, initialContentsSorter Sorter, hiddenFilesMatcher StringMatcher, clock clock.Clock, normalizer ComponentNormalizer, defaultAttributesSetter DefaultAttributesSetter, namedAttributesFactory NamedAttributesFactory) *inMemorySubtree {
+func newInMemorySubtree(fileAllocator FileAllocator, symlinkFactory SymlinkFactory, errorLogger util.ErrorLogger, handleAllocator StatefulHandleAllocator, initialContentsSorter Sorter, hiddenFilesMatcher StringMatcher, clock clock.Clock, normalizer ComponentNormalizer, lookupParent ParentLookupFunc, defaultAttributesSetter DefaultAttributesSetter, namedAttributesFactory NamedAttributesFactory) *inMemorySubtree {
 	return &inMemorySubtree{
 		filesystem: &inMemoryFilesystem{
 			statefulHandleAllocator: handleAllocator,
@@ -61,6 +62,7 @@ func newInMemorySubtree(fileAllocator FileAllocator, symlinkFactory SymlinkFacto
 			hiddenFilesMatcher:      hiddenFilesMatcher,
 			normalizer:              normalizer,
 			clock:                   clock,
+			lookupParent:            lookupParent,
 		},
 		fileAllocator:           fileAllocator,
 		symlinkFactory:          symlinkFactory,
@@ -105,6 +107,14 @@ func (s *inMemorySubtree) createNewDirectory(initialContentsFetcher InitialConte
 	return d
 }
 
+// createNewRootDirectory creates an empty directory that is the root of
+// its own hierarchy.
+func (s *inMemorySubtree) createNewRootDirectory() *inMemoryPrepopulatedDirectory {
+	d := s.createNewDirectory(EmptyInitialContentsFetcher)
+	d.parent.Store(d)
+	return d
+}
+
 // inMemoryDirectoryChild contains exactly one reference to an object
 // that's embedded in a parent directory.
 type inMemoryDirectoryChild = Child[*inMemoryPrepopulatedDirectory, LinkableLeaf, Node]
@@ -125,12 +135,10 @@ type inMemoryDirectoryEntry struct {
 // inMemoryDirectoryContents contains the listing of all children stored
 // in an inMemoryPrepopulatedDirectory. Entries are stored both in a map
 // and a list. The latter is needed for readdir() to behave
-// deterministically. The isDeleted flag may be set when empty and no
-// new children may be added.
+// deterministically.
 type inMemoryDirectoryContents struct {
 	entriesMap               map[NormalizedComponent]*inMemoryDirectoryEntry
 	entriesList              inMemoryDirectoryEntry
-	isDeleted                bool
 	changeID                 uint64
 	lastDataModificationTime time.Time
 }
@@ -144,10 +152,17 @@ func (c *inMemoryDirectoryContents) initialize() {
 
 // attach an existing directory or leaf to the directory contents.
 func (c *inMemoryDirectoryContents) attach(parent *inMemoryPrepopulatedDirectory, name path.Component, normalizedName NormalizedComponent, child inMemoryDirectoryChild) {
-	if err := c.mayAttach(normalizedName); err != 0 {
+	if err := c.mayAttach(parent, normalizedName); err != 0 {
 		panic(fmt.Sprintf("Directory %#v may not be attached: %s", name, err))
 	}
-	entry := &inMemoryDirectoryEntry{
+	var entry *inMemoryDirectoryEntry
+	if directory, _ := child.GetPair(); directory != nil {
+		directory.parent.Store(parent)
+		entry = &directory.entryInParent
+	} else {
+		entry = &inMemoryDirectoryEntry{}
+	}
+	*entry = inMemoryDirectoryEntry{
 		child: child,
 
 		name:           name,
@@ -159,12 +174,6 @@ func (c *inMemoryDirectoryContents) attach(parent *inMemoryPrepopulatedDirectory
 	c.entriesMap[normalizedName] = entry
 	entry.previous.next = entry
 	entry.next.previous = entry
-	if directory, _ := child.GetPair(); directory != nil {
-		lookupParent := ParentLookupFunc(func() (Directory, path.Component, Status) {
-			return parent, name, StatusOK
-		})
-		directory.lookupParent.Store(&lookupParent)
-	}
 	c.touch(parent.subtree)
 }
 
@@ -189,8 +198,8 @@ func (c *inMemoryDirectoryContents) detach(subtree *inMemorySubtree, entry *inMe
 	c.touch(subtree)
 }
 
-func (c *inMemoryDirectoryContents) mayAttach(name NormalizedComponent) syscall.Errno {
-	if c.isDeleted {
+func (c *inMemoryDirectoryContents) mayAttach(parent *inMemoryPrepopulatedDirectory, name NormalizedComponent) syscall.Errno {
+	if parent.isDeleted() {
 		return syscall.ENOENT
 	}
 	if _, ok := c.entriesMap[name]; ok {
@@ -199,8 +208,8 @@ func (c *inMemoryDirectoryContents) mayAttach(name NormalizedComponent) syscall.
 	return 0
 }
 
-func (c *inMemoryDirectoryContents) virtualMayAttach(name NormalizedComponent) Status {
-	if c.isDeleted {
+func (c *inMemoryDirectoryContents) virtualMayAttach(parent *inMemoryPrepopulatedDirectory, name NormalizedComponent) Status {
+	if parent.isDeleted() {
 		return StatusErrNoEnt
 	}
 	if _, ok := c.entriesMap[name]; ok {
@@ -313,12 +322,15 @@ type inMemoryPrepopulatedDirectory struct {
 	subtree *inMemorySubtree
 	handle  StatefulDirectoryHandle
 
-	// Set when attached to a parent, and cleared when deleted.
-	// Detaching doesn't clear it, as renames detach the directory
-	// before attaching it to its new parent. This is an atomic, so
-	// that reading it doesn't block on the lock while initial
-	// contents are being fetched.
-	lookupParent atomic.Pointer[ParentLookupFunc]
+	// The parent directory. It points to the directory itself if it
+	// is the root directory of the hierarchy, and is nil if the
+	// directory has been deleted. Moving the directory requires
+	// holding the locks of both the old and new parent, while
+	// deleting it requires holding the directory's own lock.
+	parent atomic.Pointer[inMemoryPrepopulatedDirectory]
+	// The entry of this directory in its parent. Embedding it saves
+	// a heap allocation. It is protected by the lock of the parent.
+	entryInParent inMemoryDirectoryEntry
 
 	lock                   sync.Mutex
 	initialContentsFetcher InitialContentsFetcher
@@ -332,10 +344,8 @@ type inMemoryPrepopulatedDirectory struct {
 // directory. It may therefore refer to a parent directory that has not
 // been created yet.
 func NewInMemoryPrepopulatedDirectory(fileAllocator FileAllocator, symlinkFactory SymlinkFactory, errorLogger util.ErrorLogger, handleAllocator StatefulHandleAllocator, initialContentsSorter Sorter, hiddenFilesMatcher StringMatcher, clock clock.Clock, normalizer ComponentNormalizer, lookupParent ParentLookupFunc, defaultAttributesSetter DefaultAttributesSetter, namedAttributesFactory NamedAttributesFactory) PrepopulatedDirectory {
-	subtree := newInMemorySubtree(fileAllocator, symlinkFactory, errorLogger, handleAllocator, initialContentsSorter, hiddenFilesMatcher, clock, normalizer, defaultAttributesSetter, namedAttributesFactory)
-	d := subtree.createNewDirectory(EmptyInitialContentsFetcher)
-	d.lookupParent.Store(&lookupParent)
-	return d
+	subtree := newInMemorySubtree(fileAllocator, symlinkFactory, errorLogger, handleAllocator, initialContentsSorter, hiddenFilesMatcher, clock, normalizer, lookupParent, defaultAttributesSetter, namedAttributesFactory)
+	return subtree.createNewRootDirectory()
 }
 
 // Initialize the directory with the intended contents if not done so
@@ -362,8 +372,14 @@ func (i *inMemoryPrepopulatedDirectory) getContents() (*inMemoryDirectoryContent
 	return &i.contents, nil
 }
 
+// isDeleted returns whether the directory has been deleted, meaning that
+// no new children may be added to it.
+func (i *inMemoryPrepopulatedDirectory) isDeleted() bool {
+	return i.parent.Load() == nil
+}
+
 func (i *inMemoryPrepopulatedDirectory) markDeleted() {
-	if !i.contents.isDeleted {
+	if !i.isDeleted() {
 		if i.initialContentsFetcher != nil || !i.contents.isDeletable(i.subtree.filesystem.hiddenFilesMatcher) {
 			panic("Attempted to delete a directory that was not empty")
 		}
@@ -382,8 +398,7 @@ func (i *inMemoryPrepopulatedDirectory) markDeleted() {
 			leaf.Unlink()
 		}
 
-		i.contents.isDeleted = true
-		i.lookupParent.Store(nil)
+		i.parent.Store(nil)
 		i.handle.Release()
 		i.Release()
 	}
@@ -606,7 +621,7 @@ func (i *inMemoryPrepopulatedDirectory) CreateChildren(children map[path.Compone
 		return err
 	}
 
-	if contents.isDeleted {
+	if i.isDeleted() {
 		i.lock.Unlock()
 		return syscall.ENOENT
 	}
@@ -681,7 +696,7 @@ func (i *inMemoryPrepopulatedDirectory) CreateAndEnterPrepopulatedDirectory(name
 		return newChild, nil
 	}
 
-	if contents.isDeleted {
+	if i.isDeleted() {
 		i.lock.Unlock()
 		return nil, syscall.ENOENT
 	}
@@ -781,7 +796,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualOpenChild(ctx context.Context, na
 	}
 
 	// File doesn't exist.
-	if contents.isDeleted || createAttributes == nil {
+	if i.isDeleted() || createAttributes == nil {
 		return nil, 0, ChangeInfo{}, StatusErrNoEnt
 	}
 
@@ -870,7 +885,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualLink(ctx context.Context, name pa
 	}
 
 	normalizedName := i.subtree.filesystem.normalizer.Normalize(name)
-	if s := contents.virtualMayAttach(normalizedName); s != StatusOK {
+	if s := contents.virtualMayAttach(i, normalizedName); s != StatusOK {
 		return ChangeInfo{}, s
 	}
 	if s := child.Link(); s != StatusOK {
@@ -927,11 +942,27 @@ func (i *inMemoryPrepopulatedDirectory) VirtualLookup(ctx context.Context, name 
 }
 
 func (i *inMemoryPrepopulatedDirectory) VirtualLookupParent() (Directory, path.Component, Status) {
-	lookupParent := i.lookupParent.Load()
-	if lookupParent == nil {
-		return nil, path.Component{}, StatusErrNoEnt
+	for {
+		parent := i.parent.Load()
+		if parent == nil {
+			return LookupUnknownDirectoryParent()
+		}
+
+		parent.lock.Lock()
+		if i.parent.Load() == parent {
+			if parent == i {
+				lookupParent := i.subtree.filesystem.lookupParent
+				i.lock.Unlock()
+				return lookupParent()
+			}
+			name := i.entryInParent.name
+			parent.lock.Unlock()
+			return parent, name, StatusOK
+		}
+
+		// Directory got moved or deleted. Retry.
+		parent.lock.Unlock()
 	}
-	return (*lookupParent)()
 }
 
 func (i *inMemoryPrepopulatedDirectory) VirtualMkdir(ctx context.Context, name path.Component, createAttributes *Attributes, requested AttributesMask, out *Attributes) (Directory, ChangeInfo, Status) {
@@ -944,7 +975,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualMkdir(ctx context.Context, name p
 	}
 
 	normalizedName := i.subtree.filesystem.normalizer.Normalize(name)
-	if s := contents.virtualMayAttach(normalizedName); s != StatusOK {
+	if s := contents.virtualMayAttach(i, normalizedName); s != StatusOK {
 		return nil, ChangeInfo{}, s
 	}
 	changeIDBefore := contents.changeID
@@ -970,7 +1001,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualMknod(ctx context.Context, name p
 	}
 
 	normalizedName := i.subtree.filesystem.normalizer.Normalize(name)
-	if s := contents.virtualMayAttach(normalizedName); s != StatusOK {
+	if s := contents.virtualMayAttach(i, normalizedName); s != StatusOK {
 		return nil, ChangeInfo{}, s
 	}
 
@@ -1035,13 +1066,19 @@ func (i *inMemoryPrepopulatedDirectory) VirtualReadDir(ctx context.Context, firs
 			// the current directory entry.
 			//
 			// Because we clear directory entries while
-			// detaching, we can detect this and retry by
-			// seeking through the directory once again.
+			// detaching, and assign a new parent or cookie
+			// when attaching them once again, we can detect
+			// this and retry by seeking through the
+			// directory once again.
 			if requested&inMemoryPrepopulatedDirectoryLockedAttributesMask != 0 {
-				if !lockPile.Lock(&directory.lock) && entry.next == nil {
-					lockPile.Unlock(&directory.lock)
-					entry = contents.getEntryAtCookie(entry.cookie)
-					continue
+				cookie := entry.cookie
+				if !lockPile.Lock(&directory.lock) {
+					inSamePlace := directory.parent.Load() == i && entry.next != nil && entry.cookie == cookie
+					if !inSamePlace {
+						lockPile.Unlock(&directory.lock)
+						entry = contents.getEntryAtCookie(cookie)
+						continue
+					}
 				}
 				directory.virtualGetAttributesLocked(requested, &attributes)
 				lockPile.Unlock(&directory.lock)
@@ -1140,7 +1177,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualRename(ctx context.Context, oldNa
 		}
 	} else {
 		// Renaming to a location where no file exists.
-		if newContents.isDeleted {
+		if iNew.isDeleted() {
 			return ChangeInfo{}, ChangeInfo{}, StatusErrNoEnt
 		}
 		oldEntry, ok := oldContents.entriesMap[normalizedOldName]

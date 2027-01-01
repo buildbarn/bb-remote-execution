@@ -28,6 +28,7 @@ func NewInMemoryNamedAttributesFactory(fileAllocator FileAllocator, symlinkFacto
 			/* hiddenFilesPattern = */ func(s string) bool { return false },
 			clock,
 			CaseSensitiveComponentNormalizer,
+			LookupUnknownDirectoryParent,
 			/* defaultAttributesSetter = */ func(requested AttributesMask, attributes *Attributes) {},
 			InNamedAttributeDirectoryNamedAttributesFactory,
 		),
@@ -74,7 +75,7 @@ func (na *inMemoryNamedAttributes) VirtualOpenNamedAttributes(ctx context.Contex
 		}
 
 		// Create a new named attribute directory and attach it.
-		newDirectory := na.subtree.createNewDirectory(EmptyInitialContentsFetcher)
+		newDirectory := na.subtree.createNewRootDirectory()
 		if na.directory.CompareAndSwap(nil, newDirectory) {
 			newDirectory.VirtualGetAttributes(ctx, requested, attributes)
 			return newDirectory, StatusOK

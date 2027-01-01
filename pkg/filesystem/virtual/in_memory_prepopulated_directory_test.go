@@ -1608,6 +1608,98 @@ func TestInMemoryPrepopulatedDirectoryVirtualReadDir(t *testing.T) {
 	require.Equal(t, virtual.StatusOK, d.VirtualReadDir(ctx, 0, inMemoryPrepopulatedDirectoryAttributesMask, reporter))
 }
 
+func TestInMemoryPrepopulatedDirectoryVirtualReadDirInterruptedByRename(t *testing.T) {
+	// VirtualReadDir() may need to drop the lock on the directory
+	// to obtain attributes of a child directory. If that child
+	// directory is renamed in the meantime, we should continue
+	// returning the other children.
+	for name, moveToSubdirectory := range map[string]bool{
+		"SameParent":  false,
+		"OtherParent": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+			handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
+			expectMkdir := func() *mock.MockStatefulDirectoryHandle {
+				handle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+				handle.EXPECT().GetAttributes(gomock.Any(), gomock.Any()).AnyTimes()
+				handle.EXPECT().NotifyEntries(gomock.Any()).AnyTimes()
+				return handle
+			}
+			expectMkdir()
+			defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
+			defaultAttributesSetter.EXPECT().Call(gomock.Any(), gomock.Any()).AnyTimes()
+			d := virtual.NewInMemoryPrepopulatedDirectory(mock.NewMockFileAllocator(ctrl), mock.NewMockSymlinkFactory(ctrl), mock.NewMockErrorLogger(ctrl), handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+
+			file := mock.NewMockLinkableLeaf(ctrl)
+			fetcher := mock.NewMockInitialContentsFetcher(ctrl)
+			expectMkdir()
+			expectMkdir()
+			require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
+				path.MustNewComponent("a_file"):   virtual.InitialChild{}.FromLeaf(file),
+				path.MustNewComponent("b_moved"):  virtual.InitialChild{}.FromDirectory(fetcher),
+				path.MustNewComponent("c_subdir"): virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
+			}, false))
+			child, err := d.LookupChild(path.MustNewComponent("b_moved"))
+			require.NoError(t, err)
+			moved, _ := child.GetPair()
+			child, err = d.LookupChild(path.MustNewComponent("c_subdir"))
+			require.NoError(t, err)
+			subdir, _ := child.GetPair()
+
+			// Keep the lock on the child directory held by
+			// letting it fetch its initial contents.
+			fetching := make(chan struct{})
+			finishFetching := make(chan struct{})
+			fetcher.EXPECT().FetchContents(gomock.Any()).
+				DoAndReturn(func(virtual.FileReadMonitorFactory) (map[path.Component]virtual.InitialChild, error) {
+					close(fetching)
+					<-finishFetching
+					return nil, nil
+				})
+			fetched := make(chan struct{})
+			go func() {
+				moved.LookupAllChildren()
+				close(fetched)
+			}()
+			<-fetching
+
+			// Start reading the directory. The file is
+			// reported while holding the directory's lock,
+			// meaning that the rename is delayed until
+			// VirtualReadDir() waits for the child directory.
+			reading := make(chan struct{})
+			file.EXPECT().VirtualGetAttributes(ctx, virtual.AttributesMaskChangeID, gomock.Any()).
+				Do(func(context.Context, virtual.AttributesMask, *virtual.Attributes) { close(reading) })
+			var reported []string
+			reporter := mock.NewMockDirectoryEntryReporter(ctrl)
+			reporter.EXPECT().ReportEntry(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(nextCookie uint64, name path.Component, child virtual.DirectoryChild, attributes *virtual.Attributes) bool {
+					reported = append(reported, name.String())
+					return true
+				}).AnyTimes()
+			read := make(chan virtual.Status, 1)
+			go func() {
+				read <- d.VirtualReadDir(ctx, 0, virtual.AttributesMaskChangeID, reporter)
+			}()
+			<-reading
+
+			newParent, expectedEntries := virtual.Directory(d), []string{"a_file", "c_subdir", "d_moved"}
+			if moveToSubdirectory {
+				newParent, expectedEntries = subdir, []string{"a_file", "c_subdir"}
+			}
+			_, _, s := d.VirtualRename(ctx, path.MustNewComponent("b_moved"), newParent, path.MustNewComponent("d_moved"))
+			require.Equal(t, virtual.StatusOK, s)
+
+			close(finishFetching)
+			<-fetched
+			require.Equal(t, virtual.StatusOK, <-read)
+			require.Equal(t, expectedEntries, reported)
+		})
+	}
+}
+
 func TestInMemoryPrepopulatedDirectoryVirtualRenameSelfDirectory(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(context.Background(), t)
 
