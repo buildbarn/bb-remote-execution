@@ -68,7 +68,7 @@ func main() {
 		if err := mount.Expose(
 			siblingsGroup,
 			handleAllocator.New().AsStatelessDirectory(
-				virtual.NewStaticDirectory(virtual.CaseSensitiveComponentNormalizer, map[path.Component]virtual.DirectoryChild{
+				virtual.NewStaticDirectory(virtual.CaseSensitiveComponentNormalizer, virtual.RootDirectoryParentLookupFunc, map[path.Component]virtual.DirectoryChild{
 					path.MustNewComponent("tmp"): virtual.DirectoryChild{}.
 						FromLeaf(handleAllocator.New().AsLinkableLeaf(userSettableSymlink)),
 				}),

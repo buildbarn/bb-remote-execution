@@ -16,7 +16,7 @@ func TestStaticDirectoryVirtualLookup(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(context.Background(), t)
 
 	child := mock.NewMockVirtualDirectory(ctrl)
-	d := virtual.NewStaticDirectory(virtual.CaseSensitiveComponentNormalizer, map[path.Component]virtual.DirectoryChild{
+	d := virtual.NewStaticDirectory(virtual.CaseSensitiveComponentNormalizer, virtual.RootDirectoryParentLookupFunc, map[path.Component]virtual.DirectoryChild{
 		path.MustNewComponent("child"): virtual.DirectoryChild{}.FromDirectory(child),
 	})
 
@@ -43,11 +43,37 @@ func TestStaticDirectoryVirtualLookup(t *testing.T) {
 	})
 }
 
+func TestStaticDirectoryVirtualLookupParent(t *testing.T) {
+	ctrl := gomock.NewController(t)
+
+	t.Run("Root", func(t *testing.T) {
+		d := virtual.NewStaticDirectory(virtual.CaseSensitiveComponentNormalizer, virtual.RootDirectoryParentLookupFunc, nil)
+		parent, _, s := d.VirtualLookupParent()
+		require.Equal(t, virtual.StatusOK, s)
+		require.Nil(t, parent)
+	})
+
+	t.Run("Child", func(t *testing.T) {
+		expectedParent := mock.NewMockVirtualDirectory(ctrl)
+		d := virtual.NewStaticDirectory(
+			virtual.CaseSensitiveComponentNormalizer,
+			func() (virtual.Directory, path.Component, virtual.Status) {
+				return expectedParent, path.MustNewComponent("child"), virtual.StatusOK
+			},
+			nil,
+		)
+		parent, name, s := d.VirtualLookupParent()
+		require.Equal(t, virtual.StatusOK, s)
+		require.Same(t, expectedParent, parent)
+		require.Equal(t, path.MustNewComponent("child"), name)
+	})
+}
+
 func TestStaticDirectoryVirtualOpenChild(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(context.Background(), t)
 
 	child := mock.NewMockVirtualDirectory(ctrl)
-	d := virtual.NewStaticDirectory(virtual.CaseSensitiveComponentNormalizer, map[path.Component]virtual.DirectoryChild{
+	d := virtual.NewStaticDirectory(virtual.CaseSensitiveComponentNormalizer, virtual.RootDirectoryParentLookupFunc, map[path.Component]virtual.DirectoryChild{
 		path.MustNewComponent("child"): virtual.DirectoryChild{}.FromDirectory(child),
 	})
 
@@ -121,7 +147,7 @@ func TestStaticDirectoryVirtualReadDir(t *testing.T) {
 
 	childA := mock.NewMockVirtualDirectory(ctrl)
 	childB := mock.NewMockVirtualDirectory(ctrl)
-	d := virtual.NewStaticDirectory(virtual.CaseSensitiveComponentNormalizer, map[path.Component]virtual.DirectoryChild{
+	d := virtual.NewStaticDirectory(virtual.CaseSensitiveComponentNormalizer, virtual.RootDirectoryParentLookupFunc, map[path.Component]virtual.DirectoryChild{
 		path.MustNewComponent("a"): virtual.DirectoryChild{}.FromDirectory(childA),
 		path.MustNewComponent("b"): virtual.DirectoryChild{}.FromDirectory(childB),
 	})
@@ -231,7 +257,7 @@ func TestStaticDirectoryCaseInsensitive(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(context.Background(), t)
 
 	child := mock.NewMockVirtualDirectory(ctrl)
-	d := virtual.NewStaticDirectory(virtual.CaseInsensitiveComponentNormalizer, map[path.Component]virtual.DirectoryChild{
+	d := virtual.NewStaticDirectory(virtual.CaseInsensitiveComponentNormalizer, virtual.RootDirectoryParentLookupFunc, map[path.Component]virtual.DirectoryChild{
 		path.MustNewComponent("Child"): virtual.DirectoryChild{}.FromDirectory(child),
 	})
 

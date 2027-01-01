@@ -27,6 +27,17 @@ type ChangeInfo struct {
 // Directory.VirtualLookup().
 type DirectoryChild = Child[Directory, Leaf, Node]
 
+// ParentLookupFunc is a callback that is used by directories that don't
+// keep track of their own location to implement
+// Directory.VirtualLookupParent().
+type ParentLookupFunc func() (Directory, path.Component, Status)
+
+// RootDirectoryParentLookupFunc is an implementation of ParentLookupFunc
+// for directories that are placed at the root of the file system.
+func RootDirectoryParentLookupFunc() (Directory, path.Component, Status) {
+	return nil, path.Component{}, StatusOK
+}
+
 // Directory node that is exposed through FUSE using
 // SimpleRawFileSystem, or through NFSv4. The names of all of these
 // operations are prefixed with 'Virtual' to ensure they don't collide
@@ -52,6 +63,16 @@ type Directory interface {
 	// VirtualLookup obtains the inode corresponding with a child
 	// stored within the directory.
 	VirtualLookup(ctx context.Context, name path.Component, requested AttributesMask, out *Attributes) (DirectoryChild, Status)
+	// VirtualLookupParent obtains the parent directory, and the name
+	// under which the current directory is stored within it.
+	//
+	// If the current directory is the root directory, the returned
+	// directory is nil. If the parent is not known, this method
+	// fails with StatusErrNoEnt. This is the case for directories
+	// that have been removed, and ones that may be stored in
+	// multiple places (e.g., ones backed by the Content Addressable
+	// Storage).
+	VirtualLookupParent() (Directory, path.Component, Status)
 	// VirtualMkdir creates an empty directory within the current
 	// directory.
 	VirtualMkdir(ctx context.Context, name path.Component, createAttributes *Attributes, requested AttributesMask, createdDirectoryAttributes *Attributes) (Directory, ChangeInfo, Status)

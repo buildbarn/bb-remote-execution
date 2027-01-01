@@ -1465,15 +1465,25 @@ func (s *compoundState) opLookup(ctx context.Context, args *nfsv4.Lookup4args) n
 }
 
 func (s *compoundState) opLookupp(ctx context.Context) nfsv4.Lookupp4res {
-	if _, st := s.currentFileHandle.getDirectoryOrSymlink(ctx); st != nfsv4.NFS4_OK {
+	currentDirectory, st := s.currentFileHandle.getDirectoryOrSymlink(ctx)
+	if st != nfsv4.NFS4_OK {
 		return nfsv4.Lookupp4res{Status: st}
 	}
-
-	// TODO: Do we want to implement this method as well? For most
-	// directory types (e.g., CAS backed directories) this method is
-	// hard to implement, as they don't necessarily have a single
-	// parent.
-	return nfsv4.Lookupp4res{Status: nfsv4.NFS4ERR_NOENT}
+	parentDirectory, _, vs := currentDirectory.VirtualLookupParent()
+	if vs != virtual.StatusOK {
+		return nfsv4.Lookupp4res{Status: toNFSv4Status(vs)}
+	}
+	if parentDirectory == nil {
+		// Already at the root directory.
+		return nfsv4.Lookupp4res{Status: nfsv4.NFS4ERR_NOENT}
+	}
+	var attributes virtual.Attributes
+	parentDirectory.VirtualGetAttributes(ctx, virtual.AttributesMaskFileHandle, &attributes)
+	s.currentFileHandle = nfs40FileHandle{
+		handle: attributes.GetFileHandle(),
+		node:   virtual.DirectoryChild{}.FromDirectory(parentDirectory),
+	}
+	return nfsv4.Lookupp4res{Status: nfsv4.NFS4_OK}
 }
 
 func (s *compoundState) opNverify(ctx context.Context, args *nfsv4.Nverify4args) nfsv4.Nverify4res {

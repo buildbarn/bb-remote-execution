@@ -26,6 +26,13 @@ func (ReadOnlyDirectory) VirtualLink(ctx context.Context, name path.Component, l
 	return ChangeInfo{}, StatusErrROFS
 }
 
+// VirtualLookupParent obtains the parent directory of a read-only
+// directory. Because read-only directories may be stored in multiple
+// places, we assume that the parent is not known.
+func (ReadOnlyDirectory) VirtualLookupParent() (Directory, path.Component, Status) {
+	return nil, path.Component{}, StatusErrNoEnt
+}
+
 // VirtualMkdir is an implementation of the mkdir() system call that
 // treats the target directory as being read-only.
 func (ReadOnlyDirectory) VirtualMkdir(ctx context.Context, name path.Component, createAttributes *Attributes, requested AttributesMask, out *Attributes) (Directory, ChangeInfo, Status) {
