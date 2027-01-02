@@ -43,13 +43,11 @@ type fuseMount struct {
 }
 
 type nfsv4Mount struct {
-	mountPath                        string
-	configuration                    *pb.NFSv4MountConfiguration
-	handleAllocator                  *virtual.NFSStatefulHandleAllocator
-	fsName                           string
-	rootDirectoryAttributeCaching    AttributeCachingDuration
-	childDirectoriesAttributeCaching AttributeCachingDuration
-	leavesAttributeCaching           AttributeCachingDuration
+	mountPath              string
+	configuration          *pb.NFSv4MountConfiguration
+	handleAllocator        *virtual.NFSStatefulHandleAllocator
+	fsName                 string
+	leavesAttributeCaching bool
 }
 
 type winfspMount struct {
@@ -176,7 +174,11 @@ func (m *nfsv4Mount) Expose(terminationGroup program.Group, rootDirectory virtua
 // NewMountFromConfiguration creates a new FUSE mount based on options
 // specified in a configuration message and starts processing of
 // incoming requests.
-func NewMountFromConfiguration(configuration *pb.MountConfiguration, fsName string, rootDirectoryAttributeCaching, childDirectoriesAttributeCaching, leavesAttributeCaching AttributeCachingDuration, caseSensitive bool) (Mount, virtual.StatefulHandleAllocator, error) {
+//
+// Attributes of leaves, such as the size of files and the target of
+// symbolic links, may only be cached if they aren't changed by means
+// other than the mount.
+func NewMountFromConfiguration(configuration *pb.MountConfiguration, fsName string, leavesAttributeCaching, caseSensitive bool) (Mount, virtual.StatefulHandleAllocator, error) {
 	if configuration == nil {
 		return nil, nil, status.Error(codes.InvalidArgument, "No mount configuration provided")
 	}
@@ -193,15 +195,13 @@ func NewMountFromConfiguration(configuration *pb.MountConfiguration, fsName stri
 	case *pb.MountConfiguration_Nfsv4:
 		handleAllocator := virtual.NewNFSHandleAllocator(random.NewFastSingleThreadedGenerator())
 		mount := &nfsv4Mount{
-			mountPath:                        configuration.MountPath,
-			configuration:                    backend.Nfsv4,
-			handleAllocator:                  handleAllocator,
-			fsName:                           fsName,
-			rootDirectoryAttributeCaching:    rootDirectoryAttributeCaching,
-			childDirectoriesAttributeCaching: childDirectoriesAttributeCaching,
-			leavesAttributeCaching:           leavesAttributeCaching,
+			mountPath:              configuration.MountPath,
+			configuration:          backend.Nfsv4,
+			handleAllocator:        handleAllocator,
+			fsName:                 fsName,
+			leavesAttributeCaching: leavesAttributeCaching,
 		}
-		if backend.Nfsv4.GetDarwin() != nil && childDirectoriesAttributeCaching != NoAttributeCaching {
+		if backend.Nfsv4.GetDarwin() != nil {
 			return mount, virtual.NewDirectoryRefreshingHandleAllocator(
 				handleAllocator,
 				newDarwinDirectoryRefresher(configuration.MountPath),

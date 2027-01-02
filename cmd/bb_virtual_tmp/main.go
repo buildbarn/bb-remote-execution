@@ -57,9 +57,7 @@ func main() {
 		mount, handleAllocator, err := virtual_configuration.NewMountFromConfiguration(
 			configuration.Mount,
 			"bb_virtual_tmp",
-			/* rootDirectory = */ virtual_configuration.LongAttributeCaching,
-			/* childDirectories = */ virtual_configuration.LongAttributeCaching,
-			/* leaves = */ virtual_configuration.NoAttributeCaching,
+			/* leavesAttributeCaching = */ false,
 			/* caseSensitive = */ true,
 		)
 		if err != nil {

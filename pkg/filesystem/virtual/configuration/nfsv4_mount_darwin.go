@@ -37,9 +37,15 @@ func writeNfstime32(d time.Duration, w io.Writer) {
 	t.WriteTo(w)
 }
 
-func writeAttributeCachingDuration(d *AttributeCachingDuration, w io.Writer) {
-	writeNfstime32(d.minimum, w)
-	writeNfstime32(d.maximum, w)
+// writeAttributeCachingDuration writes the minimum and maximum amount
+// of time the client may cache attributes.
+func writeAttributeCachingDuration(enabled bool, w io.Writer) {
+	var minimum, maximum time.Duration
+	if enabled {
+		minimum, maximum = time.Minute, 5*time.Minute
+	}
+	writeNfstime32(minimum, w)
+	writeNfstime32(maximum, w)
 }
 
 func (m *nfsv4Mount) mount(terminationGroup program.Group, rpcServer *rpcserver.Server) error {
@@ -126,10 +132,13 @@ func (m *nfsv4Mount) mount(terminationGroup program.Group, rpcServer *rpcserver.
 	// Set attribute caching durations. This needs to be set at
 	// mount time, as NFSv4 provides no facilities for conveying
 	// this on a per GETATTR response basis.
+	//
+	// Directories can always be cached, as NotifyEntries() forces
+	// the client to refresh them.
 	attrMask[0] |= (1 << nfs_sys_prot.NFS_MATTR_ATTRCACHE_REG_MIN) | (1 << nfs_sys_prot.NFS_MATTR_ATTRCACHE_REG_MAX)
-	writeAttributeCachingDuration(&m.leavesAttributeCaching, &attrVals)
+	writeAttributeCachingDuration(m.leavesAttributeCaching, &attrVals)
 	attrMask[0] |= (1 << nfs_sys_prot.NFS_MATTR_ATTRCACHE_DIR_MIN) | (1 << nfs_sys_prot.NFS_MATTR_ATTRCACHE_DIR_MAX)
-	writeAttributeCachingDuration(&m.childDirectoriesAttributeCaching, &attrVals)
+	writeAttributeCachingDuration(true, &attrVals)
 
 	// "ticotsord" is the X/Open Transport Interface (XTI)
 	// equivalent of AF_LOCAL with SOCK_STREAM.
@@ -150,13 +159,13 @@ func (m *nfsv4Mount) mount(terminationGroup program.Group, rpcServer *rpcserver.
 	attrMask[0] |= 1 << nfs_sys_prot.NFS_MATTR_LOCAL_NFS_PORT
 	nfs_sys_prot.WriteNfsMattrLocalNfsPort(&attrVals, osConfiguration.SocketPath)
 
-	if m.leavesAttributeCaching == NoAttributeCaching {
+	if !m.leavesAttributeCaching {
 		attrMask[1] |= 1 << (nfs_sys_prot.NFS_MATTR_READLINK_NOCACHE - 32)
 		nfs_sys_prot.NFS_READLINK_CACHE_MODE_FULLY_UNCACHED.WriteTo(&attrVals)
 	}
 
 	attrMask[1] |= (1 << (nfs_sys_prot.NFS_MATTR_ATTRCACHE_ROOTDIR_MIN - 32)) | (1 << (nfs_sys_prot.NFS_MATTR_ATTRCACHE_ROOTDIR_MAX - 32))
-	writeAttributeCachingDuration(&m.rootDirectoryAttributeCaching, &attrVals)
+	writeAttributeCachingDuration(true, &attrVals)
 
 	if osConfiguration.AccessCacheSize > 0 {
 		attrMask[1] |= 1 << (nfs_sys_prot.NFS_MATTR_ACCESS_CACHE - 32)
