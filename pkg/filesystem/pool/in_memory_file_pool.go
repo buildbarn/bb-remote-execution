@@ -10,7 +10,7 @@ type inMemoryFilePool struct{}
 
 func (inMemoryFilePool) NewFile(holeSource HoleSource, size uint64) (filesystem.FileReadWriter, error) {
 	// Files are stored contiguously, so copy the contents of the
-	// hole source up front.
+	// hole source up front. It is not needed afterwards.
 	var data []byte
 	if size > 0 {
 		data = make([]byte, size)
@@ -18,22 +18,19 @@ func (inMemoryFilePool) NewFile(holeSource HoleSource, size uint64) (filesystem.
 			return nil, err
 		}
 	}
-	return &inMemoryFile{
-		holeSource: holeSource,
-		data:       data,
-	}, nil
+	if err := holeSource.Close(); err != nil {
+		return nil, err
+	}
+	return &inMemoryFile{data: data}, nil
 }
 
 type inMemoryFile struct {
-	holeSource HoleSource
-	data       []byte
+	data []byte
 }
 
 func (f *inMemoryFile) Close() error {
-	err := f.holeSource.Close()
-	f.holeSource = nil
 	f.data = nil
-	return err
+	return nil
 }
 
 func (f *inMemoryFile) GetNextRegionOffset(off int64, regionType filesystem.RegionType) (int64, error) {

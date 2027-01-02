@@ -84,12 +84,13 @@ func TestInMemoryFilePool(t *testing.T) {
 
 	t.Run("HoleSource", func(t *testing.T) {
 		// The initial contents of the file should be obtained
-		// from the hole source.
+		// from the hole source, which can be closed immediately.
 		holeSource := mock.NewMockHoleSource(ctrl)
 		holeSource.EXPECT().ReadAt(gomock.Len(5), int64(0)).
 			DoAndReturn(func(p []byte, off int64) (int, error) {
 				return copy(p, "Hello"), nil
 			})
+		holeSource.EXPECT().Close()
 		f, err := fp.NewFile(holeSource, 5)
 		require.NoError(t, err)
 
@@ -103,9 +104,7 @@ func TestInMemoryFilePool(t *testing.T) {
 		require.Equal(t, io.EOF, err)
 		require.Equal(t, []byte("Helly!"), p[:6])
 
-		// Closing the file should close the hole source.
-		holeSource.EXPECT().Close().Return(status.Error(codes.Internal, "Disk on fire"))
-		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Disk on fire"), f.Close())
+		require.NoError(t, f.Close())
 	})
 
 	t.Run("HoleSourceReadFailure", func(t *testing.T) {
@@ -113,6 +112,13 @@ func TestInMemoryFilePool(t *testing.T) {
 		holeSource.EXPECT().ReadAt(gomock.Len(5), int64(0)).
 			Return(0, status.Error(codes.Internal, "Disk on fire"))
 		_, err := fp.NewFile(holeSource, 5)
+		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Disk on fire"), err)
+	})
+
+	t.Run("HoleSourceCloseFailure", func(t *testing.T) {
+		holeSource := mock.NewMockHoleSource(ctrl)
+		holeSource.EXPECT().Close().Return(status.Error(codes.Internal, "Disk on fire"))
+		_, err := fp.NewFile(holeSource, 0)
 		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Disk on fire"), err)
 	})
 }
