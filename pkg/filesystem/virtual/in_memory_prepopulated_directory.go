@@ -943,14 +943,11 @@ func (i *inMemoryPrepopulatedDirectory) VirtualLookup(ctx context.Context, name 
 }
 
 func (i *inMemoryPrepopulatedDirectory) VirtualLookupParent() (Directory, path.Component, Status) {
-	for {
-		parent := i.parent.Load()
-		if parent == nil {
-			return LookupUnknownParent()
-		}
-
+	parent := i.parent.Load()
+	for parent != nil {
 		parent.lock.Lock()
-		if i.parent.Load() == parent {
+		currentParent := i.parent.Load()
+		if currentParent == parent {
 			if parent == i {
 				lookupParent := i.subtree.filesystem.lookupParent
 				i.lock.Unlock()
@@ -963,7 +960,9 @@ func (i *inMemoryPrepopulatedDirectory) VirtualLookupParent() (Directory, path.C
 
 		// Directory got moved or deleted. Retry.
 		parent.lock.Unlock()
+		parent = currentParent
 	}
+	return LookupUnknownParent()
 }
 
 func (i *inMemoryPrepopulatedDirectory) VirtualMkdir(ctx context.Context, name path.Component, createAttributes *Attributes, requested AttributesMask, out *Attributes) (Directory, ChangeInfo, Status) {
