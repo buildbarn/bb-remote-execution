@@ -1,7 +1,6 @@
 package nfsv4
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"log"
@@ -12,6 +11,7 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/jmespath"
 	"github.com/buildbarn/go-xdr/pkg/protocols/rpcv2"
 	"github.com/buildbarn/go-xdr/pkg/rpcserver"
+	"github.com/buildbarn/go-xdr/pkg/wire"
 )
 
 // SystemAuthenticatorCacheKey is the key type that's used by
@@ -58,20 +58,20 @@ func (a *systemAuthenticator) Authenticate(ctx context.Context, credentials, ver
 			a.evictionSet.Touch(key)
 		} else {
 			// Parse system authentication data.
-			var credentialsBody rpcv2.AuthsysParms
-			b := bytes.NewBuffer(credentials.Body)
-			if _, err := credentialsBody.ReadFrom(b); err != nil || b.Len() != 0 {
+			d := wire.NewDecoder(credentials.Body)
+			credentialsBody := rpcv2.DecodeAuthsysParms(&d)
+			if err := d.Finish(); err != nil {
 				return nil, rpcv2.OpaqueAuth{}, rpcv2.AUTH_BADCRED
 			}
 
 			// Convert to authentication metadata.
-			gids := make([]any, 0, len(credentialsBody.Gids))
-			for _, gid := range credentialsBody.Gids {
+			gids := make([]any, 0, credentialsBody.Gids.Len())
+			for gid, ok := credentialsBody.Gids.Next(); ok; gid, ok = credentialsBody.Gids.Next() {
 				gids = append(gids, gid)
 			}
 			raw, err := a.metadataExtractor.Search(map[string]any{
 				"stamp":       credentialsBody.Stamp,
-				"machinename": credentialsBody.Machinename,
+				"machinename": string(credentialsBody.Machinename),
 				"uid":         credentialsBody.Uid,
 				"gid":         credentialsBody.Gid,
 				"gids":        gids,

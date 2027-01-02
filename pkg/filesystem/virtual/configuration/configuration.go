@@ -56,6 +56,12 @@ type winfspMount struct {
 	caseSensitive bool
 }
 
+// maximumParametersSizeBytes is the maximum size of the parameters of
+// NFSv4 requests. As NFSv4.0 clients are free to choose the size of
+// WRITE operations, this value is far larger than what's needed in
+// practice. Memory is only allocated as data arrives.
+const maximumParametersSizeBytes = 64 * 1024 * 1024
+
 // newDarwinDirectoryRefresher creates a callback that forces the macOS
 // NFSv4 client to discard what it has cached for a directory.
 //
@@ -125,8 +131,20 @@ func (m *nfsv4Mount) Expose(terminationGroup program.Group, rootDirectory virtua
 	// Create a single server that is capable of accepting both
 	// NFSv4.0 and NFSv4.1 requests.
 	openedFilesPool := nfsv4.NewOpenedFilesPool(m.handleAllocator.ResolveHandle)
-	program := nfsv4.NewMinorVersionFallbackProgram([]nfsv4_xdr.Nfs4Program{
-		nfsv4.NewNFS41Program(
+	service := nfsv4.NewMinorVersionService(map[uint32]rpcserver.Service{
+		0: nfsv4_xdr.NewNfs4ProgramService(nfsv4.NewNFS40Program(
+			rootDirectory,
+			openedFilesPool,
+			random.NewFastSingleThreadedGenerator(),
+			rebootVerifier,
+			stateIDOtherPrefix,
+			clock.SystemClock,
+			enforcedLeaseTime.AsDuration(),
+			announcedLeaseTime.AsDuration(),
+			path.LocalFormat,
+			[]rpcv2.AuthFlavor{rpcv2.AUTH_NONE},
+		)),
+		1: nfsv4_xdr.NewNfs4ProgramService(nfsv4.NewNFS41Program(
 			rootDirectory,
 			openedFilesPool,
 			serverOwner,
@@ -145,28 +163,14 @@ func (m *nfsv4Mount) Expose(terminationGroup program.Group, rootDirectory virtua
 			enforcedLeaseTime.AsDuration(),
 			announcedLeaseTime.AsDuration(),
 			path.LocalFormat,
-			[]nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}},
-		),
-		nfsv4.NewNFS40Program(
-			rootDirectory,
-			openedFilesPool,
-			random.NewFastSingleThreadedGenerator(),
-			rebootVerifier,
-			stateIDOtherPrefix,
-			clock.SystemClock,
-			enforcedLeaseTime.AsDuration(),
-			announcedLeaseTime.AsDuration(),
-			path.LocalFormat,
-			[]nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}},
-		),
+			[]rpcv2.AuthFlavor{rpcv2.AUTH_NONE},
+		)),
 	})
 
 	// Create an RPC server that offers the NFSv4 program.
 	rpcServer := rpcserver.NewServer(map[uint32]rpcserver.Service{
-		nfsv4_xdr.NFS4_PROGRAM_PROGRAM_NUMBER: nfsv4_xdr.NewNfs4ProgramService(
-			nfsv4.NewMetricsProgram(program),
-		),
-	}, authenticator)
+		nfsv4_xdr.NFS4_PROGRAM_PROGRAM_NUMBER: nfsv4.NewMetricsService(service),
+	}, authenticator, maximumParametersSizeBytes)
 
 	return m.mount(terminationGroup, rpcServer)
 }

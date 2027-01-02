@@ -38,73 +38,49 @@ func randomNumberGeneratorExpectRead(randomNumberGenerator *mock.MockSingleThrea
 		})
 }
 
-func setClientIDForTesting(ctx context.Context, t *testing.T, randomNumberGenerator *mock.MockSingleThreadedGenerator, program nfsv4_xdr.Nfs4Program, shortClientID nfsv4_xdr.Clientid4) {
+func setClientIDForTesting(ctx context.Context, t *testing.T, randomNumberGenerator *mock.MockSingleThreadedGenerator, program *testProgram, shortClientID nfsv4_xdr.Clientid4) {
 	randomNumberGenerator.EXPECT().Uint64().Return(uint64(shortClientID))
 	randomNumberGeneratorExpectRead(randomNumberGenerator, []byte{0xf8, 0x6e, 0x57, 0x12, 0x9c, 0x7a, 0x62, 0x8a})
 
-	res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag: "setclientid",
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_SETCLIENTID{
-				Opsetclientid: nfsv4_xdr.Setclientid4args{
-					Client: nfsv4_xdr.NfsClientId4{
-						Verifier: nfsv4_xdr.Verifier4{0x95, 0x38, 0xc4, 0xfc, 0x81, 0x3e, 0x92, 0x2a},
-						Id:       []byte{0xa6, 0x9d, 0x64, 0x34, 0xdb, 0xcb, 0x09, 0x53},
-					},
-					Callback: nfsv4_xdr.CbClient4{
-						CbProgram: 0x8554a7c7,
-						CbLocation: nfsv4_xdr.Clientaddr4{
-							NaRNetid: "tcp",
-							NaRAddr:  "127.0.0.1.196.95",
-						},
-					},
-					CallbackIdent: 0xa2bef9ca,
+	res, err := program.compound(ctx, "setclientid", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		operations.Add().OP_SETCLIENTID().WriteValue(nfsv4_xdr.Setclientid4args{
+			Client: nfsv4_xdr.NfsClientId4{
+				Verifier: nfsv4_xdr.Verifier4{0x95, 0x38, 0xc4, 0xfc, 0x81, 0x3e, 0x92, 0x2a},
+				Id:       []byte{0xa6, 0x9d, 0x64, 0x34, 0xdb, 0xcb, 0x09, 0x53},
+			},
+			Callback: nfsv4_xdr.CbClient4{
+				CbProgram: 0x8554a7c7,
+				CbLocation: nfsv4_xdr.Clientaddr4{
+					NaRNetid: []byte("tcp"),
+					NaRAddr:  []byte("127.0.0.1.196.95"),
 				},
 			},
-		},
+			CallbackIdent: 0xa2bef9ca,
+		})
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "setclientid",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_SETCLIENTID{
-				Opsetclientid: &nfsv4_xdr.Setclientid4res_NFS4_OK{
-					Resok4: nfsv4_xdr.Setclientid4resok{
-						Clientid:           shortClientID,
-						SetclientidConfirm: nfsv4_xdr.Verifier4{0xf8, 0x6e, 0x57, 0x12, 0x9c, 0x7a, 0x62, 0x8a},
-					},
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4_OK,
+	requireResponse(t, nfsv4_xdr.NFS4_OK, "setclientid", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		results.Add().OP_SETCLIENTID().NFS4_OK(nfsv4_xdr.Setclientid4resok{
+			Clientid:           shortClientID,
+			SetclientidConfirm: nfsv4_xdr.Verifier4{0xf8, 0x6e, 0x57, 0x12, 0x9c, 0x7a, 0x62, 0x8a},
+		})
 	}, res)
 
-	res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag: "setclientid",
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_SETCLIENTID_CONFIRM{
-				OpsetclientidConfirm: nfsv4_xdr.SetclientidConfirm4args{
-					Clientid:           shortClientID,
-					SetclientidConfirm: nfsv4_xdr.Verifier4{0xf8, 0x6e, 0x57, 0x12, 0x9c, 0x7a, 0x62, 0x8a},
-				},
-			},
-		},
+	res, err = program.compound(ctx, "setclientid", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		operations.Add().OP_SETCLIENTID_CONFIRM(nfsv4_xdr.SetclientidConfirm4args{
+			Clientid:           shortClientID,
+			SetclientidConfirm: nfsv4_xdr.Verifier4{0xf8, 0x6e, 0x57, 0x12, 0x9c, 0x7a, 0x62, 0x8a},
+		})
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "setclientid",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_SETCLIENTID_CONFIRM{
-				OpsetclientidConfirm: nfsv4_xdr.SetclientidConfirm4res{
-					Status: nfsv4_xdr.NFS4_OK,
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4_OK,
+	requireResponse(t, nfsv4_xdr.NFS4_OK, "setclientid", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		results.Add().OP_SETCLIENTID_CONFIRM(nfsv4_xdr.SetclientidConfirm4res{
+			Status: nfsv4_xdr.NFS4_OK,
+		})
 	}, res)
 }
 
-func openUnconfirmedFileForTesting(ctx context.Context, t *testing.T, randomNumberGenerator *mock.MockSingleThreadedGenerator, program nfsv4_xdr.Nfs4Program, rootDirectory *mock.MockVirtualDirectory, leaf *mock.MockVirtualLeaf, fileHandle nfsv4_xdr.NfsFh4, shortClientID nfsv4_xdr.Clientid4, seqID nfsv4_xdr.Seqid4, stateIDOther [nfsv4_xdr.NFS4_OTHER_SIZE]byte) {
+func openUnconfirmedFileForTesting(ctx context.Context, t *testing.T, randomNumberGenerator *mock.MockSingleThreadedGenerator, program *testProgram, rootDirectory *mock.MockVirtualDirectory, leaf *mock.MockVirtualLeaf, fileHandle nfsv4_xdr.NfsFh4, shortClientID nfsv4_xdr.Clientid4, seqID nfsv4_xdr.Seqid4, stateIDOther [nfsv4_xdr.NFS4_OTHER_SIZE]byte) {
 	rootDirectory.EXPECT().VirtualOpenChild(
 		ctx,
 		path.MustNewComponent("Hello"),
@@ -122,108 +98,69 @@ func openUnconfirmedFileForTesting(ctx context.Context, t *testing.T, randomNumb
 	})
 	randomNumberGeneratorExpectRead(randomNumberGenerator, stateIDOther[4:])
 
-	res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag: "open",
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-			&nfsv4_xdr.NfsArgop4_OP_OPEN{
-				Opopen: nfsv4_xdr.Open4args{
-					Seqid:       seqID,
-					ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-					ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-					Owner: nfsv4_xdr.OpenOwner4{
-						Clientid: shortClientID,
-						Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
-					},
-					Openhow: &nfsv4_xdr.Openflag4_default{},
-					Claim: &nfsv4_xdr.OpenClaim4_CLAIM_NULL{
-						File: "Hello",
-					},
-				},
-			},
-			&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-		},
+	res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		operations.Add().OP_PUTROOTFH()
+		args := operations.Add().OP_OPEN()
+		args.SetSeqid(seqID)
+		args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_READ)
+		args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+		args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+			Clientid: shortClientID,
+			Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
+		})
+		afterOwner := args.AfterOwner()
+		afterOwner.Openhow().Default(0)
+		afterOwner.AfterOpenhow().Claim().CLAIM_NULL([]byte("Hello"))
+		operations.Add().OP_GETFH()
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "open",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-				Opputrootfh: nfsv4_xdr.Putrootfh4res{
-					Status: nfsv4_xdr.NFS4_OK,
-				},
-			},
-			&nfsv4_xdr.NfsResop4_OP_OPEN{
-				Opopen: &nfsv4_xdr.Open4res_NFS4_OK{
-					Resok4: nfsv4_xdr.Open4resok{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: stateIDOther,
-						},
-						Cinfo: nfsv4_xdr.ChangeInfo4{
-							Atomic: true,
-							Before: 0x29291f1b07caf9ea,
-							After:  0x360e671892329978,
-						},
-						Rflags:     nfsv4_xdr.OPEN4_RESULT_CONFIRM | nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX,
-						Attrset:    nfsv4_xdr.Bitmap4{},
-						Delegation: &nfsv4_xdr.OpenDelegation4_OPEN_DELEGATE_NONE{},
-					},
-				},
-			},
-			&nfsv4_xdr.NfsResop4_OP_GETFH{
-				Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
-					Resok4: nfsv4_xdr.Getfh4resok{
-						Object: fileHandle,
-					},
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4_OK,
+	requireResponse(t, nfsv4_xdr.NFS4_OK, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+			Status: nfsv4_xdr.NFS4_OK,
+		})
+		resok := results.Add().OP_OPEN().NFS4_OK()
+		resok.SetStateid(nfsv4_xdr.Stateid4{
+			Seqid: 1,
+			Other: stateIDOther,
+		})
+		resok.SetCinfo(nfsv4_xdr.ChangeInfo4{
+			Atomic: true,
+			Before: 0x29291f1b07caf9ea,
+			After:  0x360e671892329978,
+		})
+		resok.SetRflags(nfsv4_xdr.OPEN4_RESULT_CONFIRM | nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX)
+		resok.Attrset()
+		resok.AfterAttrset().Delegation().OPEN_DELEGATE_NONE()
+		results.Add().OP_GETFH().NFS4_OK().WriteValue(nfsv4_xdr.Getfh4resok{
+			Object: fileHandle,
+		})
 	}, res)
 }
 
-func openConfirmForTesting(ctx context.Context, t *testing.T, randomNumberGenerator *mock.MockSingleThreadedGenerator, program nfsv4_xdr.Nfs4Program, fileHandle nfsv4_xdr.NfsFh4, seqID nfsv4_xdr.Seqid4, stateIDOther [nfsv4_xdr.NFS4_OTHER_SIZE]byte) {
-	res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag: "open_confirm",
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-				Opputfh: nfsv4_xdr.Putfh4args{
-					Object: fileHandle,
-				},
+func openConfirmForTesting(ctx context.Context, t *testing.T, randomNumberGenerator *mock.MockSingleThreadedGenerator, program *testProgram, fileHandle nfsv4_xdr.NfsFh4, seqID nfsv4_xdr.Seqid4, stateIDOther [nfsv4_xdr.NFS4_OTHER_SIZE]byte) {
+	res, err := program.compound(ctx, "open_confirm", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+			Object: fileHandle,
+		})
+		operations.Add().OP_OPEN_CONFIRM(nfsv4_xdr.OpenConfirm4args{
+			OpenStateid: nfsv4_xdr.Stateid4{
+				Seqid: 1,
+				Other: stateIDOther,
 			},
-			&nfsv4_xdr.NfsArgop4_OP_OPEN_CONFIRM{
-				OpopenConfirm: nfsv4_xdr.OpenConfirm4args{
-					OpenStateid: nfsv4_xdr.Stateid4{
-						Seqid: 1,
-						Other: stateIDOther,
-					},
-					Seqid: seqID,
-				},
-			},
-		},
+			Seqid: seqID,
+		})
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "open_confirm",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_PUTFH{
-				Opputfh: nfsv4_xdr.Putfh4res{
-					Status: nfsv4_xdr.NFS4_OK,
-				},
+	requireResponse(t, nfsv4_xdr.NFS4_OK, "open_confirm", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+			Status: nfsv4_xdr.NFS4_OK,
+		})
+		results.Add().OP_OPEN_CONFIRM().NFS4_OK(nfsv4_xdr.OpenConfirm4resok{
+			OpenStateid: nfsv4_xdr.Stateid4{
+				Seqid: 2,
+				Other: stateIDOther,
 			},
-			&nfsv4_xdr.NfsResop4_OP_OPEN_CONFIRM{
-				OpopenConfirm: &nfsv4_xdr.OpenConfirm4res_NFS4_OK{
-					Resok4: nfsv4_xdr.OpenConfirm4resok{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 2,
-							Other: stateIDOther,
-						},
-					},
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4_OK,
+		})
 	}, res)
 }
 
@@ -240,31 +177,18 @@ func TestNFS40ProgramCompound_OP_ACCESS(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x96, 0x63, 0x54, 0xf1, 0xa2, 0x6b, 0x8c, 0x61}
 	stateIDOtherPrefix := [...]byte{0x68, 0x78, 0x20, 0xb7}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoFileHandle", func(t *testing.T) {
 		// Calling ACCESS without a file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "access",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_ACCESS{
-					Opaccess: nfsv4_xdr.Access4args{
-						Access: nfsv4_xdr.ACCESS4_READ,
-					},
-				},
-			},
+		res, err := program.compound(ctx, "access", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_ACCESS(nfsv4_xdr.Access4args{
+				Access: nfsv4_xdr.ACCESS4_READ,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "access",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_ACCESS{
-					Opaccess: &nfsv4_xdr.Access4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "access", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_ACCESS().Default(nfsv4_xdr.NFS4ERR_NOFILEHANDLE)
 		}, res)
 	})
 
@@ -275,36 +199,21 @@ func TestNFS40ProgramCompound_OP_ACCESS(t *testing.T) {
 				attributes.SetPermissions(virtual.PermissionsExecute)
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "access",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_ACCESS{
-					Opaccess: nfsv4_xdr.Access4args{
-						Access: nfsv4_xdr.ACCESS4_EXECUTE | nfsv4_xdr.ACCESS4_LOOKUP | nfsv4_xdr.ACCESS4_READ,
-					},
-				},
-			},
+		res, err := program.compound(ctx, "access", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_ACCESS(nfsv4_xdr.Access4args{
+				Access: nfsv4_xdr.ACCESS4_EXECUTE | nfsv4_xdr.ACCESS4_LOOKUP | nfsv4_xdr.ACCESS4_READ,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "access",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_ACCESS{
-					Opaccess: &nfsv4_xdr.Access4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Access4resok{
-							Supported: nfsv4_xdr.ACCESS4_LOOKUP | nfsv4_xdr.ACCESS4_READ,
-							Access:    nfsv4_xdr.ACCESS4_LOOKUP,
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "access", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_ACCESS().NFS4_OK(nfsv4_xdr.Access4resok{
+				Supported: nfsv4_xdr.ACCESS4_LOOKUP | nfsv4_xdr.ACCESS4_READ,
+				Access:    nfsv4_xdr.ACCESS4_LOOKUP,
+			})
 		}, res)
 	})
 
@@ -317,40 +226,23 @@ func TestNFS40ProgramCompound_OP_ACCESS(t *testing.T) {
 				attributes.SetPermissions(virtual.PermissionsRead | virtual.PermissionsWrite)
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "access",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_ACCESS{
-					Opaccess: nfsv4_xdr.Access4args{
-						Access: nfsv4_xdr.ACCESS4_EXECUTE | nfsv4_xdr.ACCESS4_LOOKUP | nfsv4_xdr.ACCESS4_READ,
-					},
-				},
-			},
+		res, err := program.compound(ctx, "access", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_ACCESS(nfsv4_xdr.Access4args{
+				Access: nfsv4_xdr.ACCESS4_EXECUTE | nfsv4_xdr.ACCESS4_LOOKUP | nfsv4_xdr.ACCESS4_READ,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "access",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_ACCESS{
-					Opaccess: &nfsv4_xdr.Access4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Access4resok{
-							Supported: nfsv4_xdr.ACCESS4_EXECUTE | nfsv4_xdr.ACCESS4_READ,
-							Access:    nfsv4_xdr.ACCESS4_READ,
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "access", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_ACCESS().NFS4_OK(nfsv4_xdr.Access4resok{
+				Supported: nfsv4_xdr.ACCESS4_EXECUTE | nfsv4_xdr.ACCESS4_READ,
+				Access:    nfsv4_xdr.ACCESS4_READ,
+			})
 		}, res)
 	})
 }
@@ -368,7 +260,7 @@ func TestNFS40ProgramCompound_OP_CLOSE(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x9f, 0xa8, 0x23, 0x40, 0x68, 0x9f, 0x3e, 0xac}
 	stateIDOtherPrefix := [...]byte{0xf5, 0x47, 0xa8, 0x88}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("AnonymousStateID", func(t *testing.T) {
 		// Calling CLOSE against the anonymous state ID is of
@@ -377,37 +269,20 @@ func TestNFS40ProgramCompound_OP_CLOSE(t *testing.T) {
 		leaf := mock.NewMockVirtualLeaf(ctrl)
 		handleResolverExpectCall(t, handleResolver, []byte{1, 2, 3}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "close",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-					Opclose: nfsv4_xdr.Close4args{
-						Seqid: 0x33cfa3a9,
-					},
-				},
-			},
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+				Seqid: 0x33cfa3a9,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CLOSE{
-					Opclose: &nfsv4_xdr.Close4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_STATEID, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CLOSE().Default(nfsv4_xdr.NFS4ERR_BAD_STATEID)
 		}, res)
 	})
 
@@ -419,45 +294,28 @@ func TestNFS40ProgramCompound_OP_CLOSE(t *testing.T) {
 		leaf := mock.NewMockVirtualLeaf(ctrl)
 		handleResolverExpectCall(t, handleResolver, []byte{1, 2, 3}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "close",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+				Seqid: 0x299f061e,
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 0x7746b4d2,
+					Other: [...]byte{
+						0x36, 0xeb, 0x77, 0x13,
+						0x42, 0xfa, 0x7f, 0xbc,
+						0xe2, 0x36, 0x20, 0x1b,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-					Opclose: nfsv4_xdr.Close4args{
-						Seqid: 0x299f061e,
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 0x7746b4d2,
-							Other: [...]byte{
-								0x36, 0xeb, 0x77, 0x13,
-								0x42, 0xfa, 0x7f, 0xbc,
-								0xe2, 0x36, 0x20, 0x1b,
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CLOSE{
-					Opclose: &nfsv4_xdr.Close4res_default{
-						Status: nfsv4_xdr.NFS4ERR_STALE_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_STALE_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_STALE_STATEID, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CLOSE().Default(nfsv4_xdr.NFS4ERR_STALE_STATEID)
 		}, res)
 	})
 
@@ -468,45 +326,28 @@ func TestNFS40ProgramCompound_OP_CLOSE(t *testing.T) {
 		clock.EXPECT().Now().Return(time.Unix(1002, 0))
 		handleResolverExpectCall(t, handleResolver, []byte{1, 2, 3}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "close",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+				Seqid: 0xf4cf976e,
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 0x444b408c,
+					Other: [...]byte{
+						0xf5, 0x47, 0xa8, 0x88,
+						0x91, 0x2a, 0x94, 0x35,
+						0x7f, 0xc9, 0x06, 0x70,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-					Opclose: nfsv4_xdr.Close4args{
-						Seqid: 0xf4cf976e,
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 0x444b408c,
-							Other: [...]byte{
-								0xf5, 0x47, 0xa8, 0x88,
-								0x91, 0x2a, 0x94, 0x35,
-								0x7f, 0xc9, 0x06, 0x70,
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CLOSE{
-					Opclose: &nfsv4_xdr.Close4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_STATEID, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CLOSE().Default(nfsv4_xdr.NFS4ERR_BAD_STATEID)
 		}, res)
 	})
 
@@ -541,45 +382,28 @@ func TestNFS40ProgramCompound_OP_CLOSE(t *testing.T) {
 		// hasn't been confirmed yet.
 		clock.EXPECT().Now().Return(time.Unix(1008, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "close",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x1f, 0x5b, 0x1f, 0x0e, 0x8c, 0xf4, 0xf5, 0x40},
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x1f, 0x5b, 0x1f, 0x0e, 0x8c, 0xf4, 0xf5, 0x40},
+			})
+			operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+				Seqid: 242,
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 1,
+					Other: [...]byte{
+						0xf5, 0x47, 0xa8, 0x88,
+						0x74, 0x62, 0xab, 0x46,
+						0x26, 0x1d, 0x14, 0x7f,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-					Opclose: nfsv4_xdr.Close4args{
-						Seqid: 242,
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0xf5, 0x47, 0xa8, 0x88,
-								0x74, 0x62, 0xab, 0x46,
-								0x26, 0x1d, 0x14, 0x7f,
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CLOSE{
-					Opclose: &nfsv4_xdr.Close4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BAD_SEQID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_SEQID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_SEQID, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CLOSE().Default(nfsv4_xdr.NFS4ERR_BAD_SEQID)
 		}, res)
 	})
 
@@ -604,45 +428,28 @@ func TestNFS40ProgramCompound_OP_CLOSE(t *testing.T) {
 		// Can't call CLOSE on a state ID from the past.
 		clock.EXPECT().Now().Return(time.Unix(1012, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "close",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x1f, 0x5b, 0x1f, 0x0e, 0x8c, 0xf4, 0xf5, 0x40},
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x1f, 0x5b, 0x1f, 0x0e, 0x8c, 0xf4, 0xf5, 0x40},
+			})
+			operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+				Seqid: 243,
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 1,
+					Other: [...]byte{
+						0xf5, 0x47, 0xa8, 0x88,
+						0x74, 0x62, 0xab, 0x46,
+						0x26, 0x1d, 0x14, 0x7f,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-					Opclose: nfsv4_xdr.Close4args{
-						Seqid: 243,
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0xf5, 0x47, 0xa8, 0x88,
-								0x74, 0x62, 0xab, 0x46,
-								0x26, 0x1d, 0x14, 0x7f,
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CLOSE{
-					Opclose: &nfsv4_xdr.Close4res_default{
-						Status: nfsv4_xdr.NFS4ERR_OLD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_OLD_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_OLD_STATEID, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CLOSE().Default(nfsv4_xdr.NFS4ERR_OLD_STATEID)
 		}, res)
 	})
 
@@ -650,79 +457,49 @@ func TestNFS40ProgramCompound_OP_CLOSE(t *testing.T) {
 		// Can't call CLOSE on a state ID from the future.
 		clock.EXPECT().Now().Return(time.Unix(1014, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "close",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x1f, 0x5b, 0x1f, 0x0e, 0x8c, 0xf4, 0xf5, 0x40},
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x1f, 0x5b, 0x1f, 0x0e, 0x8c, 0xf4, 0xf5, 0x40},
+			})
+			operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+				Seqid: 244,
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 3,
+					Other: [...]byte{
+						0xf5, 0x47, 0xa8, 0x88,
+						0x74, 0x62, 0xab, 0x46,
+						0x26, 0x1d, 0x14, 0x7f,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-					Opclose: nfsv4_xdr.Close4args{
-						Seqid: 244,
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 3,
-							Other: [...]byte{
-								0xf5, 0x47, 0xa8, 0x88,
-								0x74, 0x62, 0xab, 0x46,
-								0x26, 0x1d, 0x14, 0x7f,
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CLOSE{
-					Opclose: &nfsv4_xdr.Close4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_STATEID, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CLOSE().Default(nfsv4_xdr.NFS4ERR_BAD_STATEID)
 		}, res)
 	})
 
 	t.Run("NoFileHandle", func(t *testing.T) {
 		// Calling CLOSE without a file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "close",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-					Opclose: nfsv4_xdr.Close4args{
-						Seqid: 244,
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 2,
-							Other: [...]byte{
-								0xf5, 0x47, 0xa8, 0x88,
-								0x74, 0x62, 0xab, 0x46,
-								0x26, 0x1d, 0x14, 0x7f,
-							},
-						},
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+				Seqid: 244,
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 2,
+					Other: [...]byte{
+						0xf5, 0x47, 0xa8, 0x88,
+						0x74, 0x62, 0xab, 0x46,
+						0x26, 0x1d, 0x14, 0x7f,
 					},
 				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_CLOSE{
-					Opclose: &nfsv4_xdr.Close4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_CLOSE().Default(nfsv4_xdr.NFS4ERR_NOFILEHANDLE)
 		}, res)
 	})
 
@@ -736,52 +513,35 @@ func TestNFS40ProgramCompound_OP_CLOSE(t *testing.T) {
 		leaf.EXPECT().VirtualClose(virtual.ShareMaskRead)
 
 		for i := uint32(0); i < 10; i++ {
-			res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-				Tag: "close",
-				Argarray: []nfsv4_xdr.NfsArgop4{
-					&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-						Opputfh: nfsv4_xdr.Putfh4args{
-							Object: nfsv4_xdr.NfsFh4{0x1f, 0x5b, 0x1f, 0x0e, 0x8c, 0xf4, 0xf5, 0x40},
+			res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+				operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+					Object: nfsv4_xdr.NfsFh4{0x1f, 0x5b, 0x1f, 0x0e, 0x8c, 0xf4, 0xf5, 0x40},
+				})
+				operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+					Seqid: 244,
+					OpenStateid: nfsv4_xdr.Stateid4{
+						Seqid: 2,
+						Other: [...]byte{
+							0xf5, 0x47, 0xa8, 0x88,
+							0x74, 0x62, 0xab, 0x46,
+							0x26, 0x1d, 0x14, 0x7f,
 						},
 					},
-					&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-						Opclose: nfsv4_xdr.Close4args{
-							Seqid: 244,
-							OpenStateid: nfsv4_xdr.Stateid4{
-								Seqid: 2,
-								Other: [...]byte{
-									0xf5, 0x47, 0xa8, 0x88,
-									0x74, 0x62, 0xab, 0x46,
-									0x26, 0x1d, 0x14, 0x7f,
-								},
-							},
-						},
-					},
-				},
+				})
 			})
 			require.NoError(t, err)
-			require.Equal(t, &nfsv4_xdr.Compound4res{
-				Tag: "close",
-				Resarray: []nfsv4_xdr.NfsResop4{
-					&nfsv4_xdr.NfsResop4_OP_PUTFH{
-						Opputfh: nfsv4_xdr.Putfh4res{
-							Status: nfsv4_xdr.NFS4_OK,
-						},
+			requireResponse(t, nfsv4_xdr.NFS4_OK, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+				results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+					Status: nfsv4_xdr.NFS4_OK,
+				})
+				results.Add().OP_CLOSE().NFS4_OK(nfsv4_xdr.Stateid4{
+					Seqid: 3,
+					Other: [...]byte{
+						0xf5, 0x47, 0xa8, 0x88,
+						0x74, 0x62, 0xab, 0x46,
+						0x26, 0x1d, 0x14, 0x7f,
 					},
-					&nfsv4_xdr.NfsResop4_OP_CLOSE{
-						Opclose: &nfsv4_xdr.Close4res_NFS4_OK{
-							OpenStateid: nfsv4_xdr.Stateid4{
-								Seqid: 3,
-								Other: [...]byte{
-									0xf5, 0x47, 0xa8, 0x88,
-									0x74, 0x62, 0xab, 0x46,
-									0x26, 0x1d, 0x14, 0x7f,
-								},
-							},
-						},
-					},
-				},
-				Status: nfsv4_xdr.NFS4_OK,
+				})
 			}, res)
 		}
 	})
@@ -797,45 +557,28 @@ func TestNFS40ProgramCompound_OP_CLOSE(t *testing.T) {
 		// More details: RFC 7530, section 9.1.9, bullet point 3.
 		clock.EXPECT().Now().Return(time.Unix(1037, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "close",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x1f, 0x5b, 0x1f, 0x0e, 0x8c, 0xf4, 0xf5, 0x40},
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x1f, 0x5b, 0x1f, 0x0e, 0x8c, 0xf4, 0xf5, 0x40},
+			})
+			operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+				Seqid: 244,
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 3,
+					Other: [...]byte{
+						0xf5, 0x47, 0xa8, 0x88,
+						0x74, 0x62, 0xab, 0x46,
+						0x26, 0x1d, 0x14, 0x7f,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-					Opclose: nfsv4_xdr.Close4args{
-						Seqid: 244,
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 3,
-							Other: [...]byte{
-								0xf5, 0x47, 0xa8, 0x88,
-								0x74, 0x62, 0xab, 0x46,
-								0x26, 0x1d, 0x14, 0x7f,
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CLOSE{
-					Opclose: &nfsv4_xdr.Close4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BAD_SEQID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_SEQID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_SEQID, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CLOSE().Default(nfsv4_xdr.NFS4ERR_BAD_SEQID)
 		}, res)
 	})
 
@@ -846,45 +589,28 @@ func TestNFS40ProgramCompound_OP_CLOSE(t *testing.T) {
 		// NFS4ERR_BAD_STATEID.
 		clock.EXPECT().Now().Return(time.Unix(1039, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "close",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x1f, 0x5b, 0x1f, 0x0e, 0x8c, 0xf4, 0xf5, 0x40},
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x1f, 0x5b, 0x1f, 0x0e, 0x8c, 0xf4, 0xf5, 0x40},
+			})
+			operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+				Seqid: 245,
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 3,
+					Other: [...]byte{
+						0xf5, 0x47, 0xa8, 0x88,
+						0x74, 0x62, 0xab, 0x46,
+						0x26, 0x1d, 0x14, 0x7f,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-					Opclose: nfsv4_xdr.Close4args{
-						Seqid: 245,
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 3,
-							Other: [...]byte{
-								0xf5, 0x47, 0xa8, 0x88,
-								0x74, 0x62, 0xab, 0x46,
-								0x26, 0x1d, 0x14, 0x7f,
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CLOSE{
-					Opclose: &nfsv4_xdr.Close4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_STATEID, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CLOSE().Default(nfsv4_xdr.NFS4ERR_BAD_STATEID)
 		}, res)
 	})
 }
@@ -902,64 +628,36 @@ func TestNFS40ProgramCompound_OP_COMMIT(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x1a, 0xa6, 0x7e, 0x3b, 0xf7, 0x29, 0xa4, 0x7b}
 	stateIDOtherPrefix := [...]byte{0x24, 0xa7, 0x48, 0xbc}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoFileHandle", func(t *testing.T) {
 		// Calling COMMIT without a file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "fsync",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_COMMIT{
-					Opcommit: nfsv4_xdr.Commit4args{
-						Offset: 10,
-						Count:  20,
-					},
-				},
-			},
+		res, err := program.compound(ctx, "fsync", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_COMMIT(nfsv4_xdr.Commit4args{
+				Offset: 10,
+				Count:  20,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "fsync",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_COMMIT{
-					Opcommit: &nfsv4_xdr.Commit4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "fsync", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_COMMIT().Default(nfsv4_xdr.NFS4ERR_NOFILEHANDLE)
 		}, res)
 	})
 
 	t.Run("NotFile", func(t *testing.T) {
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "fsync",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_COMMIT{
-					Opcommit: nfsv4_xdr.Commit4args{
-						Offset: 10,
-						Count:  20,
-					},
-				},
-			},
+		res, err := program.compound(ctx, "fsync", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_COMMIT(nfsv4_xdr.Commit4args{
+				Offset: 10,
+				Count:  20,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "fsync",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_COMMIT{
-					Opcommit: &nfsv4_xdr.Commit4res_default{
-						Status: nfsv4_xdr.NFS4ERR_ISDIR,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_ISDIR,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_ISDIR, "fsync", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_COMMIT().Default(nfsv4_xdr.NFS4ERR_ISDIR)
 		}, res)
 	})
 
@@ -967,40 +665,23 @@ func TestNFS40ProgramCompound_OP_COMMIT(t *testing.T) {
 		leaf := mock.NewMockVirtualLeaf(ctrl)
 		handleResolverExpectCall(t, handleResolver, []byte{1, 2, 3}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "fsync",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_COMMIT{
-					Opcommit: nfsv4_xdr.Commit4args{
-						Offset: 10,
-						Count:  20,
-					},
-				},
-			},
+		res, err := program.compound(ctx, "fsync", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_COMMIT(nfsv4_xdr.Commit4args{
+				Offset: 10,
+				Count:  20,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "fsync",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_COMMIT{
-					Opcommit: &nfsv4_xdr.Commit4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Commit4resok{
-							Writeverf: rebootVerifier,
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "fsync", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_COMMIT().NFS4_OK(nfsv4_xdr.Commit4resok{
+				Writeverf: rebootVerifier,
+			})
 		}, res)
 	})
 }
@@ -1018,32 +699,22 @@ func TestNFS40ProgramCompound_OP_CREATE(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x8d, 0x3d, 0xe8, 0x2e, 0xee, 0x3b, 0xca, 0x60}
 	stateIDOtherPrefix := [...]byte{0x60, 0xf5, 0x56, 0x97}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoFileHandle", func(t *testing.T) {
 		// Calling CREATE without a file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "create",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_CREATE{
-					Opcreate: nfsv4_xdr.Create4args{
-						Objtype: &nfsv4_xdr.Createtype4_NF4DIR{},
-						Objname: "Hello",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "create", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			args := operations.Add().OP_CREATE()
+			args.Objtype().NF4DIR()
+			afterObjtype := args.AfterObjtype()
+			afterObjtype.Objname([]byte("Hello"))
+			fattr := afterObjtype.AfterObjname().Createattrs()
+			fattr.Attrmask()
+			fattr.AfterAttrmask().AttrVals(nil)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "create",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_CREATE{
-					Opcreate: &nfsv4_xdr.Create4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "create", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_CREATE().Default(nfsv4_xdr.NFS4ERR_NOFILEHANDLE)
 		}, res)
 	})
 
@@ -1051,135 +722,84 @@ func TestNFS40ProgramCompound_OP_CREATE(t *testing.T) {
 		leaf := mock.NewMockVirtualLeaf(ctrl)
 		handleResolverExpectCall(t, handleResolver, []byte{1, 2, 3}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "lookup",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_CREATE{
-					Opcreate: nfsv4_xdr.Create4args{
-						Objtype: &nfsv4_xdr.Createtype4_NF4DIR{},
-						Objname: "Hello",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "lookup", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			args := operations.Add().OP_CREATE()
+			args.Objtype().NF4DIR()
+			afterObjtype := args.AfterObjtype()
+			afterObjtype.Objname([]byte("Hello"))
+			fattr := afterObjtype.AfterObjname().Createattrs()
+			fattr.Attrmask()
+			fattr.AfterAttrmask().AttrVals(nil)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lookup",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CREATE{
-					Opcreate: &nfsv4_xdr.Create4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOTDIR,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOTDIR,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOTDIR, "lookup", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CREATE().Default(nfsv4_xdr.NFS4ERR_NOTDIR)
 		}, res)
 	})
 
 	t.Run("BadName", func(t *testing.T) {
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "create",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_CREATE{
-					Opcreate: nfsv4_xdr.Create4args{
-						Objtype: &nfsv4_xdr.Createtype4_NF4DIR{},
-						Objname: "..",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "create", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_CREATE()
+			args.Objtype().NF4DIR()
+			afterObjtype := args.AfterObjtype()
+			afterObjtype.Objname([]byte(".."))
+			fattr := afterObjtype.AfterObjname().Createattrs()
+			fattr.Attrmask()
+			fattr.AfterAttrmask().AttrVals(nil)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "create",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CREATE{
-					Opcreate: &nfsv4_xdr.Create4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BADNAME,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BADNAME,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BADNAME, "create", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CREATE().Default(nfsv4_xdr.NFS4ERR_BADNAME)
 		}, res)
 	})
 
 	t.Run("MissingName", func(t *testing.T) {
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "create",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_CREATE{
-					Opcreate: nfsv4_xdr.Create4args{
-						Objtype: &nfsv4_xdr.Createtype4_NF4DIR{},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "create", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_CREATE()
+			args.Objtype().NF4DIR()
+			afterObjtype := args.AfterObjtype()
+			afterObjtype.Objname(nil)
+			fattr := afterObjtype.AfterObjname().Createattrs()
+			fattr.Attrmask()
+			fattr.AfterAttrmask().AttrVals(nil)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "create",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CREATE{
-					Opcreate: &nfsv4_xdr.Create4res_default{
-						Status: nfsv4_xdr.NFS4ERR_INVAL,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_INVAL,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_INVAL, "create", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CREATE().Default(nfsv4_xdr.NFS4ERR_INVAL)
 		}, res)
 	})
 
 	t.Run("BadType", func(t *testing.T) {
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "create",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_CREATE{
-					Opcreate: nfsv4_xdr.Create4args{
-						Objtype: &nfsv4_xdr.Createtype4_default{
-							Type: nfsv4_xdr.NF4REG,
-						},
-						Objname: "file",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "create", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_CREATE()
+			args.Objtype().Default(nfsv4_xdr.NF4REG)
+			afterObjtype := args.AfterObjtype()
+			afterObjtype.Objname([]byte("file"))
+			fattr := afterObjtype.AfterObjname().Createattrs()
+			fattr.Attrmask()
+			fattr.AfterAttrmask().AttrVals(nil)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "create",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CREATE{
-					Opcreate: &nfsv4_xdr.Create4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BADTYPE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BADTYPE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BADTYPE, "create", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CREATE().Default(nfsv4_xdr.NFS4ERR_BADTYPE)
 		}, res)
 	})
 
@@ -1192,36 +812,22 @@ func TestNFS40ProgramCompound_OP_CREATE(t *testing.T) {
 			gomock.Any(),
 		).Return(nil, virtual.ChangeInfo{}, virtual.StatusErrAccess)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "create",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_CREATE{
-					Opcreate: nfsv4_xdr.Create4args{
-						Objtype: &nfsv4_xdr.Createtype4_NF4LNK{
-							Linkdata: nfsv4_xdr.Linktext4("target"),
-						},
-						Objname: "symlink",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "create", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_CREATE()
+			args.Objtype().NF4LNK(nfsv4_xdr.Linktext4([]byte("target")))
+			afterObjtype := args.AfterObjtype()
+			afterObjtype.Objname([]byte("symlink"))
+			fattr := afterObjtype.AfterObjname().Createattrs()
+			fattr.Attrmask()
+			fattr.AfterAttrmask().AttrVals(nil)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "create",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CREATE{
-					Opcreate: &nfsv4_xdr.Create4res_default{
-						Status: nfsv4_xdr.NFS4ERR_ACCESS,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_ACCESS,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_ACCESS, "create", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CREATE().Default(nfsv4_xdr.NFS4ERR_ACCESS)
 		}, res)
 	})
 
@@ -1248,52 +854,34 @@ func TestNFS40ProgramCompound_OP_CREATE(t *testing.T) {
 			}, virtual.StatusOK
 		})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "create",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_CREATE{
-					Opcreate: nfsv4_xdr.Create4args{
-						Objtype: &nfsv4_xdr.Createtype4_NF4LNK{
-							Linkdata: nfsv4_xdr.Linktext4("target"),
-						},
-						Objname: "symlink",
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-			},
+		res, err := program.compound(ctx, "create", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_CREATE()
+			args.Objtype().NF4LNK(nfsv4_xdr.Linktext4([]byte("target")))
+			afterObjtype := args.AfterObjtype()
+			afterObjtype.Objname([]byte("symlink"))
+			fattr := afterObjtype.AfterObjname().Createattrs()
+			fattr.Attrmask()
+			fattr.AfterAttrmask().AttrVals(nil)
+			operations.Add().OP_GETFH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "create",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "create", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok := results.Add().OP_CREATE().NFS4_OK()
+			resok.SetCinfo(nfsv4_xdr.ChangeInfo4{
+				Atomic: true,
+				Before: 0x803325cc21deffd8,
+				After:  0xa1b8abe75e185bb5,
+			})
+			resok.Attrset()
+			results.Add().OP_GETFH().NFS4_OK().WriteValue(nfsv4_xdr.Getfh4resok{
+				Object: nfsv4_xdr.NfsFh4{
+					0xbe, 0xb7, 0xe9, 0xb1, 0xbb, 0x21, 0x9a, 0xa8,
 				},
-				&nfsv4_xdr.NfsResop4_OP_CREATE{
-					Opcreate: &nfsv4_xdr.Create4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Create4resok{
-							Cinfo: nfsv4_xdr.ChangeInfo4{
-								Atomic: true,
-								Before: 0x803325cc21deffd8,
-								After:  0xa1b8abe75e185bb5,
-							},
-						},
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_GETFH{
-					Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getfh4resok{
-							Object: nfsv4_xdr.NfsFh4{
-								0xbe, 0xb7, 0xe9, 0xb1, 0xbb, 0x21, 0x9a, 0xa8,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 
@@ -1309,39 +897,25 @@ func TestNFS40ProgramCompound_OP_CREATE(t *testing.T) {
 			gomock.Any(),
 		).Return(nil, virtual.ChangeInfo{}, virtual.StatusErrPerm)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "create",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_CREATE{
-					Opcreate: nfsv4_xdr.Create4args{
-						Objtype: &nfsv4_xdr.Createtype4_NF4BLK{
-							Devdata: nfsv4_xdr.Specdata4{
-								Specdata1: 8,
-								Specdata2: 0,
-							},
-						},
-						Objname: "sda",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "create", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_CREATE()
+			args.Objtype().NF4BLK(nfsv4_xdr.Specdata4{
+				Specdata1: 8,
+				Specdata2: 0,
+			})
+			afterObjtype := args.AfterObjtype()
+			afterObjtype.Objname([]byte("sda"))
+			fattr := afterObjtype.AfterObjname().Createattrs()
+			fattr.Attrmask()
+			fattr.AfterAttrmask().AttrVals(nil)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "create",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CREATE{
-					Opcreate: &nfsv4_xdr.Create4res_default{
-						Status: nfsv4_xdr.NFS4ERR_PERM,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_PERM,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_PERM, "create", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CREATE().Default(nfsv4_xdr.NFS4ERR_PERM)
 		}, res)
 	})
 
@@ -1357,39 +931,25 @@ func TestNFS40ProgramCompound_OP_CREATE(t *testing.T) {
 			gomock.Any(),
 		).Return(nil, virtual.ChangeInfo{}, virtual.StatusErrPerm)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "create",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_CREATE{
-					Opcreate: nfsv4_xdr.Create4args{
-						Objtype: &nfsv4_xdr.Createtype4_NF4CHR{
-							Devdata: nfsv4_xdr.Specdata4{
-								Specdata1: 1,
-								Specdata2: 3,
-							},
-						},
-						Objname: "null",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "create", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_CREATE()
+			args.Objtype().NF4CHR(nfsv4_xdr.Specdata4{
+				Specdata1: 1,
+				Specdata2: 3,
+			})
+			afterObjtype := args.AfterObjtype()
+			afterObjtype.Objname([]byte("null"))
+			fattr := afterObjtype.AfterObjname().Createattrs()
+			fattr.Attrmask()
+			fattr.AfterAttrmask().AttrVals(nil)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "create",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_CREATE{
-					Opcreate: &nfsv4_xdr.Create4res_default{
-						Status: nfsv4_xdr.NFS4ERR_PERM,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_PERM,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_PERM, "create", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_CREATE().Default(nfsv4_xdr.NFS4ERR_PERM)
 		}, res)
 	})
 
@@ -1410,50 +970,34 @@ func TestNFS40ProgramCompound_OP_CREATE(t *testing.T) {
 			}, virtual.StatusOK
 		})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "create",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_CREATE{
-					Opcreate: nfsv4_xdr.Create4args{
-						Objtype: &nfsv4_xdr.Createtype4_NF4SOCK{},
-						Objname: "socket",
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-			},
+		res, err := program.compound(ctx, "create", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_CREATE()
+			args.Objtype().NF4SOCK()
+			afterObjtype := args.AfterObjtype()
+			afterObjtype.Objname([]byte("socket"))
+			fattr := afterObjtype.AfterObjname().Createattrs()
+			fattr.Attrmask()
+			fattr.AfterAttrmask().AttrVals(nil)
+			operations.Add().OP_GETFH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "create",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "create", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok := results.Add().OP_CREATE().NFS4_OK()
+			resok.SetCinfo(nfsv4_xdr.ChangeInfo4{
+				Atomic: true,
+				Before: 0xf46dd045aaf43210,
+				After:  0xc687134057752dbb,
+			})
+			resok.Attrset()
+			results.Add().OP_GETFH().NFS4_OK().WriteValue(nfsv4_xdr.Getfh4resok{
+				Object: nfsv4_xdr.NfsFh4{
+					0xe0, 0x45, 0x9a, 0xca, 0x4f, 0x67, 0x7c, 0xaa,
 				},
-				&nfsv4_xdr.NfsResop4_OP_CREATE{
-					Opcreate: &nfsv4_xdr.Create4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Create4resok{
-							Cinfo: nfsv4_xdr.ChangeInfo4{
-								Atomic: true,
-								Before: 0xf46dd045aaf43210,
-								After:  0xc687134057752dbb,
-							},
-						},
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_GETFH{
-					Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getfh4resok{
-							Object: nfsv4_xdr.NfsFh4{
-								0xe0, 0x45, 0x9a, 0xca, 0x4f, 0x67, 0x7c, 0xaa,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 
@@ -1474,50 +1018,34 @@ func TestNFS40ProgramCompound_OP_CREATE(t *testing.T) {
 			}, virtual.StatusOK
 		})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "create",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_CREATE{
-					Opcreate: nfsv4_xdr.Create4args{
-						Objtype: &nfsv4_xdr.Createtype4_NF4FIFO{},
-						Objname: "fifo",
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-			},
+		res, err := program.compound(ctx, "create", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_CREATE()
+			args.Objtype().NF4FIFO()
+			afterObjtype := args.AfterObjtype()
+			afterObjtype.Objname([]byte("fifo"))
+			fattr := afterObjtype.AfterObjname().Createattrs()
+			fattr.Attrmask()
+			fattr.AfterAttrmask().AttrVals(nil)
+			operations.Add().OP_GETFH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "create",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "create", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok := results.Add().OP_CREATE().NFS4_OK()
+			resok.SetCinfo(nfsv4_xdr.ChangeInfo4{
+				Atomic: true,
+				Before: 0x1e80315f7745fc50,
+				After:  0xe280a823543ce5ac,
+			})
+			resok.Attrset()
+			results.Add().OP_GETFH().NFS4_OK().WriteValue(nfsv4_xdr.Getfh4resok{
+				Object: nfsv4_xdr.NfsFh4{
+					0x73, 0x9c, 0x31, 0x40, 0x63, 0x49, 0xbb, 0x09,
 				},
-				&nfsv4_xdr.NfsResop4_OP_CREATE{
-					Opcreate: &nfsv4_xdr.Create4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Create4resok{
-							Cinfo: nfsv4_xdr.ChangeInfo4{
-								Atomic: true,
-								Before: 0x1e80315f7745fc50,
-								After:  0xe280a823543ce5ac,
-							},
-						},
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_GETFH{
-					Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getfh4resok{
-							Object: nfsv4_xdr.NfsFh4{
-								0x73, 0x9c, 0x31, 0x40, 0x63, 0x49, 0xbb, 0x09,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 
@@ -1537,50 +1065,34 @@ func TestNFS40ProgramCompound_OP_CREATE(t *testing.T) {
 			}, virtual.StatusOK
 		})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "create",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_CREATE{
-					Opcreate: nfsv4_xdr.Create4args{
-						Objtype: &nfsv4_xdr.Createtype4_NF4DIR{},
-						Objname: "dir",
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-			},
+		res, err := program.compound(ctx, "create", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_CREATE()
+			args.Objtype().NF4DIR()
+			afterObjtype := args.AfterObjtype()
+			afterObjtype.Objname([]byte("dir"))
+			fattr := afterObjtype.AfterObjname().Createattrs()
+			fattr.Attrmask()
+			fattr.AfterAttrmask().AttrVals(nil)
+			operations.Add().OP_GETFH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "create",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "create", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok := results.Add().OP_CREATE().NFS4_OK()
+			resok.SetCinfo(nfsv4_xdr.ChangeInfo4{
+				Atomic: true,
+				Before: 0x60a4a64a5af2116f,
+				After:  0x58e160960c2d0339,
+			})
+			resok.Attrset()
+			results.Add().OP_GETFH().NFS4_OK().WriteValue(nfsv4_xdr.Getfh4resok{
+				Object: nfsv4_xdr.NfsFh4{
+					0x19, 0xe5, 0x26, 0x1b, 0xee, 0x25, 0x4a, 0x76,
 				},
-				&nfsv4_xdr.NfsResop4_OP_CREATE{
-					Opcreate: &nfsv4_xdr.Create4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Create4resok{
-							Cinfo: nfsv4_xdr.ChangeInfo4{
-								Atomic: true,
-								Before: 0x60a4a64a5af2116f,
-								After:  0x58e160960c2d0339,
-							},
-						},
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_GETFH{
-					Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getfh4resok{
-							Object: nfsv4_xdr.NfsFh4{
-								0x19, 0xe5, 0x26, 0x1b, 0xee, 0x25, 0x4a, 0x76,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 }
@@ -1598,32 +1110,21 @@ func TestNFS40ProgramCompound_OP_DELEGPURGE(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x0b, 0xb3, 0x0d, 0xa3, 0x50, 0x11, 0x6b, 0x38}
 	stateIDOtherPrefix := [...]byte{0x17, 0x18, 0x71, 0xc6}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NotSupported", func(t *testing.T) {
 		// As we don't support CLAIM_DELEGATE_PREV, this method
 		// is required to return NFS4ERR_NOTSUPP.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "stat",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_DELEGPURGE{
-					Opdelegpurge: nfsv4_xdr.Delegpurge4args{
-						Clientid: 0xc08f7e033702ee2c,
-					},
-				},
-			},
+		res, err := program.compound(ctx, "stat", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_DELEGPURGE(nfsv4_xdr.Delegpurge4args{
+				Clientid: 0xc08f7e033702ee2c,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "stat",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_DELEGPURGE{
-					Opdelegpurge: nfsv4_xdr.Delegpurge4res{
-						Status: nfsv4_xdr.NFS4ERR_NOTSUPP,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOTSUPP,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOTSUPP, "stat", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_DELEGPURGE(nfsv4_xdr.Delegpurge4res{
+				Status: nfsv4_xdr.NFS4ERR_NOTSUPP,
+			})
 		}, res)
 	})
 }
@@ -1643,34 +1144,19 @@ func TestNFS40ProgramCompound_OP_GETATTR(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x5e, 0x5f, 0xfe, 0x34, 0x05, 0x98, 0x9d, 0xf1}
 	stateIDOtherPrefix := [...]byte{0x3d, 0xc0, 0x5d, 0xd2}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoFileHandle", func(t *testing.T) {
 		// Calling GETATTR without a file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "stat",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_GETATTR{
-					Opgetattr: nfsv4_xdr.Getattr4args{
-						AttrRequest: nfsv4_xdr.Bitmap4{
-							(1 << nfsv4_xdr.FATTR4_TYPE) |
-								(1 << nfsv4_xdr.FATTR4_FILEID),
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "stat", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_GETATTR().AttrRequest().Add(
+				(1 << nfsv4_xdr.FATTR4_TYPE) |
+					(1 << nfsv4_xdr.FATTR4_FILEID),
+			)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "stat",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_GETATTR{
-					Opgetattr: &nfsv4_xdr.Getattr4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "stat", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_GETATTR().Default(nfsv4_xdr.NFS4ERR_NOFILEHANDLE)
 		}, res)
 	})
 
@@ -1678,33 +1164,18 @@ func TestNFS40ProgramCompound_OP_GETATTR(t *testing.T) {
 		// Request absolutely no attributes.
 		rootDirectory.EXPECT().VirtualGetAttributes(ctx, virtual.AttributesMask(0), gomock.Any())
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "stat",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_GETATTR{},
-			},
+		res, err := program.compound(ctx, "stat", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_GETATTR().AttrRequest()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "stat",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_GETATTR{
-					Opgetattr: &nfsv4_xdr.Getattr4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getattr4resok{
-							ObjAttributes: nfsv4_xdr.Fattr4{
-								Attrmask: nfsv4_xdr.Bitmap4{},
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "stat", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			fattr := results.Add().OP_GETATTR().NFS4_OK().ObjAttributes()
+			fattr.Attrmask()
+			fattr.AfterAttrmask().AttrVals(nil)
 		}, res)
 	})
 
@@ -1743,130 +1214,110 @@ func TestNFS40ProgramCompound_OP_GETATTR(t *testing.T) {
 			attributes.SetSizeBytes(8192)
 		})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "stat",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_GETATTR{
-					Opgetattr: nfsv4_xdr.Getattr4args{
-						AttrRequest: nfsv4_xdr.Bitmap4{
-							(1 << nfsv4_xdr.FATTR4_SUPPORTED_ATTRS) |
-								(1 << nfsv4_xdr.FATTR4_TYPE) |
-								(1 << nfsv4_xdr.FATTR4_FH_EXPIRE_TYPE) |
-								(1 << nfsv4_xdr.FATTR4_CHANGE) |
-								(1 << nfsv4_xdr.FATTR4_SIZE) |
-								(1 << nfsv4_xdr.FATTR4_LINK_SUPPORT) |
-								(1 << nfsv4_xdr.FATTR4_SYMLINK_SUPPORT) |
-								(1 << nfsv4_xdr.FATTR4_NAMED_ATTR) |
-								(1 << nfsv4_xdr.FATTR4_FSID) |
-								(1 << nfsv4_xdr.FATTR4_UNIQUE_HANDLES) |
-								(1 << nfsv4_xdr.FATTR4_LEASE_TIME) |
-								(1 << nfsv4_xdr.FATTR4_FILEHANDLE) |
-								(1 << nfsv4_xdr.FATTR4_FILEID),
-							(1 << (nfsv4_xdr.FATTR4_MODE - 32)) |
-								(1 << (nfsv4_xdr.FATTR4_NUMLINKS - 32)) |
-								(1 << (nfsv4_xdr.FATTR4_OWNER - 32)) |
-								(1 << (nfsv4_xdr.FATTR4_OWNER_GROUP - 32)) |
-								(1 << (nfsv4_xdr.FATTR4_TIME_ACCESS - 32)) |
-								(1 << (nfsv4_xdr.FATTR4_TIME_METADATA - 32)) |
-								(1 << (nfsv4_xdr.FATTR4_TIME_MODIFY - 32)),
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "stat", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_GETATTR().AttrRequest().Add(
+				(1<<nfsv4_xdr.FATTR4_SUPPORTED_ATTRS)|
+					(1<<nfsv4_xdr.FATTR4_TYPE)|
+					(1<<nfsv4_xdr.FATTR4_FH_EXPIRE_TYPE)|
+					(1<<nfsv4_xdr.FATTR4_CHANGE)|
+					(1<<nfsv4_xdr.FATTR4_SIZE)|
+					(1<<nfsv4_xdr.FATTR4_LINK_SUPPORT)|
+					(1<<nfsv4_xdr.FATTR4_SYMLINK_SUPPORT)|
+					(1<<nfsv4_xdr.FATTR4_NAMED_ATTR)|
+					(1<<nfsv4_xdr.FATTR4_FSID)|
+					(1<<nfsv4_xdr.FATTR4_UNIQUE_HANDLES)|
+					(1<<nfsv4_xdr.FATTR4_LEASE_TIME)|
+					(1<<nfsv4_xdr.FATTR4_FILEHANDLE)|
+					(1<<nfsv4_xdr.FATTR4_FILEID),
+				(1<<(nfsv4_xdr.FATTR4_MODE-32))|
+					(1<<(nfsv4_xdr.FATTR4_NUMLINKS-32))|
+					(1<<(nfsv4_xdr.FATTR4_OWNER-32))|
+					(1<<(nfsv4_xdr.FATTR4_OWNER_GROUP-32))|
+					(1<<(nfsv4_xdr.FATTR4_TIME_ACCESS-32))|
+					(1<<(nfsv4_xdr.FATTR4_TIME_METADATA-32))|
+					(1<<(nfsv4_xdr.FATTR4_TIME_MODIFY-32)),
+			)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "stat",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_GETATTR{
-					Opgetattr: &nfsv4_xdr.Getattr4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getattr4resok{
-							ObjAttributes: nfsv4_xdr.Fattr4{
-								Attrmask: nfsv4_xdr.Bitmap4{
-									(1 << nfsv4_xdr.FATTR4_SUPPORTED_ATTRS) |
-										(1 << nfsv4_xdr.FATTR4_TYPE) |
-										(1 << nfsv4_xdr.FATTR4_FH_EXPIRE_TYPE) |
-										(1 << nfsv4_xdr.FATTR4_CHANGE) |
-										(1 << nfsv4_xdr.FATTR4_SIZE) |
-										(1 << nfsv4_xdr.FATTR4_LINK_SUPPORT) |
-										(1 << nfsv4_xdr.FATTR4_SYMLINK_SUPPORT) |
-										(1 << nfsv4_xdr.FATTR4_NAMED_ATTR) |
-										(1 << nfsv4_xdr.FATTR4_FSID) |
-										(1 << nfsv4_xdr.FATTR4_UNIQUE_HANDLES) |
-										(1 << nfsv4_xdr.FATTR4_LEASE_TIME) |
-										(1 << nfsv4_xdr.FATTR4_FILEHANDLE) |
-										(1 << nfsv4_xdr.FATTR4_FILEID),
-									(1 << (nfsv4_xdr.FATTR4_MODE - 32)) |
-										(1 << (nfsv4_xdr.FATTR4_NUMLINKS - 32)) |
-										(1 << (nfsv4_xdr.FATTR4_OWNER - 32)) |
-										(1 << (nfsv4_xdr.FATTR4_OWNER_GROUP - 32)) |
-										(1 << (nfsv4_xdr.FATTR4_TIME_ACCESS - 32)) |
-										(1 << (nfsv4_xdr.FATTR4_TIME_METADATA - 32)) |
-										(1 << (nfsv4_xdr.FATTR4_TIME_MODIFY - 32)),
-								},
-								AttrVals: nfsv4_xdr.Attrlist4{
-									// FATTR4_SUPPORTED_ATTRS.
-									0x00, 0x00, 0x00, 0x02,
-									0x00, 0x18, 0x0f, 0xff,
-									0x00, 0x71, 0x82, 0x3a,
-									// FATTR4_TYPE == NF4DIR.
-									0x00, 0x00, 0x00, 0x02,
-									// FATTR4_FH_EXPIRE_TYPE == FH4_PERSISTENT.
-									0x00, 0x00, 0x00, 0x00,
-									// FATTR4_CHANGE.
-									0xea, 0xab, 0x72, 0x53, 0xda, 0xd1, 0x6e, 0xe5,
-									// FATTR4_SIZE == 8192.
-									0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00,
-									// FATTR4_LINK_SUPPORT == TRUE.
-									0x00, 0x00, 0x00, 0x01,
-									// FATTR4_SYMLINK_SUPPORT == TRUE.
-									0x00, 0x00, 0x00, 0x01,
-									// FATTR4_NAMED_ATTR == TRUE.
-									0x00, 0x00, 0x00, 0x01,
-									// FATTR4_FSID.
-									0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
-									0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
-									// FATTR4_UNIQUE_HANDLES == TRUE.
-									0x00, 0x00, 0x00, 0x01,
-									// FATTR4_LEASE_TIME == 60 seconds.
-									0x00, 0x00, 0x00, 0x3c,
-									// FATTR4_FILEHANDLE.
-									0x00, 0x00, 0x00, 0x0a,
-									0xcd, 0xe9, 0xc7, 0x4c, 0x8b, 0x8d, 0x58, 0xef, 0xd9, 0x9f, 0x00, 0x00,
-									// FATTR4_FILEID.
-									0xfc, 0xad, 0xd4, 0x55, 0x21, 0xcb, 0x1d, 0xb2,
-									// FATTR4_MODE == 0o555.
-									0x00, 0x00, 0x01, 0x6d,
-									// FATTR4_NUMLINKS.
-									0x00, 0x00, 0x00, 0x0c,
-									// FATTR4_OWNER == "501".
-									0x00, 0x00, 0x00, 0x03,
-									0x35, 0x30, 0x31, 0x00,
-									// FATTR4_OWNER_GROUP == "20".
-									0x00, 0x00, 0x00, 0x02,
-									0x32, 0x30, 0x00, 0x00,
-									// FATTR4_TIME_ACCESS == 2000-01-01T00:00:00Z.
-									0x00, 0x00, 0x00, 0x00, 0x38, 0x6d, 0x43, 0x80,
-									0x00, 0x00, 0x00, 0x00,
-									// FATTR4_TIME_METADATA == 2000-01-01T00:00:00Z.
-									0x00, 0x00, 0x00, 0x00, 0x38, 0x6d, 0x43, 0x80,
-									0x00, 0x00, 0x00, 0x00,
-									// FATTR4_TIME_MODIFY == 2022-06-09T16:19:26.4839067173Z.
-									0x00, 0x00, 0x00, 0x00, 0x62, 0xa2, 0x1d, 0x92,
-									0x32, 0x03, 0x26, 0x25,
-								},
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "stat", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			fattr := results.Add().OP_GETATTR().NFS4_OK().ObjAttributes()
+			fattr.Attrmask().Add(
+				(1<<nfsv4_xdr.FATTR4_SUPPORTED_ATTRS)|
+					(1<<nfsv4_xdr.FATTR4_TYPE)|
+					(1<<nfsv4_xdr.FATTR4_FH_EXPIRE_TYPE)|
+					(1<<nfsv4_xdr.FATTR4_CHANGE)|
+					(1<<nfsv4_xdr.FATTR4_SIZE)|
+					(1<<nfsv4_xdr.FATTR4_LINK_SUPPORT)|
+					(1<<nfsv4_xdr.FATTR4_SYMLINK_SUPPORT)|
+					(1<<nfsv4_xdr.FATTR4_NAMED_ATTR)|
+					(1<<nfsv4_xdr.FATTR4_FSID)|
+					(1<<nfsv4_xdr.FATTR4_UNIQUE_HANDLES)|
+					(1<<nfsv4_xdr.FATTR4_LEASE_TIME)|
+					(1<<nfsv4_xdr.FATTR4_FILEHANDLE)|
+					(1<<nfsv4_xdr.FATTR4_FILEID),
+				(1<<(nfsv4_xdr.FATTR4_MODE-32))|
+					(1<<(nfsv4_xdr.FATTR4_NUMLINKS-32))|
+					(1<<(nfsv4_xdr.FATTR4_OWNER-32))|
+					(1<<(nfsv4_xdr.FATTR4_OWNER_GROUP-32))|
+					(1<<(nfsv4_xdr.FATTR4_TIME_ACCESS-32))|
+					(1<<(nfsv4_xdr.FATTR4_TIME_METADATA-32))|
+					(1<<(nfsv4_xdr.FATTR4_TIME_MODIFY-32)),
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_SUPPORTED_ATTRS.
+				0x00, 0x00, 0x00, 0x02,
+				0x00, 0x18, 0x0f, 0xff,
+				0x00, 0x71, 0x82, 0x3a,
+				// FATTR4_TYPE == NF4DIR.
+				0x00, 0x00, 0x00, 0x02,
+				// FATTR4_FH_EXPIRE_TYPE == FH4_PERSISTENT.
+				0x00, 0x00, 0x00, 0x00,
+				// FATTR4_CHANGE.
+				0xea, 0xab, 0x72, 0x53, 0xda, 0xd1, 0x6e, 0xe5,
+				// FATTR4_SIZE == 8192.
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00,
+				// FATTR4_LINK_SUPPORT == TRUE.
+				0x00, 0x00, 0x00, 0x01,
+				// FATTR4_SYMLINK_SUPPORT == TRUE.
+				0x00, 0x00, 0x00, 0x01,
+				// FATTR4_NAMED_ATTR == TRUE.
+				0x00, 0x00, 0x00, 0x01,
+				// FATTR4_FSID.
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+				// FATTR4_UNIQUE_HANDLES == TRUE.
+				0x00, 0x00, 0x00, 0x01,
+				// FATTR4_LEASE_TIME == 60 seconds.
+				0x00, 0x00, 0x00, 0x3c,
+				// FATTR4_FILEHANDLE.
+				0x00, 0x00, 0x00, 0x0a,
+				0xcd, 0xe9, 0xc7, 0x4c, 0x8b, 0x8d, 0x58, 0xef, 0xd9, 0x9f, 0x00, 0x00,
+				// FATTR4_FILEID.
+				0xfc, 0xad, 0xd4, 0x55, 0x21, 0xcb, 0x1d, 0xb2,
+				// FATTR4_MODE == 0o555.
+				0x00, 0x00, 0x01, 0x6d,
+				// FATTR4_NUMLINKS.
+				0x00, 0x00, 0x00, 0x0c,
+				// FATTR4_OWNER == "501".
+				0x00, 0x00, 0x00, 0x03,
+				0x35, 0x30, 0x31, 0x00,
+				// FATTR4_OWNER_GROUP == "20".
+				0x00, 0x00, 0x00, 0x02,
+				0x32, 0x30, 0x00, 0x00,
+				// FATTR4_TIME_ACCESS == 2000-01-01T00:00:00Z.
+				0x00, 0x00, 0x00, 0x00, 0x38, 0x6d, 0x43, 0x80,
+				0x00, 0x00, 0x00, 0x00,
+				// FATTR4_TIME_METADATA == 2000-01-01T00:00:00Z.
+				0x00, 0x00, 0x00, 0x00, 0x38, 0x6d, 0x43, 0x80,
+				0x00, 0x00, 0x00, 0x00,
+				// FATTR4_TIME_MODIFY == 2022-06-09T16:19:26.4839067173Z.
+				0x00, 0x00, 0x00, 0x00, 0x62, 0xa2, 0x1d, 0x92,
+				0x32, 0x03, 0x26, 0x25,
+			})
 		}, res)
 	})
 
@@ -1885,51 +1336,29 @@ func TestNFS40ProgramCompound_OP_GETATTR(t *testing.T) {
 			attributes.SetIsInNamedAttributeDirectory(true)
 		})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "stat",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{
-							0x8f, 0xb1, 0x16, 0x88, 0xff, 0x99, 0x10, 0x58,
-						},
-					},
+		res, err := program.compound(ctx, "stat", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{
+					0x8f, 0xb1, 0x16, 0x88, 0xff, 0x99, 0x10, 0x58,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_GETATTR{
-					Opgetattr: nfsv4_xdr.Getattr4args{
-						AttrRequest: nfsv4_xdr.Bitmap4{
-							(1 << nfsv4_xdr.FATTR4_TYPE),
-						},
-					},
-				},
-			},
+			})
+			operations.Add().OP_GETATTR().AttrRequest().Add(
+				(1 << nfsv4_xdr.FATTR4_TYPE),
+			)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "stat",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_GETATTR{
-					Opgetattr: &nfsv4_xdr.Getattr4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getattr4resok{
-							ObjAttributes: nfsv4_xdr.Fattr4{
-								Attrmask: nfsv4_xdr.Bitmap4{
-									(1 << nfsv4_xdr.FATTR4_TYPE),
-								},
-								AttrVals: nfsv4_xdr.Attrlist4{
-									// FATTR4_TYPE == NF4ATTRDIR.
-									0x00, 0x00, 0x00, 0x08,
-								},
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "stat", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			fattr := results.Add().OP_GETATTR().NFS4_OK().ObjAttributes()
+			fattr.Attrmask().Add(
+				(1 << nfsv4_xdr.FATTR4_TYPE),
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_TYPE == NF4ATTRDIR.
+				0x00, 0x00, 0x00, 0x08,
+			})
 		}, res)
 	})
 
@@ -1948,51 +1377,29 @@ func TestNFS40ProgramCompound_OP_GETATTR(t *testing.T) {
 			attributes.SetIsInNamedAttributeDirectory(true)
 		})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "stat",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{
-							0xc0, 0x39, 0x17, 0xbf, 0x76, 0x5f, 0x33, 0xb9,
-						},
-					},
+		res, err := program.compound(ctx, "stat", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{
+					0xc0, 0x39, 0x17, 0xbf, 0x76, 0x5f, 0x33, 0xb9,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_GETATTR{
-					Opgetattr: nfsv4_xdr.Getattr4args{
-						AttrRequest: nfsv4_xdr.Bitmap4{
-							(1 << nfsv4_xdr.FATTR4_TYPE),
-						},
-					},
-				},
-			},
+			})
+			operations.Add().OP_GETATTR().AttrRequest().Add(
+				(1 << nfsv4_xdr.FATTR4_TYPE),
+			)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "stat",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_GETATTR{
-					Opgetattr: &nfsv4_xdr.Getattr4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getattr4resok{
-							ObjAttributes: nfsv4_xdr.Fattr4{
-								Attrmask: nfsv4_xdr.Bitmap4{
-									(1 << nfsv4_xdr.FATTR4_TYPE),
-								},
-								AttrVals: nfsv4_xdr.Attrlist4{
-									// FATTR4_TYPE == NF4NAMEDATTR.
-									0x00, 0x00, 0x00, 0x09,
-								},
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "stat", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			fattr := results.Add().OP_GETATTR().NFS4_OK().ObjAttributes()
+			fattr.Attrmask().Add(
+				(1 << nfsv4_xdr.FATTR4_TYPE),
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_TYPE == NF4NAMEDATTR.
+				0x00, 0x00, 0x00, 0x09,
+			})
 		}, res)
 	})
 }
@@ -2010,58 +1417,34 @@ func TestNFS40ProgramCompound_OP_GETFH(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x3c, 0x79, 0xba, 0xfe, 0xd6, 0x87, 0x1e, 0x32}
 	stateIDOtherPrefix := [...]byte{0x95, 0xce, 0xb4, 0x96}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoFileHandle", func(t *testing.T) {
 		// Calling GETFH without a file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "getfh",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-			},
+		res, err := program.compound(ctx, "getfh", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_GETFH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "getfh",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_GETFH{
-					Opgetfh: &nfsv4_xdr.Getfh4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "getfh", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_GETFH().Default(nfsv4_xdr.NFS4ERR_NOFILEHANDLE)
 		}, res)
 	})
 
 	t.Run("Success", func(t *testing.T) {
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "getfh",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-			},
+		res, err := program.compound(ctx, "getfh", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_GETFH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "getfh",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "getfh", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_GETFH().NFS4_OK().WriteValue(nfsv4_xdr.Getfh4resok{
+				Object: nfsv4_xdr.NfsFh4{
+					0x85, 0xc5, 0x54, 0x77, 0x90, 0x7c, 0xf1, 0xf9,
 				},
-				&nfsv4_xdr.NfsResop4_OP_GETFH{
-					Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getfh4resok{
-							Object: nfsv4_xdr.NfsFh4{
-								0x85, 0xc5, 0x54, 0x77, 0x90, 0x7c, 0xf1, 0xf9,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 }
@@ -2079,26 +1462,17 @@ func TestNFS40ProgramCompound_OP_ILLEGAL(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x42, 0x51, 0x65, 0x8b, 0xd2, 0x27, 0xc4, 0x13}
 	stateIDOtherPrefix := [...]byte{0x01, 0x22, 0xe2, 0xaa}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("Failure", func(t *testing.T) {
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "illegal",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_ILLEGAL{},
-			},
+		res, err := program.compound(ctx, "illegal", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_ILLEGAL()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "illegal",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_ILLEGAL{
-					Opillegal: nfsv4_xdr.Illegal4res{
-						Status: nfsv4_xdr.NFS4ERR_OP_ILLEGAL,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_OP_ILLEGAL,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_OP_ILLEGAL, "illegal", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_ILLEGAL(nfsv4_xdr.Illegal4res{
+				Status: nfsv4_xdr.NFS4ERR_OP_ILLEGAL,
+			})
 		}, res)
 	})
 }
@@ -2116,63 +1490,35 @@ func TestNFS40ProgramCompound_OP_LINK(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x8d, 0x94, 0x96, 0x9c, 0xe9, 0x4b, 0xcf, 0xf5}
 	stateIDOtherPrefix := [...]byte{0xdf, 0xdb, 0x0d, 0x38}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoFileHandle1", func(t *testing.T) {
 		// Calling LINK without any file handles should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "link",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_LINK{
-					Oplink: nfsv4_xdr.Link4args{
-						Newname: "Hello",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "link", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_LINK().WriteValue(nfsv4_xdr.Link4args{
+				Newname: []byte("Hello"),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "link",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_LINK{
-					Oplink: &nfsv4_xdr.Link4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "link", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_LINK().Default(nfsv4_xdr.NFS4ERR_NOFILEHANDLE)
 		}, res)
 	})
 
 	t.Run("NoFileHandle2", func(t *testing.T) {
 		// Calling LINK without a saved file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "link",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_LINK{
-					Oplink: nfsv4_xdr.Link4args{
-						Newname: "Hello",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "link", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_LINK().WriteValue(nfsv4_xdr.Link4args{
+				Newname: []byte("Hello"),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "link",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LINK{
-					Oplink: &nfsv4_xdr.Link4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "link", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LINK().Default(nfsv4_xdr.NFS4ERR_NOFILEHANDLE)
 		}, res)
 	})
 
@@ -2181,51 +1527,30 @@ func TestNFS40ProgramCompound_OP_LINK(t *testing.T) {
 		leaf := mock.NewMockVirtualLeaf(ctrl)
 		handleResolverExpectCall(t, handleResolver, []byte{0x62, 0xfc, 0x0c, 0x8c, 0x94, 0x86, 0x8d, 0xc7}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "link",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{
-							0x62, 0xfc, 0x0c, 0x8c, 0x94, 0x86, 0x8d, 0xc7,
-						},
-					},
+		res, err := program.compound(ctx, "link", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{
+					0x62, 0xfc, 0x0c, 0x8c, 0x94, 0x86, 0x8d, 0xc7,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_SAVEFH{},
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_LINK{
-					Oplink: nfsv4_xdr.Link4args{
-						Newname: "..",
-					},
-				},
-			},
+			})
+			operations.Add().OP_SAVEFH()
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_LINK().WriteValue(nfsv4_xdr.Link4args{
+				Newname: []byte(".."),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "link",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_SAVEFH{
-					Opsavefh: nfsv4_xdr.Savefh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LINK{
-					Oplink: &nfsv4_xdr.Link4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BADNAME,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BADNAME,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BADNAME, "link", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_SAVEFH(nfsv4_xdr.Savefh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LINK().Default(nfsv4_xdr.NFS4ERR_BADNAME)
 		}, res)
 	})
 
@@ -2235,47 +1560,28 @@ func TestNFS40ProgramCompound_OP_LINK(t *testing.T) {
 		leaf := mock.NewMockVirtualLeaf(ctrl)
 		handleResolverExpectCall(t, handleResolver, []byte{0x62, 0xfc, 0x0c, 0x8c, 0x94, 0x86, 0x8d, 0xc7}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "link",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{
-							0x62, 0xfc, 0x0c, 0x8c, 0x94, 0x86, 0x8d, 0xc7,
-						},
-					},
+		res, err := program.compound(ctx, "link", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{
+					0x62, 0xfc, 0x0c, 0x8c, 0x94, 0x86, 0x8d, 0xc7,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_SAVEFH{},
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_LINK{},
-			},
+			})
+			operations.Add().OP_SAVEFH()
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_LINK().WriteValue(nfsv4_xdr.Link4args{})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "link",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_SAVEFH{
-					Opsavefh: nfsv4_xdr.Savefh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LINK{
-					Oplink: &nfsv4_xdr.Link4res_default{
-						Status: nfsv4_xdr.NFS4ERR_INVAL,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_INVAL,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_INVAL, "link", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_SAVEFH(nfsv4_xdr.Savefh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LINK().Default(nfsv4_xdr.NFS4ERR_INVAL)
 		}, res)
 	})
 
@@ -2284,51 +1590,30 @@ func TestNFS40ProgramCompound_OP_LINK(t *testing.T) {
 		directory := mock.NewMockVirtualDirectory(ctrl)
 		handleResolverExpectCall(t, handleResolver, []byte{0x92, 0xcc, 0xd9, 0x59, 0xef, 0xf3, 0xef, 0x0a}, virtual.DirectoryChild{}.FromDirectory(directory), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "link",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{
-							0x92, 0xcc, 0xd9, 0x59, 0xef, 0xf3, 0xef, 0x0a,
-						},
-					},
+		res, err := program.compound(ctx, "link", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{
+					0x92, 0xcc, 0xd9, 0x59, 0xef, 0xf3, 0xef, 0x0a,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_SAVEFH{},
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_LINK{
-					Oplink: nfsv4_xdr.Link4args{
-						Newname: "Hello",
-					},
-				},
-			},
+			})
+			operations.Add().OP_SAVEFH()
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_LINK().WriteValue(nfsv4_xdr.Link4args{
+				Newname: []byte("Hello"),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "link",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_SAVEFH{
-					Opsavefh: nfsv4_xdr.Savefh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LINK{
-					Oplink: &nfsv4_xdr.Link4res_default{
-						Status: nfsv4_xdr.NFS4ERR_ISDIR,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_ISDIR,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_ISDIR, "link", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_SAVEFH(nfsv4_xdr.Savefh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LINK().Default(nfsv4_xdr.NFS4ERR_ISDIR)
 		}, res)
 	})
 
@@ -2345,51 +1630,30 @@ func TestNFS40ProgramCompound_OP_LINK(t *testing.T) {
 			gomock.Any(),
 		).Return(virtual.ChangeInfo{}, virtual.StatusErrXDev)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "link",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{
-							0x98, 0x55, 0x2f, 0xf4, 0x06, 0xa1, 0xea, 0xbd,
-						},
-					},
+		res, err := program.compound(ctx, "link", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{
+					0x98, 0x55, 0x2f, 0xf4, 0x06, 0xa1, 0xea, 0xbd,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_SAVEFH{},
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_LINK{
-					Oplink: nfsv4_xdr.Link4args{
-						Newname: "Hello",
-					},
-				},
-			},
+			})
+			operations.Add().OP_SAVEFH()
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_LINK().WriteValue(nfsv4_xdr.Link4args{
+				Newname: []byte("Hello"),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "link",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_SAVEFH{
-					Opsavefh: nfsv4_xdr.Savefh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LINK{
-					Oplink: &nfsv4_xdr.Link4res_default{
-						Status: nfsv4_xdr.NFS4ERR_XDEV,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_XDEV,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_XDEV, "link", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_SAVEFH(nfsv4_xdr.Savefh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LINK().Default(nfsv4_xdr.NFS4ERR_XDEV)
 		}, res)
 	})
 
@@ -2407,57 +1671,36 @@ func TestNFS40ProgramCompound_OP_LINK(t *testing.T) {
 			After:  0x5d2447d9e6bec4b8,
 		}, virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "link",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{
-							0x98, 0x55, 0x2f, 0xf4, 0x06, 0xa1, 0xea, 0xbd,
-						},
-					},
+		res, err := program.compound(ctx, "link", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{
+					0x98, 0x55, 0x2f, 0xf4, 0x06, 0xa1, 0xea, 0xbd,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_SAVEFH{},
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_LINK{
-					Oplink: nfsv4_xdr.Link4args{
-						Newname: "Hello",
-					},
-				},
-			},
+			})
+			operations.Add().OP_SAVEFH()
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_LINK().WriteValue(nfsv4_xdr.Link4args{
+				Newname: []byte("Hello"),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "link",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "link", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_SAVEFH(nfsv4_xdr.Savefh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LINK().NFS4_OK(nfsv4_xdr.Link4resok{
+				Cinfo: nfsv4_xdr.ChangeInfo4{
+					Atomic: true,
+					Before: 0x6eee6c2bf6db7101,
+					After:  0x5d2447d9e6bec4b8,
 				},
-				&nfsv4_xdr.NfsResop4_OP_SAVEFH{
-					Opsavefh: nfsv4_xdr.Savefh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LINK{
-					Oplink: &nfsv4_xdr.Link4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Link4resok{
-							Cinfo: nfsv4_xdr.ChangeInfo4{
-								Atomic: true,
-								Before: 0x6eee6c2bf6db7101,
-								After:  0x5d2447d9e6bec4b8,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 }
@@ -2475,89 +1718,54 @@ func TestNFS40ProgramCompound_OP_LOOKUP(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0xf5, 0x66, 0xea, 0xae, 0x76, 0x70, 0xd1, 0x5b}
 	stateIDOtherPrefix := [...]byte{0x2d, 0x48, 0xd3, 0x9b}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoFileHandle", func(t *testing.T) {
 		// Calling LOOKUP without a file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "lookup",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_LOOKUP{
-					Oplookup: nfsv4_xdr.Lookup4args{
-						Objname: "Hello",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "lookup", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_LOOKUP().WriteValue(nfsv4_xdr.Lookup4args{
+				Objname: []byte("Hello"),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lookup",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_LOOKUP{
-					Oplookup: nfsv4_xdr.Lookup4res{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "lookup", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_LOOKUP(nfsv4_xdr.Lookup4res{
+				Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+			})
 		}, res)
 	})
 
 	t.Run("BadName", func(t *testing.T) {
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "lookup",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_LOOKUP{
-					Oplookup: nfsv4_xdr.Lookup4args{
-						Objname: "..",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "lookup", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_LOOKUP().WriteValue(nfsv4_xdr.Lookup4args{
+				Objname: []byte(".."),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lookup",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LOOKUP{
-					Oplookup: nfsv4_xdr.Lookup4res{
-						Status: nfsv4_xdr.NFS4ERR_BADNAME,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BADNAME,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BADNAME, "lookup", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOOKUP(nfsv4_xdr.Lookup4res{
+				Status: nfsv4_xdr.NFS4ERR_BADNAME,
+			})
 		}, res)
 	})
 
 	t.Run("MissingName", func(t *testing.T) {
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "lookup",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_LOOKUP{},
-			},
+		res, err := program.compound(ctx, "lookup", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_LOOKUP().WriteValue(nfsv4_xdr.Lookup4args{})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lookup",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LOOKUP{
-					Oplookup: nfsv4_xdr.Lookup4res{
-						Status: nfsv4_xdr.NFS4ERR_INVAL,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_INVAL,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_INVAL, "lookup", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOOKUP(nfsv4_xdr.Lookup4res{
+				Status: nfsv4_xdr.NFS4ERR_INVAL,
+			})
 		}, res)
 	})
 
@@ -2572,37 +1780,22 @@ func TestNFS40ProgramCompound_OP_LOOKUP(t *testing.T) {
 				attributes.SetIsInNamedAttributeDirectory(false)
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "lookup",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_LOOKUP{
-					Oplookup: nfsv4_xdr.Lookup4args{
-						Objname: "Hello",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "lookup", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_LOOKUP().WriteValue(nfsv4_xdr.Lookup4args{
+				Objname: []byte("Hello"),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lookup",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LOOKUP{
-					Oplookup: nfsv4_xdr.Lookup4res{
-						Status: nfsv4_xdr.NFS4ERR_NOTDIR,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOTDIR,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOTDIR, "lookup", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOOKUP(nfsv4_xdr.Lookup4res{
+				Status: nfsv4_xdr.NFS4ERR_NOTDIR,
+			})
 		}, res)
 	})
 
@@ -2618,37 +1811,22 @@ func TestNFS40ProgramCompound_OP_LOOKUP(t *testing.T) {
 				attributes.SetIsInNamedAttributeDirectory(false)
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "lookup",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{4, 5, 6},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_LOOKUP{
-					Oplookup: nfsv4_xdr.Lookup4args{
-						Objname: "Hello",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "lookup", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{4, 5, 6},
+			})
+			operations.Add().OP_LOOKUP().WriteValue(nfsv4_xdr.Lookup4args{
+				Objname: []byte("Hello"),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lookup",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LOOKUP{
-					Oplookup: nfsv4_xdr.Lookup4res{
-						Status: nfsv4_xdr.NFS4ERR_SYMLINK,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_SYMLINK,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_SYMLINK, "lookup", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOOKUP(nfsv4_xdr.Lookup4res{
+				Status: nfsv4_xdr.NFS4ERR_SYMLINK,
+			})
 		}, res)
 	})
 
@@ -2660,33 +1838,20 @@ func TestNFS40ProgramCompound_OP_LOOKUP(t *testing.T) {
 			gomock.Any(),
 		).Return(virtual.DirectoryChild{}, virtual.StatusErrNoEnt)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "lookup",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_LOOKUP{
-					Oplookup: nfsv4_xdr.Lookup4args{
-						Objname: "Hello",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "lookup", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_LOOKUP().WriteValue(nfsv4_xdr.Lookup4args{
+				Objname: []byte("Hello"),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lookup",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LOOKUP{
-					Oplookup: nfsv4_xdr.Lookup4res{
-						Status: nfsv4_xdr.NFS4ERR_NOENT,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOENT,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOENT, "lookup", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOOKUP(nfsv4_xdr.Lookup4res{
+				Status: nfsv4_xdr.NFS4ERR_NOENT,
+			})
 		}, res)
 	})
 
@@ -2702,43 +1867,26 @@ func TestNFS40ProgramCompound_OP_LOOKUP(t *testing.T) {
 			return virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK
 		})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "lookup",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_LOOKUP{
-					Oplookup: nfsv4_xdr.Lookup4args{
-						Objname: "Hello",
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-			},
+		res, err := program.compound(ctx, "lookup", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_LOOKUP().WriteValue(nfsv4_xdr.Lookup4args{
+				Objname: []byte("Hello"),
+			})
+			operations.Add().OP_GETFH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lookup",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "lookup", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOOKUP(nfsv4_xdr.Lookup4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_GETFH().NFS4_OK().WriteValue(nfsv4_xdr.Getfh4resok{
+				Object: nfsv4_xdr.NfsFh4{
+					0x98, 0xb2, 0xdc, 0x6e, 0x34, 0xa2, 0xcf, 0xa5,
 				},
-				&nfsv4_xdr.NfsResop4_OP_LOOKUP{
-					Oplookup: nfsv4_xdr.Lookup4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_GETFH{
-					Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getfh4resok{
-							Object: nfsv4_xdr.NfsFh4{
-								0x98, 0xb2, 0xdc, 0x6e, 0x34, 0xa2, 0xcf, 0xa5,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 }
@@ -2756,27 +1904,18 @@ func TestNFS40ProgramCompound_OP_LOOKUPP(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0xf5, 0x66, 0xea, 0xae, 0x76, 0x70, 0xd1, 0x5b}
 	stateIDOtherPrefix := [...]byte{0x2d, 0x48, 0xd3, 0x9b}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoFileHandle", func(t *testing.T) {
 		// Calling LOOKUPP without a file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "lookupp",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_LOOKUPP{},
-			},
+		res, err := program.compound(ctx, "lookupp", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_LOOKUPP()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lookupp",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_LOOKUPP{
-					Oplookupp: nfsv4_xdr.Lookupp4res{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "lookupp", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_LOOKUPP(nfsv4_xdr.Lookupp4res{
+				Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+			})
 		}, res)
 	})
 
@@ -2791,33 +1930,20 @@ func TestNFS40ProgramCompound_OP_LOOKUPP(t *testing.T) {
 				attributes.SetIsInNamedAttributeDirectory(false)
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "lookupp",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_LOOKUPP{},
-			},
+		res, err := program.compound(ctx, "lookupp", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_LOOKUPP()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lookupp",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LOOKUPP{
-					Oplookupp: nfsv4_xdr.Lookupp4res{
-						Status: nfsv4_xdr.NFS4ERR_NOTDIR,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOTDIR,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOTDIR, "lookupp", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOOKUPP(nfsv4_xdr.Lookupp4res{
+				Status: nfsv4_xdr.NFS4ERR_NOTDIR,
+			})
 		}, res)
 	})
 
@@ -2825,29 +1951,18 @@ func TestNFS40ProgramCompound_OP_LOOKUPP(t *testing.T) {
 		// The root directory does not have a parent.
 		rootDirectory.EXPECT().VirtualLookupParent().Return(nil, path.Component{}, virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "lookupp",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_LOOKUPP{},
-			},
+		res, err := program.compound(ctx, "lookupp", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_LOOKUPP()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lookupp",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LOOKUPP{
-					Oplookupp: nfsv4_xdr.Lookupp4res{
-						Status: nfsv4_xdr.NFS4ERR_NOENT,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOENT,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOENT, "lookupp", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOOKUPP(nfsv4_xdr.Lookupp4res{
+				Status: nfsv4_xdr.NFS4ERR_NOENT,
+			})
 		}, res)
 	})
 
@@ -2855,29 +1970,18 @@ func TestNFS40ProgramCompound_OP_LOOKUPP(t *testing.T) {
 		// Not all directories know where they are placed.
 		rootDirectory.EXPECT().VirtualLookupParent().Return(nil, path.Component{}, virtual.StatusErrNoEnt)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "lookupp",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_LOOKUPP{},
-			},
+		res, err := program.compound(ctx, "lookupp", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_LOOKUPP()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lookupp",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LOOKUPP{
-					Oplookupp: nfsv4_xdr.Lookupp4res{
-						Status: nfsv4_xdr.NFS4ERR_NOENT,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOENT,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOENT, "lookupp", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOOKUPP(nfsv4_xdr.Lookupp4res{
+				Status: nfsv4_xdr.NFS4ERR_NOENT,
+			})
 		}, res)
 	})
 
@@ -2891,41 +1995,24 @@ func TestNFS40ProgramCompound_OP_LOOKUPP(t *testing.T) {
 				attributes.SetFileHandle([]byte{4, 5, 6})
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "lookupp",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_LOOKUPP{},
-				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-			},
+		res, err := program.compound(ctx, "lookupp", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_LOOKUPP()
+			operations.Add().OP_GETFH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lookupp",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LOOKUPP{
-					Oplookupp: nfsv4_xdr.Lookupp4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_GETFH{
-					Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getfh4resok{
-							Object: nfsv4_xdr.NfsFh4{4, 5, 6},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "lookupp", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOOKUPP(nfsv4_xdr.Lookupp4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_GETFH().NFS4_OK().WriteValue(nfsv4_xdr.Getfh4resok{
+				Object: nfsv4_xdr.NfsFh4{4, 5, 6},
+			})
 		}, res)
 	})
 }
@@ -2943,7 +2030,7 @@ func TestNFS40ProgramCompound_OP_NVERIFY(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0xab, 0x23, 0xe8, 0x04, 0x79, 0x23, 0x0a, 0x27}
 	stateIDOtherPrefix := [...]byte{0x41, 0x40, 0x91, 0x69}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	// Only basic testing coverage for NVERIFY is provided, as it is
 	// assumed most of the logic is shared with VERIFY.
@@ -2956,44 +2043,28 @@ func TestNFS40ProgramCompound_OP_NVERIFY(t *testing.T) {
 				attributes.SetIsInNamedAttributeDirectory(false)
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "nverify",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_NVERIFY{
-					Opnverify: nfsv4_xdr.Nverify4args{
-						ObjAttributes: nfsv4_xdr.Fattr4{
-							Attrmask: nfsv4_xdr.Bitmap4{
-								(1 << nfsv4_xdr.FATTR4_TYPE) |
-									(1 << nfsv4_xdr.FATTR4_FILEID),
-							},
-							AttrVals: nfsv4_xdr.Attrlist4{
-								// FATTR4_TYPE == NF4DIR.
-								0x00, 0x00, 0x00, 0x02,
-								// FATTR4_FILEID.
-								0x67, 0x6b, 0x7b, 0xcb, 0x66, 0xd9, 0x2e, 0xd6,
-							},
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "nverify", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			fattr := operations.Add().OP_NVERIFY().ObjAttributes()
+			fattr.Attrmask().Add(
+				(1 << nfsv4_xdr.FATTR4_TYPE) |
+					(1 << nfsv4_xdr.FATTR4_FILEID),
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_TYPE == NF4DIR.
+				0x00, 0x00, 0x00, 0x02,
+				// FATTR4_FILEID.
+				0x67, 0x6b, 0x7b, 0xcb, 0x66, 0xd9, 0x2e, 0xd6,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "nverify",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_NVERIFY{
-					Opnverify: nfsv4_xdr.Nverify4res{
-						Status: nfsv4_xdr.NFS4ERR_SAME,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_SAME,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_SAME, "nverify", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_NVERIFY(nfsv4_xdr.Nverify4res{
+				Status: nfsv4_xdr.NFS4ERR_SAME,
+			})
 		}, res)
 	})
 
@@ -3004,41 +2075,25 @@ func TestNFS40ProgramCompound_OP_NVERIFY(t *testing.T) {
 				attributes.SetIsInNamedAttributeDirectory(false)
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "nverify",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_NVERIFY{
-					Opnverify: nfsv4_xdr.Nverify4args{
-						ObjAttributes: nfsv4_xdr.Fattr4{
-							Attrmask: nfsv4_xdr.Bitmap4{
-								1 << nfsv4_xdr.FATTR4_TYPE,
-							},
-							AttrVals: nfsv4_xdr.Attrlist4{
-								// FATTR4_TYPE == NF4BLK.
-								0x00, 0x00, 0x00, 0x03,
-							},
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "nverify", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			fattr := operations.Add().OP_NVERIFY().ObjAttributes()
+			fattr.Attrmask().Add(
+				1 << nfsv4_xdr.FATTR4_TYPE,
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_TYPE == NF4BLK.
+				0x00, 0x00, 0x00, 0x03,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "nverify",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_NVERIFY{
-					Opnverify: nfsv4_xdr.Nverify4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "nverify", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_NVERIFY(nfsv4_xdr.Nverify4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 }
@@ -3056,7 +2111,7 @@ func TestNFS40ProgramCompound_OP_OPEN(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x18, 0xe4, 0x47, 0xf1, 0x31, 0x1c, 0xe2, 0x94}
 	stateIDOtherPrefix := [...]byte{0x5c, 0x71, 0xa6, 0x0d}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	clock.EXPECT().Now().Return(time.Unix(1000, 0))
 	clock.EXPECT().Now().Return(time.Unix(1001, 0))
@@ -3070,47 +2125,28 @@ func TestNFS40ProgramCompound_OP_OPEN(t *testing.T) {
 			handleResolverExpectCall(t, handleResolver, []byte{0x04, 0x72, 0xba, 0x69, 0x15, 0xeb, 0x78, 0x97}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 			clock.EXPECT().Now().Return(time.Unix(1003, 0))
 
-			res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-				Tag: "open",
-				Argarray: []nfsv4_xdr.NfsArgop4{
-					&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-						Opputfh: nfsv4_xdr.Putfh4args{
-							Object: nfsv4_xdr.NfsFh4{0x04, 0x72, 0xba, 0x69, 0x15, 0xeb, 0x78, 0x97},
-						},
-					},
-					&nfsv4_xdr.NfsArgop4_OP_OPEN{
-						Opopen: nfsv4_xdr.Open4args{
-							Seqid:       342,
-							ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_WRITE,
-							ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-							Owner: nfsv4_xdr.OpenOwner4{
-								Clientid: 0xc9beea1ca8ba0be3,
-								Owner:    []byte{0xda, 0x95, 0x91, 0x97, 0x45, 0xea, 0xb6, 0x79},
-							},
-							Openhow: &nfsv4_xdr.Openflag4_default{},
-							Claim: &nfsv4_xdr.OpenClaim4_CLAIM_PREVIOUS{
-								DelegateType: nfsv4_xdr.OPEN_DELEGATE_NONE,
-							},
-						},
-					},
-				},
+			res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+				operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+					Object: nfsv4_xdr.NfsFh4{0x04, 0x72, 0xba, 0x69, 0x15, 0xeb, 0x78, 0x97},
+				})
+				args := operations.Add().OP_OPEN()
+				args.SetSeqid(342)
+				args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_WRITE)
+				args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+				args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+					Clientid: 0xc9beea1ca8ba0be3,
+					Owner:    []byte{0xda, 0x95, 0x91, 0x97, 0x45, 0xea, 0xb6, 0x79},
+				})
+				afterOwner := args.AfterOwner()
+				afterOwner.Openhow().Default(0)
+				afterOwner.AfterOpenhow().Claim().CLAIM_PREVIOUS(nfsv4_xdr.OPEN_DELEGATE_NONE)
 			})
 			require.NoError(t, err)
-			require.Equal(t, &nfsv4_xdr.Compound4res{
-				Tag: "open",
-				Resarray: []nfsv4_xdr.NfsResop4{
-					&nfsv4_xdr.NfsResop4_OP_PUTFH{
-						Opputfh: nfsv4_xdr.Putfh4res{
-							Status: nfsv4_xdr.NFS4_OK,
-						},
-					},
-					&nfsv4_xdr.NfsResop4_OP_OPEN{
-						Opopen: &nfsv4_xdr.Open4res_default{
-							Status: nfsv4_xdr.NFS4ERR_RECLAIM_BAD,
-						},
-					},
-				},
-				Status: nfsv4_xdr.NFS4ERR_RECLAIM_BAD,
+			requireResponse(t, nfsv4_xdr.NFS4ERR_RECLAIM_BAD, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+				results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+					Status: nfsv4_xdr.NFS4_OK,
+				})
+				results.Add().OP_OPEN().Default(nfsv4_xdr.NFS4ERR_RECLAIM_BAD)
 			}, res)
 		})
 
@@ -3143,47 +2179,28 @@ func TestNFS40ProgramCompound_OP_OPEN(t *testing.T) {
 			clock.EXPECT().Now().Return(time.Unix(1006, 0))
 			leaf.EXPECT().VirtualClose(virtual.ShareMaskRead)
 
-			res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-				Tag: "open",
-				Argarray: []nfsv4_xdr.NfsArgop4{
-					&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-						Opputfh: nfsv4_xdr.Putfh4args{
-							Object: nfsv4_xdr.NfsFh4{0xd7, 0x5a, 0xe0, 0xe7, 0xc3, 0x56, 0x29, 0x78},
-						},
-					},
-					&nfsv4_xdr.NfsArgop4_OP_OPEN{
-						Opopen: nfsv4_xdr.Open4args{
-							Seqid:       343,
-							ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-							ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-							Owner: nfsv4_xdr.OpenOwner4{
-								Clientid: 0xc9beea1ca8ba0be3,
-								Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
-							},
-							Openhow: &nfsv4_xdr.Openflag4_default{},
-							Claim: &nfsv4_xdr.OpenClaim4_CLAIM_PREVIOUS{
-								DelegateType: nfsv4_xdr.OPEN_DELEGATE_NONE,
-							},
-						},
-					},
-				},
+			res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+				operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+					Object: nfsv4_xdr.NfsFh4{0xd7, 0x5a, 0xe0, 0xe7, 0xc3, 0x56, 0x29, 0x78},
+				})
+				args := operations.Add().OP_OPEN()
+				args.SetSeqid(343)
+				args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_READ)
+				args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+				args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+					Clientid: 0xc9beea1ca8ba0be3,
+					Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
+				})
+				afterOwner := args.AfterOwner()
+				afterOwner.Openhow().Default(0)
+				afterOwner.AfterOpenhow().Claim().CLAIM_PREVIOUS(nfsv4_xdr.OPEN_DELEGATE_NONE)
 			})
 			require.NoError(t, err)
-			require.Equal(t, &nfsv4_xdr.Compound4res{
-				Tag: "open",
-				Resarray: []nfsv4_xdr.NfsResop4{
-					&nfsv4_xdr.NfsResop4_OP_PUTFH{
-						Opputfh: nfsv4_xdr.Putfh4res{
-							Status: nfsv4_xdr.NFS4_OK,
-						},
-					},
-					&nfsv4_xdr.NfsResop4_OP_OPEN{
-						Opopen: &nfsv4_xdr.Open4res_default{
-							Status: nfsv4_xdr.NFS4ERR_RECLAIM_BAD,
-						},
-					},
-				},
-				Status: nfsv4_xdr.NFS4ERR_RECLAIM_BAD,
+			requireResponse(t, nfsv4_xdr.NFS4ERR_RECLAIM_BAD, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+				results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+					Status: nfsv4_xdr.NFS4_OK,
+				})
+				results.Add().OP_OPEN().Default(nfsv4_xdr.NFS4ERR_RECLAIM_BAD)
 			}, res)
 		})
 
@@ -3231,48 +2248,29 @@ func TestNFS40ProgramCompound_OP_OPEN(t *testing.T) {
 			// OPEN_DELEGATE_NONE.
 			clock.EXPECT().Now().Return(time.Unix(1012, 0))
 
-			res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-				Tag: "open",
-				Argarray: []nfsv4_xdr.NfsArgop4{
-					&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-						Opputfh: nfsv4_xdr.Putfh4args{
-							Object: nfsv4_xdr.NfsFh4{0x28, 0xef, 0x5d, 0x33, 0xfb, 0x4b, 0x0f, 0x77},
-						},
-					},
-					&nfsv4_xdr.NfsArgop4_OP_OPEN{
-						Opopen: nfsv4_xdr.Open4args{
-							Seqid:       346,
-							ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-							ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-							Owner: nfsv4_xdr.OpenOwner4{
-								Clientid: 0xc9beea1ca8ba0be3,
-								Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
-							},
-							Openhow: &nfsv4_xdr.Openflag4_default{},
-							Claim: &nfsv4_xdr.OpenClaim4_CLAIM_PREVIOUS{
-								DelegateType: nfsv4_xdr.OPEN_DELEGATE_READ,
-							},
-						},
-					},
-					&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-				},
+			res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+				operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+					Object: nfsv4_xdr.NfsFh4{0x28, 0xef, 0x5d, 0x33, 0xfb, 0x4b, 0x0f, 0x77},
+				})
+				args := operations.Add().OP_OPEN()
+				args.SetSeqid(346)
+				args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_READ)
+				args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+				args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+					Clientid: 0xc9beea1ca8ba0be3,
+					Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
+				})
+				afterOwner := args.AfterOwner()
+				afterOwner.Openhow().Default(0)
+				afterOwner.AfterOpenhow().Claim().CLAIM_PREVIOUS(nfsv4_xdr.OPEN_DELEGATE_READ)
+				operations.Add().OP_GETFH()
 			})
 			require.NoError(t, err)
-			require.Equal(t, &nfsv4_xdr.Compound4res{
-				Tag: "open",
-				Resarray: []nfsv4_xdr.NfsResop4{
-					&nfsv4_xdr.NfsResop4_OP_PUTFH{
-						Opputfh: nfsv4_xdr.Putfh4res{
-							Status: nfsv4_xdr.NFS4_OK,
-						},
-					},
-					&nfsv4_xdr.NfsResop4_OP_OPEN{
-						Opopen: &nfsv4_xdr.Open4res_default{
-							Status: nfsv4_xdr.NFS4ERR_RECLAIM_BAD,
-						},
-					},
-				},
-				Status: nfsv4_xdr.NFS4ERR_RECLAIM_BAD,
+			requireResponse(t, nfsv4_xdr.NFS4ERR_RECLAIM_BAD, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+				results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+					Status: nfsv4_xdr.NFS4_OK,
+				})
+				results.Add().OP_OPEN().Default(nfsv4_xdr.NFS4ERR_RECLAIM_BAD)
 			}, res)
 		})
 
@@ -3283,49 +2281,30 @@ func TestNFS40ProgramCompound_OP_OPEN(t *testing.T) {
 			// GUARDED4.
 			clock.EXPECT().Now().Return(time.Unix(1014, 0))
 
-			res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-				Tag: "open",
-				Argarray: []nfsv4_xdr.NfsArgop4{
-					&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-						Opputfh: nfsv4_xdr.Putfh4args{
-							Object: nfsv4_xdr.NfsFh4{0x28, 0xef, 0x5d, 0x33, 0xfb, 0x4b, 0x0f, 0x77},
-						},
-					},
-					&nfsv4_xdr.NfsArgop4_OP_OPEN{
-						Opopen: nfsv4_xdr.Open4args{
-							Seqid:       347,
-							ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-							ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-							Owner: nfsv4_xdr.OpenOwner4{
-								Clientid: 0xc9beea1ca8ba0be3,
-								Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
-							},
-							Openhow: &nfsv4_xdr.Openflag4_OPEN4_CREATE{
-								How: &nfsv4_xdr.Createhow4_GUARDED4{},
-							},
-							Claim: &nfsv4_xdr.OpenClaim4_CLAIM_PREVIOUS{
-								DelegateType: nfsv4_xdr.OPEN_DELEGATE_NONE,
-							},
-						},
-					},
-				},
+			res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+				operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+					Object: nfsv4_xdr.NfsFh4{0x28, 0xef, 0x5d, 0x33, 0xfb, 0x4b, 0x0f, 0x77},
+				})
+				args := operations.Add().OP_OPEN()
+				args.SetSeqid(347)
+				args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_READ)
+				args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+				args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+					Clientid: 0xc9beea1ca8ba0be3,
+					Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
+				})
+				afterOwner := args.AfterOwner()
+				fattr := afterOwner.Openhow().OPEN4_CREATE().GUARDED4()
+				fattr.Attrmask()
+				fattr.AfterAttrmask().AttrVals(nil)
+				afterOwner.AfterOpenhow().Claim().CLAIM_PREVIOUS(nfsv4_xdr.OPEN_DELEGATE_NONE)
 			})
 			require.NoError(t, err)
-			require.Equal(t, &nfsv4_xdr.Compound4res{
-				Tag: "open",
-				Resarray: []nfsv4_xdr.NfsResop4{
-					&nfsv4_xdr.NfsResop4_OP_PUTFH{
-						Opputfh: nfsv4_xdr.Putfh4res{
-							Status: nfsv4_xdr.NFS4_OK,
-						},
-					},
-					&nfsv4_xdr.NfsResop4_OP_OPEN{
-						Opopen: &nfsv4_xdr.Open4res_default{
-							Status: nfsv4_xdr.NFS4ERR_EXIST,
-						},
-					},
-				},
-				Status: nfsv4_xdr.NFS4ERR_EXIST,
+			requireResponse(t, nfsv4_xdr.NFS4ERR_EXIST, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+				results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+					Status: nfsv4_xdr.NFS4_OK,
+				})
+				results.Add().OP_OPEN().Default(nfsv4_xdr.NFS4ERR_EXIST)
 			}, res)
 		})
 
@@ -3344,59 +2323,35 @@ func TestNFS40ProgramCompound_OP_OPEN(t *testing.T) {
 			).Return(virtual.StatusErrAccess)
 			clock.EXPECT().Now().Return(time.Unix(1018, 0))
 
-			res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-				Tag: "open",
-				Argarray: []nfsv4_xdr.NfsArgop4{
-					&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-						Opputfh: nfsv4_xdr.Putfh4args{
-							Object: nfsv4_xdr.NfsFh4{0x28, 0xef, 0x5d, 0x33, 0xfb, 0x4b, 0x0f, 0x77},
-						},
-					},
-					&nfsv4_xdr.NfsArgop4_OP_OPEN{
-						Opopen: nfsv4_xdr.Open4args{
-							Seqid:       348,
-							ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_WRITE,
-							ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-							Owner: nfsv4_xdr.OpenOwner4{
-								Clientid: 0xc9beea1ca8ba0be3,
-								Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
-							},
-							Openhow: &nfsv4_xdr.Openflag4_OPEN4_CREATE{
-								How: &nfsv4_xdr.Createhow4_UNCHECKED4{
-									Createattrs: nfsv4_xdr.Fattr4{
-										Attrmask: nfsv4_xdr.Bitmap4{
-											1 << nfsv4_xdr.FATTR4_SIZE,
-										},
-										AttrVals: nfsv4_xdr.Attrlist4{
-											// FATTR4_SIZE == 0.
-											0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-										},
-									},
-								},
-							},
-							Claim: &nfsv4_xdr.OpenClaim4_CLAIM_PREVIOUS{
-								DelegateType: nfsv4_xdr.OPEN_DELEGATE_NONE,
-							},
-						},
-					},
-				},
+			res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+				operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+					Object: nfsv4_xdr.NfsFh4{0x28, 0xef, 0x5d, 0x33, 0xfb, 0x4b, 0x0f, 0x77},
+				})
+				args := operations.Add().OP_OPEN()
+				args.SetSeqid(348)
+				args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_WRITE)
+				args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+				args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+					Clientid: 0xc9beea1ca8ba0be3,
+					Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
+				})
+				afterOwner := args.AfterOwner()
+				fattr := afterOwner.Openhow().OPEN4_CREATE().UNCHECKED4()
+				fattr.Attrmask().Add(
+					1 << nfsv4_xdr.FATTR4_SIZE,
+				)
+				fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+					// FATTR4_SIZE == 0.
+					0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				})
+				afterOwner.AfterOpenhow().Claim().CLAIM_PREVIOUS(nfsv4_xdr.OPEN_DELEGATE_NONE)
 			})
 			require.NoError(t, err)
-			require.Equal(t, &nfsv4_xdr.Compound4res{
-				Tag: "open",
-				Resarray: []nfsv4_xdr.NfsResop4{
-					&nfsv4_xdr.NfsResop4_OP_PUTFH{
-						Opputfh: nfsv4_xdr.Putfh4res{
-							Status: nfsv4_xdr.NFS4_OK,
-						},
-					},
-					&nfsv4_xdr.NfsResop4_OP_OPEN{
-						Opopen: &nfsv4_xdr.Open4res_default{
-							Status: nfsv4_xdr.NFS4ERR_ACCESS,
-						},
-					},
-				},
-				Status: nfsv4_xdr.NFS4ERR_ACCESS,
+			requireResponse(t, nfsv4_xdr.NFS4ERR_ACCESS, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+				results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+					Status: nfsv4_xdr.NFS4_OK,
+				})
+				results.Add().OP_OPEN().Default(nfsv4_xdr.NFS4ERR_ACCESS)
 			}, res)
 		})
 
@@ -3406,59 +2361,39 @@ func TestNFS40ProgramCompound_OP_OPEN(t *testing.T) {
 			leaf.EXPECT().VirtualClose(virtual.ShareMaskRead)
 			clock.EXPECT().Now().Return(time.Unix(1021, 0))
 
-			res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-				Tag: "open",
-				Argarray: []nfsv4_xdr.NfsArgop4{
-					&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-						Opputfh: nfsv4_xdr.Putfh4args{
-							Object: nfsv4_xdr.NfsFh4{0x28, 0xef, 0x5d, 0x33, 0xfb, 0x4b, 0x0f, 0x77},
-						},
-					},
-					&nfsv4_xdr.NfsArgop4_OP_OPEN{
-						Opopen: nfsv4_xdr.Open4args{
-							Seqid:       349,
-							ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-							ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-							Owner: nfsv4_xdr.OpenOwner4{
-								Clientid: 0xc9beea1ca8ba0be3,
-								Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
-							},
-							Openhow: &nfsv4_xdr.Openflag4_default{},
-							Claim: &nfsv4_xdr.OpenClaim4_CLAIM_PREVIOUS{
-								DelegateType: nfsv4_xdr.OPEN_DELEGATE_NONE,
-							},
-						},
-					},
-				},
+			res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+				operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+					Object: nfsv4_xdr.NfsFh4{0x28, 0xef, 0x5d, 0x33, 0xfb, 0x4b, 0x0f, 0x77},
+				})
+				args := operations.Add().OP_OPEN()
+				args.SetSeqid(349)
+				args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_READ)
+				args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+				args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+					Clientid: 0xc9beea1ca8ba0be3,
+					Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
+				})
+				afterOwner := args.AfterOwner()
+				afterOwner.Openhow().Default(0)
+				afterOwner.AfterOpenhow().Claim().CLAIM_PREVIOUS(nfsv4_xdr.OPEN_DELEGATE_NONE)
 			})
 			require.NoError(t, err)
-			require.Equal(t, &nfsv4_xdr.Compound4res{
-				Tag: "open",
-				Resarray: []nfsv4_xdr.NfsResop4{
-					&nfsv4_xdr.NfsResop4_OP_PUTFH{
-						Opputfh: nfsv4_xdr.Putfh4res{
-							Status: nfsv4_xdr.NFS4_OK,
-						},
+			requireResponse(t, nfsv4_xdr.NFS4_OK, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+				results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+					Status: nfsv4_xdr.NFS4_OK,
+				})
+				resok := results.Add().OP_OPEN().NFS4_OK()
+				resok.SetStateid(nfsv4_xdr.Stateid4{
+					Seqid: 3,
+					Other: [...]byte{
+						0x5c, 0x71, 0xa6, 0x0d,
+						0xe2, 0x73, 0x1b, 0xe6,
+						0x3b, 0x79, 0x04, 0x81,
 					},
-					&nfsv4_xdr.NfsResop4_OP_OPEN{
-						Opopen: &nfsv4_xdr.Open4res_NFS4_OK{
-							Resok4: nfsv4_xdr.Open4resok{
-								Stateid: nfsv4_xdr.Stateid4{
-									Seqid: 3,
-									Other: [...]byte{
-										0x5c, 0x71, 0xa6, 0x0d,
-										0xe2, 0x73, 0x1b, 0xe6,
-										0x3b, 0x79, 0x04, 0x81,
-									},
-								},
-								Rflags:     nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX,
-								Attrset:    nfsv4_xdr.Bitmap4{},
-								Delegation: &nfsv4_xdr.OpenDelegation4_OPEN_DELEGATE_NONE{},
-							},
-						},
-					},
-				},
-				Status: nfsv4_xdr.NFS4_OK,
+				})
+				resok.SetRflags(nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX)
+				resok.Attrset()
+				resok.AfterAttrset().Delegation().OPEN_DELEGATE_NONE()
 			}, res)
 		})
 	})
@@ -3480,31 +2415,20 @@ func TestNFS40ProgramCompound_OP_OPENATTR(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0xe6, 0x7e, 0xb7, 0xdb, 0x52, 0x9c, 0x7c, 0x86}
 	stateIDOtherPrefix := [...]byte{0x06, 0x00, 0x7c, 0x9d}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoFileHandle", func(t *testing.T) {
 		// Calling OPENATTR without a file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "openattr",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_OPENATTR{
-					Opopenattr: nfsv4_xdr.Openattr4args{
-						Createdir: true,
-					},
-				},
-			},
+		res, err := program.compound(ctx, "openattr", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_OPENATTR(nfsv4_xdr.Openattr4args{
+				Createdir: true,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "openattr",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_OPENATTR{
-					Opopenattr: nfsv4_xdr.Openattr4res{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "openattr", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_OPENATTR(nfsv4_xdr.Openattr4res{
+				Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+			})
 		}, res)
 	})
 
@@ -3516,33 +2440,20 @@ func TestNFS40ProgramCompound_OP_OPENATTR(t *testing.T) {
 			gomock.Any(),
 		).Return(nil, virtual.StatusErrNoEnt)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "openattr",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_OPENATTR{
-					Opopenattr: nfsv4_xdr.Openattr4args{
-						Createdir: false,
-					},
-				},
-			},
+		res, err := program.compound(ctx, "openattr", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_OPENATTR(nfsv4_xdr.Openattr4args{
+				Createdir: false,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "openattr",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_OPENATTR{
-					Opopenattr: nfsv4_xdr.Openattr4res{
-						Status: nfsv4_xdr.NFS4ERR_NOENT,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOENT,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOENT, "openattr", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPENATTR(nfsv4_xdr.Openattr4res{
+				Status: nfsv4_xdr.NFS4ERR_NOENT,
+			})
 		}, res)
 	})
 
@@ -3558,41 +2469,24 @@ func TestNFS40ProgramCompound_OP_OPENATTR(t *testing.T) {
 			return namedAttributesDirectory, virtual.StatusOK
 		})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "openattr",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_OPENATTR{
-					Opopenattr: nfsv4_xdr.Openattr4args{
-						Createdir: true,
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-			},
+		res, err := program.compound(ctx, "openattr", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_OPENATTR(nfsv4_xdr.Openattr4args{
+				Createdir: true,
+			})
+			operations.Add().OP_GETFH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "openattr",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_OPENATTR{
-					Opopenattr: nfsv4_xdr.Openattr4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_GETFH{
-					Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getfh4resok{
-							Object: nfsv4_xdr.NfsFh4{0xde, 0x14, 0x6d, 0x8a, 0xf4, 0x11, 0x4f, 0x29},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "openattr", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPENATTR(nfsv4_xdr.Openattr4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_GETFH().NFS4_OK().WriteValue(nfsv4_xdr.Getfh4resok{
+				Object: nfsv4_xdr.NfsFh4{0xde, 0x14, 0x6d, 0x8a, 0xf4, 0x11, 0x4f, 0x29},
+			})
 		}, res)
 	})
 }
@@ -3610,7 +2504,7 @@ func TestNFS40ProgramCompound_OP_OPEN_CONFIRM(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x42, 0xa8, 0x3f, 0xd1, 0xde, 0x65, 0x74, 0x2a}
 	stateIDOtherPrefix := [...]byte{0xfa, 0xc3, 0xf7, 0x18}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	clock.EXPECT().Now().Return(time.Unix(1000, 0))
 	clock.EXPECT().Now().Return(time.Unix(1001, 0))
@@ -3668,45 +2562,28 @@ func TestNFS40ProgramCompound_OP_OPEN_CONFIRM(t *testing.T) {
 		// More details: RFC 7530, section 9.1.9, bullet point 3.
 		clock.EXPECT().Now().Return(time.Unix(1024, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "close",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0xff, 0x27, 0xc7, 0x8f, 0xd5, 0x6a, 0xfb, 0xee},
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0xff, 0x27, 0xc7, 0x8f, 0xd5, 0x6a, 0xfb, 0xee},
+			})
+			operations.Add().OP_OPEN_CONFIRM(nfsv4_xdr.OpenConfirm4args{
+				Seqid: 1206,
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 3,
+					Other: [...]byte{
+						0xfa, 0xc3, 0xf7, 0x18,
+						0x80, 0x57, 0x5b, 0x95,
+						0x08, 0x16, 0x41, 0x0a,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN_CONFIRM{
-					OpopenConfirm: nfsv4_xdr.OpenConfirm4args{
-						Seqid: 1206,
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 3,
-							Other: [...]byte{
-								0xfa, 0xc3, 0xf7, 0x18,
-								0x80, 0x57, 0x5b, 0x95,
-								0x08, 0x16, 0x41, 0x0a,
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN_CONFIRM{
-					OpopenConfirm: &nfsv4_xdr.OpenConfirm4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BAD_SEQID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_SEQID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_SEQID, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPEN_CONFIRM().Default(nfsv4_xdr.NFS4ERR_BAD_SEQID)
 		}, res)
 	})
 
@@ -3726,7 +2603,7 @@ func TestNFS40ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x4d, 0x0d, 0xc1, 0xca, 0xd9, 0xeb, 0x73, 0xc9}
 	stateIDOtherPrefix := [...]byte{0x2c, 0xa4, 0xce, 0xdc}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("AnonymousStateID", func(t *testing.T) {
 		// Calling OPEN_DOWNGRADE against the anonymous state ID
@@ -3735,39 +2612,22 @@ func TestNFS40ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 		leaf := mock.NewMockVirtualLeaf(ctrl)
 		handleResolverExpectCall(t, handleResolver, []byte{1, 2, 3}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "open_downgrade",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: nfsv4_xdr.OpenDowngrade4args{
-						Seqid:       0x33cfa3a9,
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-					},
-				},
-			},
+		res, err := program.compound(ctx, "open_downgrade", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_OPEN_DOWNGRADE(nfsv4_xdr.OpenDowngrade4args{
+				Seqid:       0x33cfa3a9,
+				ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
+				ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open_downgrade",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: &nfsv4_xdr.OpenDowngrade4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_STATEID, "open_downgrade", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPEN_DOWNGRADE().Default(nfsv4_xdr.NFS4ERR_BAD_STATEID)
 		}, res)
 	})
 
@@ -3779,47 +2639,30 @@ func TestNFS40ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 		leaf := mock.NewMockVirtualLeaf(ctrl)
 		handleResolverExpectCall(t, handleResolver, []byte{1, 2, 3}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "open_downgrade",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+		res, err := program.compound(ctx, "open_downgrade", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_OPEN_DOWNGRADE(nfsv4_xdr.OpenDowngrade4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 0xcc2e292c,
+					Other: [...]byte{
+						0xf1, 0x96, 0x5a, 0xa1,
+						0xb8, 0x8b, 0x1b, 0x27,
+						0xdf, 0x8c, 0xc4, 0x5b,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: nfsv4_xdr.OpenDowngrade4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 0xcc2e292c,
-							Other: [...]byte{
-								0xf1, 0x96, 0x5a, 0xa1,
-								0xb8, 0x8b, 0x1b, 0x27,
-								0xdf, 0x8c, 0xc4, 0x5b,
-							},
-						},
-						Seqid:       0xce84c893,
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-					},
-				},
-			},
+				Seqid:       0xce84c893,
+				ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
+				ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open_downgrade",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: &nfsv4_xdr.OpenDowngrade4res_default{
-						Status: nfsv4_xdr.NFS4ERR_STALE_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_STALE_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_STALE_STATEID, "open_downgrade", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPEN_DOWNGRADE().Default(nfsv4_xdr.NFS4ERR_STALE_STATEID)
 		}, res)
 	})
 
@@ -3871,47 +2714,30 @@ func TestNFS40ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 		// writing.
 		clock.EXPECT().Now().Return(time.Unix(1010, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "open_downgrade",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
+		res, err := program.compound(ctx, "open_downgrade", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
+			})
+			operations.Add().OP_OPEN_DOWNGRADE(nfsv4_xdr.OpenDowngrade4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 2,
+					Other: [...]byte{
+						0x2c, 0xa4, 0xce, 0xdc,
+						0xfd, 0x2b, 0x5f, 0x18,
+						0xe7, 0x2d, 0xf9, 0x61,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: nfsv4_xdr.OpenDowngrade4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 2,
-							Other: [...]byte{
-								0x2c, 0xa4, 0xce, 0xdc,
-								0xfd, 0x2b, 0x5f, 0x18,
-								0xe7, 0x2d, 0xf9, 0x61,
-							},
-						},
-						Seqid:       429,
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-					},
-				},
-			},
+				Seqid:       429,
+				ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH,
+				ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open_downgrade",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: &nfsv4_xdr.OpenDowngrade4res_default{
-						Status: nfsv4_xdr.NFS4ERR_INVAL,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_INVAL,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_INVAL, "open_downgrade", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPEN_DOWNGRADE().Default(nfsv4_xdr.NFS4ERR_INVAL)
 		}, res)
 	})
 
@@ -3920,56 +2746,39 @@ func TestNFS40ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 		// to exactly the same set of share reservations.
 		clock.EXPECT().Now().Return(time.Unix(1012, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "open_downgrade",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
+		res, err := program.compound(ctx, "open_downgrade", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
+			})
+			operations.Add().OP_OPEN_DOWNGRADE(nfsv4_xdr.OpenDowngrade4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 2,
+					Other: [...]byte{
+						0x2c, 0xa4, 0xce, 0xdc,
+						0xfd, 0x2b, 0x5f, 0x18,
+						0xe7, 0x2d, 0xf9, 0x61,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: nfsv4_xdr.OpenDowngrade4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 2,
-							Other: [...]byte{
-								0x2c, 0xa4, 0xce, 0xdc,
-								0xfd, 0x2b, 0x5f, 0x18,
-								0xe7, 0x2d, 0xf9, 0x61,
-							},
-						},
-						Seqid:       430,
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-					},
-				},
-			},
+				Seqid:       430,
+				ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
+				ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open_downgrade",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "open_downgrade", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPEN_DOWNGRADE().NFS4_OK(nfsv4_xdr.OpenDowngrade4resok{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 3,
+					Other: [...]byte{
+						0x2c, 0xa4, 0xce, 0xdc,
+						0xfd, 0x2b, 0x5f, 0x18,
+						0xe7, 0x2d, 0xf9, 0x61,
 					},
 				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: &nfsv4_xdr.OpenDowngrade4res_NFS4_OK{
-						Resok4: nfsv4_xdr.OpenDowngrade4resok{
-							OpenStateid: nfsv4_xdr.Stateid4{
-								Seqid: 3,
-								Other: [...]byte{
-									0x2c, 0xa4, 0xce, 0xdc,
-									0xfd, 0x2b, 0x5f, 0x18,
-									0xe7, 0x2d, 0xf9, 0x61,
-								},
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 
@@ -3982,114 +2791,77 @@ func TestNFS40ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 		clock.EXPECT().Now().Return(time.Unix(1021, 0))
 		leaf.EXPECT().VirtualClose(virtual.ShareMaskRead)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "open",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN{
-					Opopen: nfsv4_xdr.Open4args{
-						Seqid:       431,
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-						Owner: nfsv4_xdr.OpenOwner4{
-							Clientid: 0xc14e56bbe220a24e,
-							Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
-						},
-						Openhow: &nfsv4_xdr.Openflag4_default{},
-						Claim: &nfsv4_xdr.OpenClaim4_CLAIM_PREVIOUS{
-							DelegateType: nfsv4_xdr.OPEN_DELEGATE_NONE,
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
+			})
+			args := operations.Add().OP_OPEN()
+			args.SetSeqid(431)
+			args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH)
+			args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+			args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+				Clientid: 0xc14e56bbe220a24e,
+				Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
+			})
+			afterOwner := args.AfterOwner()
+			afterOwner.Openhow().Default(0)
+			afterOwner.AfterOpenhow().Claim().CLAIM_PREVIOUS(nfsv4_xdr.OPEN_DELEGATE_NONE)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok := results.Add().OP_OPEN().NFS4_OK()
+			resok.SetStateid(nfsv4_xdr.Stateid4{
+				Seqid: 4,
+				Other: [...]byte{
+					0x2c, 0xa4, 0xce, 0xdc,
+					0xfd, 0x2b, 0x5f, 0x18,
+					0xe7, 0x2d, 0xf9, 0x61,
 				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN{
-					Opopen: &nfsv4_xdr.Open4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Open4resok{
-							Stateid: nfsv4_xdr.Stateid4{
-								Seqid: 4,
-								Other: [...]byte{
-									0x2c, 0xa4, 0xce, 0xdc,
-									0xfd, 0x2b, 0x5f, 0x18,
-									0xe7, 0x2d, 0xf9, 0x61,
-								},
-							},
-							Rflags:     nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX,
-							Attrset:    nfsv4_xdr.Bitmap4{},
-							Delegation: &nfsv4_xdr.OpenDelegation4_OPEN_DELEGATE_NONE{},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok.SetRflags(nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX)
+			resok.Attrset()
+			resok.AfterAttrset().Delegation().OPEN_DELEGATE_NONE()
 		}, res)
 
 		clock.EXPECT().Now().Return(time.Unix(1022, 0))
 		leaf.EXPECT().VirtualClose(virtual.ShareMaskWrite)
 
-		res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "open_downgrade",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
+		res, err = program.compound(ctx, "open_downgrade", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
+			})
+			operations.Add().OP_OPEN_DOWNGRADE(nfsv4_xdr.OpenDowngrade4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 4,
+					Other: [...]byte{
+						0x2c, 0xa4, 0xce, 0xdc,
+						0xfd, 0x2b, 0x5f, 0x18,
+						0xe7, 0x2d, 0xf9, 0x61,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: nfsv4_xdr.OpenDowngrade4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 4,
-							Other: [...]byte{
-								0x2c, 0xa4, 0xce, 0xdc,
-								0xfd, 0x2b, 0x5f, 0x18,
-								0xe7, 0x2d, 0xf9, 0x61,
-							},
-						},
-						Seqid:       432,
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-					},
-				},
-			},
+				Seqid:       432,
+				ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
+				ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open_downgrade",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "open_downgrade", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPEN_DOWNGRADE().NFS4_OK(nfsv4_xdr.OpenDowngrade4resok{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 5,
+					Other: [...]byte{
+						0x2c, 0xa4, 0xce, 0xdc,
+						0xfd, 0x2b, 0x5f, 0x18,
+						0xe7, 0x2d, 0xf9, 0x61,
 					},
 				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: &nfsv4_xdr.OpenDowngrade4res_NFS4_OK{
-						Resok4: nfsv4_xdr.OpenDowngrade4resok{
-							OpenStateid: nfsv4_xdr.Stateid4{
-								Seqid: 5,
-								Other: [...]byte{
-									0x2c, 0xa4, 0xce, 0xdc,
-									0xfd, 0x2b, 0x5f, 0x18,
-									0xe7, 0x2d, 0xf9, 0x61,
-								},
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 
@@ -4104,261 +2876,176 @@ func TestNFS40ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 		leaf.EXPECT().VirtualOpenSelf(ctx, virtual.ShareMaskWrite, &virtual.OpenExistingOptions{}, virtual.AttributesMask(0), gomock.Any())
 		clock.EXPECT().Now().Return(time.Unix(1024, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "open",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN{
-					Opopen: nfsv4_xdr.Open4args{
-						Seqid:       433,
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_WRITE,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-						Owner: nfsv4_xdr.OpenOwner4{
-							Clientid: 0xc14e56bbe220a24e,
-							Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
-						},
-						Openhow: &nfsv4_xdr.Openflag4_default{},
-						Claim: &nfsv4_xdr.OpenClaim4_CLAIM_PREVIOUS{
-							DelegateType: nfsv4_xdr.OPEN_DELEGATE_NONE,
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
+			})
+			args := operations.Add().OP_OPEN()
+			args.SetSeqid(433)
+			args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_WRITE)
+			args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+			args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+				Clientid: 0xc14e56bbe220a24e,
+				Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
+			})
+			afterOwner := args.AfterOwner()
+			afterOwner.Openhow().Default(0)
+			afterOwner.AfterOpenhow().Claim().CLAIM_PREVIOUS(nfsv4_xdr.OPEN_DELEGATE_NONE)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok := results.Add().OP_OPEN().NFS4_OK()
+			resok.SetStateid(nfsv4_xdr.Stateid4{
+				Seqid: 6,
+				Other: [...]byte{
+					0x2c, 0xa4, 0xce, 0xdc,
+					0xfd, 0x2b, 0x5f, 0x18,
+					0xe7, 0x2d, 0xf9, 0x61,
 				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN{
-					Opopen: &nfsv4_xdr.Open4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Open4resok{
-							Stateid: nfsv4_xdr.Stateid4{
-								Seqid: 6,
-								Other: [...]byte{
-									0x2c, 0xa4, 0xce, 0xdc,
-									0xfd, 0x2b, 0x5f, 0x18,
-									0xe7, 0x2d, 0xf9, 0x61,
-								},
-							},
-							Rflags:     nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX,
-							Attrset:    nfsv4_xdr.Bitmap4{},
-							Delegation: &nfsv4_xdr.OpenDelegation4_OPEN_DELEGATE_NONE{},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok.SetRflags(nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX)
+			resok.Attrset()
+			resok.AfterAttrset().Delegation().OPEN_DELEGATE_NONE()
 		}, res)
 
 		clock.EXPECT().Now().Return(time.Unix(1025, 0))
 		randomNumberGeneratorExpectRead(randomNumberGenerator, []byte{0x38, 0x51, 0x33, 0xcc, 0x1c, 0x67, 0x79, 0xb5})
 
-		resLock, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "lock",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
+		resLock, err := program.compound(ctx, "lock", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
+			})
+			args := operations.Add().OP_LOCK()
+			args.SetLocktype(nfsv4_xdr.WRITE_LT)
+			args.SetReclaim(false)
+			args.SetOffset(100)
+			args.SetLength(100)
+			args.Locker().TRUE().WriteValue(nfsv4_xdr.OpenToLockOwner4{
+				OpenSeqid: 434,
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 6,
+					Other: [...]byte{
+						0x2c, 0xa4, 0xce, 0xdc,
+						0xfd, 0x2b, 0x5f, 0x18,
+						0xe7, 0x2d, 0xf9, 0x61,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_LOCK{
-					Oplock: nfsv4_xdr.Lock4args{
-						Locktype: nfsv4_xdr.WRITE_LT,
-						Reclaim:  false,
-						Offset:   100,
-						Length:   100,
-						Locker: &nfsv4_xdr.Locker4_TRUE{
-							OpenOwner: nfsv4_xdr.OpenToLockOwner4{
-								OpenSeqid: 434,
-								OpenStateid: nfsv4_xdr.Stateid4{
-									Seqid: 6,
-									Other: [...]byte{
-										0x2c, 0xa4, 0xce, 0xdc,
-										0xfd, 0x2b, 0x5f, 0x18,
-										0xe7, 0x2d, 0xf9, 0x61,
-									},
-								},
-								LockSeqid: 923,
-								LockOwner: nfsv4_xdr.LockOwner4{
-									Clientid: 0xc14e56bbe220a24e,
-									Owner:    []byte{0x33, 0xee, 0xa6, 0xdb, 0xdd, 0xb8, 0x8c, 0xeb},
-								},
-							},
-						},
-					},
+				LockSeqid: 923,
+				LockOwner: nfsv4_xdr.LockOwner4{
+					Clientid: 0xc14e56bbe220a24e,
+					Owner:    []byte{0x33, 0xee, 0xa6, 0xdb, 0xdd, 0xb8, 0x8c, 0xeb},
 				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lock",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "lock", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOCK().NFS4_OK(nfsv4_xdr.Lock4resok{
+				LockStateid: nfsv4_xdr.Stateid4{
+					Seqid: 1,
+					Other: [...]byte{
+						0x2c, 0xa4, 0xce, 0xdc,
+						0x38, 0x51, 0x33, 0xcc,
+						0x1c, 0x67, 0x79, 0xb5,
 					},
 				},
-				&nfsv4_xdr.NfsResop4_OP_LOCK{
-					Oplock: &nfsv4_xdr.Lock4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Lock4resok{
-							LockStateid: nfsv4_xdr.Stateid4{
-								Seqid: 1,
-								Other: [...]byte{
-									0x2c, 0xa4, 0xce, 0xdc,
-									0x38, 0x51, 0x33, 0xcc,
-									0x1c, 0x67, 0x79, 0xb5,
-								},
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, resLock)
 
 		clock.EXPECT().Now().Return(time.Unix(1027, 0))
 
-		res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "open_downgrade",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
+		res, err = program.compound(ctx, "open_downgrade", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
+			})
+			operations.Add().OP_OPEN_DOWNGRADE(nfsv4_xdr.OpenDowngrade4args{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 6,
+					Other: [...]byte{
+						0x2c, 0xa4, 0xce, 0xdc,
+						0xfd, 0x2b, 0x5f, 0x18,
+						0xe7, 0x2d, 0xf9, 0x61,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: nfsv4_xdr.OpenDowngrade4args{
-						OpenStateid: nfsv4_xdr.Stateid4{
-							Seqid: 6,
-							Other: [...]byte{
-								0x2c, 0xa4, 0xce, 0xdc,
-								0xfd, 0x2b, 0x5f, 0x18,
-								0xe7, 0x2d, 0xf9, 0x61,
-							},
-						},
-						Seqid:       435,
-						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
-						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-					},
-				},
-			},
+				Seqid:       435,
+				ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ,
+				ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "open_downgrade",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "open_downgrade", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_OPEN_DOWNGRADE().NFS4_OK(nfsv4_xdr.OpenDowngrade4resok{
+				OpenStateid: nfsv4_xdr.Stateid4{
+					Seqid: 7,
+					Other: [...]byte{
+						0x2c, 0xa4, 0xce, 0xdc,
+						0xfd, 0x2b, 0x5f, 0x18,
+						0xe7, 0x2d, 0xf9, 0x61,
 					},
 				},
-				&nfsv4_xdr.NfsResop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: &nfsv4_xdr.OpenDowngrade4res_NFS4_OK{
-						Resok4: nfsv4_xdr.OpenDowngrade4resok{
-							OpenStateid: nfsv4_xdr.Stateid4{
-								Seqid: 7,
-								Other: [...]byte{
-									0x2c, 0xa4, 0xce, 0xdc,
-									0xfd, 0x2b, 0x5f, 0x18,
-									0xe7, 0x2d, 0xf9, 0x61,
-								},
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 
 		clock.EXPECT().Now().Return(time.Unix(1029, 0))
 
-		res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "unlock",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
+		res, err = program.compound(ctx, "unlock", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
+			})
+			operations.Add().OP_LOCKU(nfsv4_xdr.Locku4args{
+				Locktype: nfsv4_xdr.WRITE_LT,
+				Seqid:    924,
+				LockStateid: nfsv4_xdr.Stateid4{
+					Seqid: 1,
+					Other: [...]byte{
+						0x2c, 0xa4, 0xce, 0xdc,
+						0x38, 0x51, 0x33, 0xcc,
+						0x1c, 0x67, 0x79, 0xb5,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_LOCKU{
-					Oplocku: nfsv4_xdr.Locku4args{
-						Locktype: nfsv4_xdr.WRITE_LT,
-						Seqid:    924,
-						LockStateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0x2c, 0xa4, 0xce, 0xdc,
-								0x38, 0x51, 0x33, 0xcc,
-								0x1c, 0x67, 0x79, 0xb5,
-							},
-						},
-						Offset: 100,
-						Length: 100,
-					},
-				},
-			},
+				Offset: 100,
+				Length: 100,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "unlock",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "unlock", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOCKU().NFS4_OK(nfsv4_xdr.Stateid4{
+				Seqid: 2,
+				Other: [...]byte{
+					0x2c, 0xa4, 0xce, 0xdc,
+					0x38, 0x51, 0x33, 0xcc,
+					0x1c, 0x67, 0x79, 0xb5,
 				},
-				&nfsv4_xdr.NfsResop4_OP_LOCKU{
-					Oplocku: &nfsv4_xdr.Locku4res_NFS4_OK{
-						LockStateid: nfsv4_xdr.Stateid4{
-							Seqid: 2,
-							Other: [...]byte{
-								0x2c, 0xa4, 0xce, 0xdc,
-								0x38, 0x51, 0x33, 0xcc,
-								0x1c, 0x67, 0x79, 0xb5,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 
 		clock.EXPECT().Now().Return(time.Unix(1031, 0))
 		leaf.EXPECT().VirtualClose(virtual.ShareMaskWrite)
 
-		res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "release_lockowner",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_RELEASE_LOCKOWNER{
-					OpreleaseLockowner: nfsv4_xdr.ReleaseLockowner4args{
-						LockOwner: nfsv4_xdr.LockOwner4{
-							Clientid: 0xc14e56bbe220a24e,
-							Owner:    []byte{0x33, 0xee, 0xa6, 0xdb, 0xdd, 0xb8, 0x8c, 0xeb},
-						},
-					},
+		res, err = program.compound(ctx, "release_lockowner", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_RELEASE_LOCKOWNER().WriteValue(nfsv4_xdr.ReleaseLockowner4args{
+				LockOwner: nfsv4_xdr.LockOwner4{
+					Clientid: 0xc14e56bbe220a24e,
+					Owner:    []byte{0x33, 0xee, 0xa6, 0xdb, 0xdd, 0xb8, 0x8c, 0xeb},
 				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "release_lockowner",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_RELEASE_LOCKOWNER{
-					OpreleaseLockowner: nfsv4_xdr.ReleaseLockowner4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "release_lockowner", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_RELEASE_LOCKOWNER(nfsv4_xdr.ReleaseLockowner4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 
@@ -4366,52 +3053,35 @@ func TestNFS40ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 	clock.EXPECT().Now().Return(time.Unix(1032, 0))
 	leaf.EXPECT().VirtualClose(virtual.ShareMaskRead)
 
-	res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag: "close",
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-				Opputfh: nfsv4_xdr.Putfh4args{
-					Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
+	res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+			Object: nfsv4_xdr.NfsFh4{0x3d, 0x11, 0xc3, 0xe7, 0x71, 0x5c, 0xd5, 0x2a},
+		})
+		operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+			Seqid: 436,
+			OpenStateid: nfsv4_xdr.Stateid4{
+				Seqid: 7,
+				Other: [...]byte{
+					0x2c, 0xa4, 0xce, 0xdc,
+					0xfd, 0x2b, 0x5f, 0x18,
+					0xe7, 0x2d, 0xf9, 0x61,
 				},
 			},
-			&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-				Opclose: nfsv4_xdr.Close4args{
-					Seqid: 436,
-					OpenStateid: nfsv4_xdr.Stateid4{
-						Seqid: 7,
-						Other: [...]byte{
-							0x2c, 0xa4, 0xce, 0xdc,
-							0xfd, 0x2b, 0x5f, 0x18,
-							0xe7, 0x2d, 0xf9, 0x61,
-						},
-					},
-				},
-			},
-		},
+		})
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "close",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_PUTFH{
-				Opputfh: nfsv4_xdr.Putfh4res{
-					Status: nfsv4_xdr.NFS4_OK,
-				},
+	requireResponse(t, nfsv4_xdr.NFS4_OK, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+			Status: nfsv4_xdr.NFS4_OK,
+		})
+		results.Add().OP_CLOSE().NFS4_OK(nfsv4_xdr.Stateid4{
+			Seqid: 8,
+			Other: [...]byte{
+				0x2c, 0xa4, 0xce, 0xdc,
+				0xfd, 0x2b, 0x5f, 0x18,
+				0xe7, 0x2d, 0xf9, 0x61,
 			},
-			&nfsv4_xdr.NfsResop4_OP_CLOSE{
-				Opclose: &nfsv4_xdr.Close4res_NFS4_OK{
-					OpenStateid: nfsv4_xdr.Stateid4{
-						Seqid: 8,
-						Other: [...]byte{
-							0x2c, 0xa4, 0xce, 0xdc,
-							0xfd, 0x2b, 0x5f, 0x18,
-							0xe7, 0x2d, 0xf9, 0x61,
-						},
-					},
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4_OK,
+		})
 	}, res)
 }
 
@@ -4432,7 +3102,7 @@ func TestNFS40ProgramCompound_OP_READ(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x58, 0x61, 0xb4, 0xff, 0x82, 0x40, 0x8f, 0x1a}
 	stateIDOtherPrefix := [...]byte{0x55, 0xc7, 0xc6, 0xa0}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("StaleStateID", func(t *testing.T) {
 		// Providing a state ID that uses an unknown prefix
@@ -4442,46 +3112,29 @@ func TestNFS40ProgramCompound_OP_READ(t *testing.T) {
 		leaf := mock.NewMockVirtualLeaf(ctrl)
 		handleResolverExpectCall(t, handleResolver, []byte{1, 2, 3}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "read",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+		res, err := program.compound(ctx, "read", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_READ(nfsv4_xdr.Read4args{
+				Stateid: nfsv4_xdr.Stateid4{
+					Seqid: 0xce56be4e,
+					Other: [...]byte{
+						0x88, 0xa8, 0x5a, 0x60,
+						0x01, 0xa8, 0x3e, 0xff,
+						0x36, 0xe4, 0xcf, 0xd8,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_READ{
-					Opread: nfsv4_xdr.Read4args{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 0xce56be4e,
-							Other: [...]byte{
-								0x88, 0xa8, 0x5a, 0x60,
-								0x01, 0xa8, 0x3e, 0xff,
-								0x36, 0xe4, 0xcf, 0xd8,
-							},
-						},
-						Offset: 1000,
-						Count:  100,
-					},
-				},
-			},
+				Offset: 1000,
+				Count:  100,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "read",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READ{
-					Opread: &nfsv4_xdr.Read4res_default{
-						Status: nfsv4_xdr.NFS4ERR_STALE_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_STALE_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_STALE_STATEID, "read", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READ().Default(nfsv4_xdr.NFS4ERR_STALE_STATEID)
 		}, res)
 	})
 
@@ -4492,46 +3145,29 @@ func TestNFS40ProgramCompound_OP_READ(t *testing.T) {
 		clock.EXPECT().Now().Return(time.Unix(1001, 0))
 		handleResolverExpectCall(t, handleResolver, []byte{1, 2, 3}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "read",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+		res, err := program.compound(ctx, "read", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_READ(nfsv4_xdr.Read4args{
+				Stateid: nfsv4_xdr.Stateid4{
+					Seqid: 0xce56be4e,
+					Other: [...]byte{
+						0x55, 0xc7, 0xc6, 0xa0,
+						0xdf, 0xa1, 0xb4, 0x3b,
+						0xb2, 0x4c, 0x2b, 0x5f,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_READ{
-					Opread: nfsv4_xdr.Read4args{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 0xce56be4e,
-							Other: [...]byte{
-								0x55, 0xc7, 0xc6, 0xa0,
-								0xdf, 0xa1, 0xb4, 0x3b,
-								0xb2, 0x4c, 0x2b, 0x5f,
-							},
-						},
-						Offset: 1000,
-						Count:  100,
-					},
-				},
-			},
+				Offset: 1000,
+				Count:  100,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "read",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READ{
-					Opread: &nfsv4_xdr.Read4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_STATEID, "read", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READ().Default(nfsv4_xdr.NFS4ERR_BAD_STATEID)
 		}, res)
 	})
 
@@ -4542,72 +3178,42 @@ func TestNFS40ProgramCompound_OP_READ(t *testing.T) {
 		leaf := mock.NewMockVirtualLeaf(ctrl)
 		handleResolverExpectCall(t, handleResolver, []byte{1, 2, 3}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "read",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+		res, err := program.compound(ctx, "read", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_READ(nfsv4_xdr.Read4args{
+				Stateid: nfsv4_xdr.Stateid4{
+					Seqid: 123,
+					Other: [...]byte{
+						0xff, 0xff, 0xff, 0xff,
+						0xff, 0xff, 0xff, 0xff,
+						0xff, 0xff, 0xff, 0xff,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_READ{
-					Opread: nfsv4_xdr.Read4args{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 123,
-							Other: [...]byte{
-								0xff, 0xff, 0xff, 0xff,
-								0xff, 0xff, 0xff, 0xff,
-								0xff, 0xff, 0xff, 0xff,
-							},
-						},
-						Offset: 1000,
-						Count:  100,
-					},
-				},
-			},
+				Offset: 1000,
+				Count:  100,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "read",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READ{
-					Opread: &nfsv4_xdr.Read4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_STATEID, "read", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READ().Default(nfsv4_xdr.NFS4ERR_BAD_STATEID)
 		}, res)
 	})
 
 	t.Run("AnonymousStateIDNoFileHandle", func(t *testing.T) {
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "read",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_READ{
-					Opread: nfsv4_xdr.Read4args{
-						Offset: 1000,
-						Count:  100,
-					},
-				},
-			},
+		res, err := program.compound(ctx, "read", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_READ(nfsv4_xdr.Read4args{
+				Offset: 1000,
+				Count:  100,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "read",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_READ{
-					Opread: &nfsv4_xdr.Read4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "read", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_READ().Default(nfsv4_xdr.NFS4ERR_NOFILEHANDLE)
 		}, res)
 	})
 
@@ -4620,38 +3226,21 @@ func TestNFS40ProgramCompound_OP_READ(t *testing.T) {
 		handleResolverExpectCall(t, handleResolver, []byte{4, 5, 6}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 		leaf.EXPECT().VirtualOpenSelf(ctx, virtual.ShareMaskRead, &virtual.OpenExistingOptions{}, virtual.AttributesMask(0), gomock.Any()).Return(virtual.StatusErrIO)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "read",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{4, 5, 6},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_READ{
-					Opread: nfsv4_xdr.Read4args{
-						Offset: 1000,
-						Count:  100,
-					},
-				},
-			},
+		res, err := program.compound(ctx, "read", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{4, 5, 6},
+			})
+			operations.Add().OP_READ(nfsv4_xdr.Read4args{
+				Offset: 1000,
+				Count:  100,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "read",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READ{
-					Opread: &nfsv4_xdr.Read4res_default{
-						Status: nfsv4_xdr.NFS4ERR_IO,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_IO,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_IO, "read", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READ().Default(nfsv4_xdr.NFS4ERR_IO)
 		}, res)
 	})
 
@@ -4664,38 +3253,21 @@ func TestNFS40ProgramCompound_OP_READ(t *testing.T) {
 			leaf.EXPECT().VirtualClose(virtual.ShareMaskRead),
 		)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "read",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{4, 5, 6},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_READ{
-					Opread: nfsv4_xdr.Read4args{
-						Offset: 1000,
-						Count:  100,
-					},
-				},
-			},
+		res, err := program.compound(ctx, "read", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{4, 5, 6},
+			})
+			operations.Add().OP_READ(nfsv4_xdr.Read4args{
+				Offset: 1000,
+				Count:  100,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "read",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READ{
-					Opread: &nfsv4_xdr.Read4res_default{
-						Status: nfsv4_xdr.NFS4ERR_IO,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_IO,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_IO, "read", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READ().Default(nfsv4_xdr.NFS4ERR_IO)
 		}, res)
 	})
 
@@ -4711,41 +3283,24 @@ func TestNFS40ProgramCompound_OP_READ(t *testing.T) {
 			leaf.EXPECT().VirtualClose(virtual.ShareMaskRead),
 		)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "read",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{4, 5, 6},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_READ{
-					Opread: nfsv4_xdr.Read4args{
-						Offset: 1000,
-						Count:  100,
-					},
-				},
-			},
+		res, err := program.compound(ctx, "read", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{4, 5, 6},
+			})
+			operations.Add().OP_READ(nfsv4_xdr.Read4args{
+				Offset: 1000,
+				Count:  100,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "read",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READ{
-					Opread: &nfsv4_xdr.Read4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Read4resok{
-							Eof:  true,
-							Data: []byte("Hello"),
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "read", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READ().NFS4_OK().WriteValue(nfsv4_xdr.Read4resok{
+				Eof:  true,
+				Data: []byte([]byte("Hello")),
+			})
 		}, res)
 	})
 
@@ -4781,46 +3336,29 @@ func TestNFS40ProgramCompound_OP_READ(t *testing.T) {
 		// operation should not be permitted.
 		clock.EXPECT().Now().Return(time.Unix(1011, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "read",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+		res, err := program.compound(ctx, "read", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+			})
+			operations.Add().OP_READ(nfsv4_xdr.Read4args{
+				Stateid: nfsv4_xdr.Stateid4{
+					Seqid: 1,
+					Other: [...]byte{
+						0x55, 0xc7, 0xc6, 0xa0,
+						0xe0, 0x17, 0x83, 0x9c,
+						0x17, 0x7d, 0xa2, 0x16,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_READ{
-					Opread: nfsv4_xdr.Read4args{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0x55, 0xc7, 0xc6, 0xa0,
-								0xe0, 0x17, 0x83, 0x9c,
-								0x17, 0x7d, 0xa2, 0x16,
-							},
-						},
-						Offset: 1000,
-						Count:  100,
-					},
-				},
-			},
+				Offset: 1000,
+				Count:  100,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "read",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READ{
-					Opread: &nfsv4_xdr.Read4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_STATEID, "read", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READ().Default(nfsv4_xdr.NFS4ERR_BAD_STATEID)
 		}, res)
 	})
 
@@ -4846,46 +3384,29 @@ func TestNFS40ProgramCompound_OP_READ(t *testing.T) {
 		// should cause us to return NFS4ERR_OLD_STATEID.
 		clock.EXPECT().Now().Return(time.Unix(1015, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "read",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+		res, err := program.compound(ctx, "read", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+			})
+			operations.Add().OP_READ(nfsv4_xdr.Read4args{
+				Stateid: nfsv4_xdr.Stateid4{
+					Seqid: 1,
+					Other: [...]byte{
+						0x55, 0xc7, 0xc6, 0xa0,
+						0xe0, 0x17, 0x83, 0x9c,
+						0x17, 0x7d, 0xa2, 0x16,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_READ{
-					Opread: nfsv4_xdr.Read4args{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0x55, 0xc7, 0xc6, 0xa0,
-								0xe0, 0x17, 0x83, 0x9c,
-								0x17, 0x7d, 0xa2, 0x16,
-							},
-						},
-						Offset: 1000,
-						Count:  100,
-					},
-				},
-			},
+				Offset: 1000,
+				Count:  100,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "read",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READ{
-					Opread: &nfsv4_xdr.Read4res_default{
-						Status: nfsv4_xdr.NFS4ERR_OLD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_OLD_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_OLD_STATEID, "read", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READ().Default(nfsv4_xdr.NFS4ERR_OLD_STATEID)
 		}, res)
 	})
 
@@ -4894,46 +3415,29 @@ func TestNFS40ProgramCompound_OP_READ(t *testing.T) {
 		// never been handed out by the server.
 		clock.EXPECT().Now().Return(time.Unix(1017, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "read",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+		res, err := program.compound(ctx, "read", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+			})
+			operations.Add().OP_READ(nfsv4_xdr.Read4args{
+				Stateid: nfsv4_xdr.Stateid4{
+					Seqid: 3,
+					Other: [...]byte{
+						0x55, 0xc7, 0xc6, 0xa0,
+						0xe0, 0x17, 0x83, 0x9c,
+						0x17, 0x7d, 0xa2, 0x16,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_READ{
-					Opread: nfsv4_xdr.Read4args{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 3,
-							Other: [...]byte{
-								0x55, 0xc7, 0xc6, 0xa0,
-								0xe0, 0x17, 0x83, 0x9c,
-								0x17, 0x7d, 0xa2, 0x16,
-							},
-						},
-						Offset: 1000,
-						Count:  100,
-					},
-				},
-			},
+				Offset: 1000,
+				Count:  100,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "read",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READ{
-					Opread: &nfsv4_xdr.Read4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_STATEID, "read", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READ().Default(nfsv4_xdr.NFS4ERR_BAD_STATEID)
 		}, res)
 	})
 
@@ -4945,49 +3449,32 @@ func TestNFS40ProgramCompound_OP_READ(t *testing.T) {
 				return copy(buf, "Hello"), true, virtual.StatusOK
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "read",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+		res, err := program.compound(ctx, "read", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+			})
+			operations.Add().OP_READ(nfsv4_xdr.Read4args{
+				Stateid: nfsv4_xdr.Stateid4{
+					Seqid: 2,
+					Other: [...]byte{
+						0x55, 0xc7, 0xc6, 0xa0,
+						0xe0, 0x17, 0x83, 0x9c,
+						0x17, 0x7d, 0xa2, 0x16,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_READ{
-					Opread: nfsv4_xdr.Read4args{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 2,
-							Other: [...]byte{
-								0x55, 0xc7, 0xc6, 0xa0,
-								0xe0, 0x17, 0x83, 0x9c,
-								0x17, 0x7d, 0xa2, 0x16,
-							},
-						},
-						Offset: 1000,
-						Count:  100,
-					},
-				},
-			},
+				Offset: 1000,
+				Count:  100,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "read",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READ{
-					Opread: &nfsv4_xdr.Read4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Read4resok{
-							Eof:  true,
-							Data: []byte("Hello"),
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "read", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READ().NFS4_OK().WriteValue(nfsv4_xdr.Read4resok{
+				Eof:  true,
+				Data: []byte([]byte("Hello")),
+			})
 		}, res)
 	})
 
@@ -4996,67 +3483,47 @@ func TestNFS40ProgramCompound_OP_READ(t *testing.T) {
 	clock.EXPECT().Now().Return(time.Unix(1022, 0))
 	randomNumberGeneratorExpectRead(randomNumberGenerator, []byte{0xe8, 0xf2, 0xf2, 0x43, 0xc1, 0x91, 0x76, 0x91})
 
-	res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag: "lock",
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-				Opputfh: nfsv4_xdr.Putfh4args{
-					Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+	res, err := program.compound(ctx, "lock", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+			Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+		})
+		args := operations.Add().OP_LOCK()
+		args.SetLocktype(nfsv4_xdr.WRITE_LT)
+		args.SetReclaim(false)
+		args.SetOffset(100)
+		args.SetLength(100)
+		args.Locker().TRUE().WriteValue(nfsv4_xdr.OpenToLockOwner4{
+			OpenSeqid: 7012,
+			OpenStateid: nfsv4_xdr.Stateid4{
+				Seqid: 2,
+				Other: [...]byte{
+					0x55, 0xc7, 0xc6, 0xa0,
+					0xe0, 0x17, 0x83, 0x9c,
+					0x17, 0x7d, 0xa2, 0x16,
 				},
 			},
-			&nfsv4_xdr.NfsArgop4_OP_LOCK{
-				Oplock: nfsv4_xdr.Lock4args{
-					Locktype: nfsv4_xdr.WRITE_LT,
-					Reclaim:  false,
-					Offset:   100,
-					Length:   100,
-					Locker: &nfsv4_xdr.Locker4_TRUE{
-						OpenOwner: nfsv4_xdr.OpenToLockOwner4{
-							OpenSeqid: 7012,
-							OpenStateid: nfsv4_xdr.Stateid4{
-								Seqid: 2,
-								Other: [...]byte{
-									0x55, 0xc7, 0xc6, 0xa0,
-									0xe0, 0x17, 0x83, 0x9c,
-									0x17, 0x7d, 0xa2, 0x16,
-								},
-							},
-							LockSeqid: 9640,
-							LockOwner: nfsv4_xdr.LockOwner4{
-								Clientid: 0xf86e57129c7a628a,
-								Owner:    []byte{0x58, 0xa8, 0x53, 0x4c, 0xf8, 0xe8, 0xaa, 0xf3},
-							},
-						},
-					},
-				},
+			LockSeqid: 9640,
+			LockOwner: nfsv4_xdr.LockOwner4{
+				Clientid: 0xf86e57129c7a628a,
+				Owner:    []byte{0x58, 0xa8, 0x53, 0x4c, 0xf8, 0xe8, 0xaa, 0xf3},
 			},
-		},
+		})
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "lock",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_PUTFH{
-				Opputfh: nfsv4_xdr.Putfh4res{
-					Status: nfsv4_xdr.NFS4_OK,
+	requireResponse(t, nfsv4_xdr.NFS4_OK, "lock", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+			Status: nfsv4_xdr.NFS4_OK,
+		})
+		results.Add().OP_LOCK().NFS4_OK(nfsv4_xdr.Lock4resok{
+			LockStateid: nfsv4_xdr.Stateid4{
+				Seqid: 1,
+				Other: [...]byte{
+					0x55, 0xc7, 0xc6, 0xa0,
+					0xe8, 0xf2, 0xf2, 0x43,
+					0xc1, 0x91, 0x76, 0x91,
 				},
 			},
-			&nfsv4_xdr.NfsResop4_OP_LOCK{
-				Oplock: &nfsv4_xdr.Lock4res_NFS4_OK{
-					Resok4: nfsv4_xdr.Lock4resok{
-						LockStateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0x55, 0xc7, 0xc6, 0xa0,
-								0xe8, 0xf2, 0xf2, 0x43,
-								0xc1, 0x91, 0x76, 0x91,
-							},
-						},
-					},
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4_OK,
+		})
 	}, res)
 
 	t.Run("LockStateIDSuccess", func(t *testing.T) {
@@ -5068,49 +3535,32 @@ func TestNFS40ProgramCompound_OP_READ(t *testing.T) {
 				return copy(buf, "Hello"), true, virtual.StatusOK
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "read",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+		res, err := program.compound(ctx, "read", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+			})
+			operations.Add().OP_READ(nfsv4_xdr.Read4args{
+				Stateid: nfsv4_xdr.Stateid4{
+					Seqid: 1,
+					Other: [...]byte{
+						0x55, 0xc7, 0xc6, 0xa0,
+						0xe8, 0xf2, 0xf2, 0x43,
+						0xc1, 0x91, 0x76, 0x91,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_READ{
-					Opread: nfsv4_xdr.Read4args{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0x55, 0xc7, 0xc6, 0xa0,
-								0xe8, 0xf2, 0xf2, 0x43,
-								0xc1, 0x91, 0x76, 0x91,
-							},
-						},
-						Offset: 1000,
-						Count:  100,
-					},
-				},
-			},
+				Offset: 1000,
+				Count:  100,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "read",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READ{
-					Opread: &nfsv4_xdr.Read4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Read4resok{
-							Eof:  true,
-							Data: []byte("Hello"),
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "read", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READ().NFS4_OK().WriteValue(nfsv4_xdr.Read4resok{
+				Eof:  true,
+				Data: []byte([]byte("Hello")),
+			})
 		}, res)
 	})
 
@@ -5118,52 +3568,35 @@ func TestNFS40ProgramCompound_OP_READ(t *testing.T) {
 	clock.EXPECT().Now().Return(time.Unix(1027, 0))
 	leaf.EXPECT().VirtualClose(virtual.ShareMaskRead)
 
-	res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag: "close",
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-				Opputfh: nfsv4_xdr.Putfh4args{
-					Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+	res, err = program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+			Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+		})
+		operations.Add().OP_CLOSE(nfsv4_xdr.Close4args{
+			Seqid: 7013,
+			OpenStateid: nfsv4_xdr.Stateid4{
+				Seqid: 2,
+				Other: [...]byte{
+					0x55, 0xc7, 0xc6, 0xa0,
+					0xe0, 0x17, 0x83, 0x9c,
+					0x17, 0x7d, 0xa2, 0x16,
 				},
 			},
-			&nfsv4_xdr.NfsArgop4_OP_CLOSE{
-				Opclose: nfsv4_xdr.Close4args{
-					Seqid: 7013,
-					OpenStateid: nfsv4_xdr.Stateid4{
-						Seqid: 2,
-						Other: [...]byte{
-							0x55, 0xc7, 0xc6, 0xa0,
-							0xe0, 0x17, 0x83, 0x9c,
-							0x17, 0x7d, 0xa2, 0x16,
-						},
-					},
-				},
-			},
-		},
+		})
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "close",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_PUTFH{
-				Opputfh: nfsv4_xdr.Putfh4res{
-					Status: nfsv4_xdr.NFS4_OK,
-				},
+	requireResponse(t, nfsv4_xdr.NFS4_OK, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+			Status: nfsv4_xdr.NFS4_OK,
+		})
+		results.Add().OP_CLOSE().NFS4_OK(nfsv4_xdr.Stateid4{
+			Seqid: 3,
+			Other: [...]byte{
+				0x55, 0xc7, 0xc6, 0xa0,
+				0xe0, 0x17, 0x83, 0x9c,
+				0x17, 0x7d, 0xa2, 0x16,
 			},
-			&nfsv4_xdr.NfsResop4_OP_CLOSE{
-				Opclose: &nfsv4_xdr.Close4res_NFS4_OK{
-					OpenStateid: nfsv4_xdr.Stateid4{
-						Seqid: 3,
-						Other: [...]byte{
-							0x55, 0xc7, 0xc6, 0xa0,
-							0xe0, 0x17, 0x83, 0x9c,
-							0x17, 0x7d, 0xa2, 0x16,
-						},
-					},
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4_OK,
+		})
 	}, res)
 
 	t.Run("ClosedStateIDBefore", func(t *testing.T) {
@@ -5174,46 +3607,29 @@ func TestNFS40ProgramCompound_OP_READ(t *testing.T) {
 		// instead.
 		clock.EXPECT().Now().Return(time.Unix(1029, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "read",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+		res, err := program.compound(ctx, "read", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+			})
+			operations.Add().OP_READ(nfsv4_xdr.Read4args{
+				Stateid: nfsv4_xdr.Stateid4{
+					Seqid: 2,
+					Other: [...]byte{
+						0x55, 0xc7, 0xc6, 0xa0,
+						0xe0, 0x17, 0x83, 0x9c,
+						0x17, 0x7d, 0xa2, 0x16,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_READ{
-					Opread: nfsv4_xdr.Read4args{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 2,
-							Other: [...]byte{
-								0x55, 0xc7, 0xc6, 0xa0,
-								0xe0, 0x17, 0x83, 0x9c,
-								0x17, 0x7d, 0xa2, 0x16,
-							},
-						},
-						Offset: 1000,
-						Count:  100,
-					},
-				},
-			},
+				Offset: 1000,
+				Count:  100,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "read",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READ{
-					Opread: &nfsv4_xdr.Read4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_STATEID, "read", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READ().Default(nfsv4_xdr.NFS4ERR_BAD_STATEID)
 		}, res)
 	})
 
@@ -5222,46 +3638,29 @@ func TestNFS40ProgramCompound_OP_READ(t *testing.T) {
 		// state ID should also return NFS4ERR_BAD_STATEID.
 		clock.EXPECT().Now().Return(time.Unix(1030, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "read",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+		res, err := program.compound(ctx, "read", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0xd8, 0x47, 0x07, 0x55, 0x44, 0x96, 0x88, 0x8d},
+			})
+			operations.Add().OP_READ(nfsv4_xdr.Read4args{
+				Stateid: nfsv4_xdr.Stateid4{
+					Seqid: 3,
+					Other: [...]byte{
+						0x55, 0xc7, 0xc6, 0xa0,
+						0xe0, 0x17, 0x83, 0x9c,
+						0x17, 0x7d, 0xa2, 0x16,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_READ{
-					Opread: nfsv4_xdr.Read4args{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 3,
-							Other: [...]byte{
-								0x55, 0xc7, 0xc6, 0xa0,
-								0xe0, 0x17, 0x83, 0x9c,
-								0x17, 0x7d, 0xa2, 0x16,
-							},
-						},
-						Offset: 1000,
-						Count:  100,
-					},
-				},
-			},
+				Offset: 1000,
+				Count:  100,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "read",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READ{
-					Opread: &nfsv4_xdr.Read4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_STATEID, "read", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READ().Default(nfsv4_xdr.NFS4ERR_BAD_STATEID)
 		}, res)
 	})
 }
@@ -5279,35 +3678,21 @@ func TestNFS40ProgramCompound_OP_READDIR(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x80, 0x29, 0x6e, 0xe3, 0x1a, 0xf1, 0xec, 0x41}
 	stateIDOtherPrefix := [...]byte{0xce, 0x11, 0x76, 0xe8}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoFileHandle", func(t *testing.T) {
 		// Calling READDIR without a file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "readdir",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_READDIR{
-					Opreaddir: nfsv4_xdr.Readdir4args{
-						Maxcount: 1000,
-						AttrRequest: nfsv4_xdr.Bitmap4{
-							(1 << nfsv4_xdr.FATTR4_TYPE) |
-								(1 << nfsv4_xdr.FATTR4_FILEID),
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "readdir", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			args := operations.Add().OP_READDIR()
+			args.SetMaxcount(1000)
+			args.AttrRequest().Add(
+				(1 << nfsv4_xdr.FATTR4_TYPE) |
+					(1 << nfsv4_xdr.FATTR4_FILEID),
+			)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "readdir",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_READDIR{
-					Opreaddir: &nfsv4_xdr.Readdir4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "readdir", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_READDIR().Default(nfsv4_xdr.NFS4ERR_NOFILEHANDLE)
 		}, res)
 	})
 
@@ -5325,47 +3710,27 @@ func TestNFS40ProgramCompound_OP_READDIR(t *testing.T) {
 			return virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK
 		})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "readdir",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_LOOKUP{
-					Oplookup: nfsv4_xdr.Lookup4args{
-						Objname: "file",
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_READDIR{
-					Opreaddir: nfsv4_xdr.Readdir4args{
-						Maxcount: 1000,
-						AttrRequest: nfsv4_xdr.Bitmap4{
-							(1 << nfsv4_xdr.FATTR4_TYPE) |
-								(1 << nfsv4_xdr.FATTR4_FILEID),
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "readdir", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_LOOKUP().WriteValue(nfsv4_xdr.Lookup4args{
+				Objname: []byte("file"),
+			})
+			args := operations.Add().OP_READDIR()
+			args.SetMaxcount(1000)
+			args.AttrRequest().Add(
+				(1 << nfsv4_xdr.FATTR4_TYPE) |
+					(1 << nfsv4_xdr.FATTR4_FILEID),
+			)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "readdir",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LOOKUP{
-					Oplookup: nfsv4_xdr.Lookup4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READDIR{
-					Opreaddir: &nfsv4_xdr.Readdir4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOTDIR,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOTDIR,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOTDIR, "readdir", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOOKUP(nfsv4_xdr.Lookup4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READDIR().Default(nfsv4_xdr.NFS4ERR_NOTDIR)
 		}, res)
 	})
 
@@ -5378,42 +3743,26 @@ func TestNFS40ProgramCompound_OP_READDIR(t *testing.T) {
 			gomock.Any(),
 		).Return(virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "readdir",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_READDIR{
-					Opreaddir: nfsv4_xdr.Readdir4args{
-						Maxcount: 1000,
-						AttrRequest: nfsv4_xdr.Bitmap4{
-							(1 << nfsv4_xdr.FATTR4_TYPE) |
-								(1 << nfsv4_xdr.FATTR4_FILEID),
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "readdir", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_READDIR()
+			args.SetMaxcount(1000)
+			args.AttrRequest().Add(
+				(1 << nfsv4_xdr.FATTR4_TYPE) |
+					(1 << nfsv4_xdr.FATTR4_FILEID),
+			)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "readdir",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READDIR{
-					Opreaddir: &nfsv4_xdr.Readdir4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Readdir4resok{
-							Cookieverf: rebootVerifier,
-							Reply: nfsv4_xdr.Dirlist4{
-								Eof: true,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "readdir", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok := results.Add().OP_READDIR().NFS4_OK()
+			resok.SetCookieverf(rebootVerifier)
+			dirlist := resok.Reply()
+			entries := dirlist.Entries()
+			entries.End()
+			dirlist.AfterEntries().SetEof(true)
 		}, res)
 	})
 
@@ -5440,37 +3789,21 @@ func TestNFS40ProgramCompound_OP_READDIR(t *testing.T) {
 			return virtual.StatusOK
 		})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "readdir",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_READDIR{
-					Opreaddir: nfsv4_xdr.Readdir4args{
-						Maxcount: 59,
-						AttrRequest: nfsv4_xdr.Bitmap4{
-							(1 << nfsv4_xdr.FATTR4_TYPE) |
-								(1 << nfsv4_xdr.FATTR4_FILEID),
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "readdir", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_READDIR()
+			args.SetMaxcount(59)
+			args.AttrRequest().Add(
+				(1 << nfsv4_xdr.FATTR4_TYPE) |
+					(1 << nfsv4_xdr.FATTR4_FILEID),
+			)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "readdir",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READDIR{
-					Opreaddir: &nfsv4_xdr.Readdir4res_default{
-						Status: nfsv4_xdr.NFS4ERR_TOOSMALL,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_TOOSMALL,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_TOOSMALL, "readdir", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READDIR().Default(nfsv4_xdr.NFS4ERR_TOOSMALL)
 		}, res)
 	})
 
@@ -5496,58 +3829,40 @@ func TestNFS40ProgramCompound_OP_READDIR(t *testing.T) {
 			return virtual.StatusOK
 		})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "readdir",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_READDIR{
-					Opreaddir: nfsv4_xdr.Readdir4args{
-						Maxcount: 60,
-						AttrRequest: nfsv4_xdr.Bitmap4{
-							(1 << nfsv4_xdr.FATTR4_TYPE) |
-								(1 << nfsv4_xdr.FATTR4_FILEID),
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "readdir", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_READDIR()
+			args.SetMaxcount(60)
+			args.AttrRequest().Add(
+				(1 << nfsv4_xdr.FATTR4_TYPE) |
+					(1 << nfsv4_xdr.FATTR4_FILEID),
+			)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "readdir",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READDIR{
-					Opreaddir: &nfsv4_xdr.Readdir4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Readdir4resok{
-							Cookieverf: rebootVerifier,
-							Reply: nfsv4_xdr.Dirlist4{
-								Eof: true,
-								Entries: &nfsv4_xdr.Entry4{
-									Cookie: 3,
-									Name:   "file",
-									Attrs: nfsv4_xdr.Fattr4{
-										Attrmask: nfsv4_xdr.Bitmap4{
-											(1 << nfsv4_xdr.FATTR4_TYPE) |
-												(1 << nfsv4_xdr.FATTR4_FILEID),
-										},
-										AttrVals: nfsv4_xdr.Attrlist4{
-											// FATTR4_TYPE == NF4REG.
-											0x00, 0x00, 0x00, 0x01,
-											// FATTR4_FILEID == 123.
-											0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7b,
-										},
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "readdir", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			resok := results.Add().OP_READDIR().NFS4_OK()
+			resok.SetCookieverf(rebootVerifier)
+			dirlist := resok.Reply()
+			entries := dirlist.Entries()
+			entry := entries.Add()
+			entry.SetCookie(3)
+			entry.Name([]byte("file"))
+			fattr := entry.AfterName().Attrs()
+			fattr.Attrmask().Add(
+				(1 << nfsv4_xdr.FATTR4_TYPE) |
+					(1 << nfsv4_xdr.FATTR4_FILEID),
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_TYPE == NF4REG.
+				0x00, 0x00, 0x00, 0x01,
+				// FATTR4_FILEID == 123.
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7b,
+			})
+			entries.End()
+			dirlist.AfterEntries().SetEof(true)
 		}, res)
 	})
 
@@ -5555,41 +3870,25 @@ func TestNFS40ProgramCompound_OP_READDIR(t *testing.T) {
 		// Passing in a cookie rebootVerifier that doesn't match with
 		// what was handed out previously should cause an
 		// NFS4ERR_NOT_SAME error.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "readdir",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_READDIR{
-					Opreaddir: nfsv4_xdr.Readdir4args{
-						Cookie: 72,
-						Cookieverf: nfsv4_xdr.Verifier4{
-							0xb, 0xa, 0xd, 0xc, 0x00, 0xc, 0x1, 0xe,
-						},
-						Maxcount: 1000,
-						AttrRequest: nfsv4_xdr.Bitmap4{
-							(1 << nfsv4_xdr.FATTR4_TYPE) |
-								(1 << nfsv4_xdr.FATTR4_FILEID),
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "readdir", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			args := operations.Add().OP_READDIR()
+			args.SetCookie(72)
+			args.SetCookieverf(nfsv4_xdr.Verifier4{
+				0xb, 0xa, 0xd, 0xc, 0x00, 0xc, 0x1, 0xe,
+			})
+			args.SetMaxcount(1000)
+			args.AttrRequest().Add(
+				(1 << nfsv4_xdr.FATTR4_TYPE) |
+					(1 << nfsv4_xdr.FATTR4_FILEID),
+			)
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "readdir",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READDIR{
-					Opreaddir: &nfsv4_xdr.Readdir4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOT_SAME,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOT_SAME,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOT_SAME, "readdir", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READDIR().Default(nfsv4_xdr.NFS4ERR_NOT_SAME)
 		}, res)
 	})
 }
@@ -5607,27 +3906,16 @@ func TestNFS40ProgramCompound_OP_READLINK(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0xa8, 0x90, 0x8c, 0x43, 0xb7, 0xd6, 0x0f, 0x74}
 	stateIDOtherPrefix := [...]byte{0x46, 0x64, 0x44, 0x31}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoFileHandle", func(t *testing.T) {
 		// Calling READLINK without a file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "readlink",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_READLINK{},
-			},
+		res, err := program.compound(ctx, "readlink", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_READLINK()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "readlink",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_READLINK{
-					Opreadlink: &nfsv4_xdr.Readlink4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "readlink", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_READLINK().Default(nfsv4_xdr.NFS4ERR_NOFILEHANDLE)
 		}, res)
 	})
 
@@ -5635,29 +3923,16 @@ func TestNFS40ProgramCompound_OP_READLINK(t *testing.T) {
 		// Even though most file operations will return
 		// NFS4ERR_ISDIR when called against a directory,
 		// READLINK is required to return NFS4ERR_INVAL.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "readlink",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_READLINK{},
-			},
+		res, err := program.compound(ctx, "readlink", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_READLINK()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "readlink",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READLINK{
-					Opreadlink: &nfsv4_xdr.Readlink4res_default{
-						Status: nfsv4_xdr.NFS4ERR_INVAL,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_INVAL,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_INVAL, "readlink", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READLINK().Default(nfsv4_xdr.NFS4ERR_INVAL)
 		}, res)
 	})
 
@@ -5666,33 +3941,18 @@ func TestNFS40ProgramCompound_OP_READLINK(t *testing.T) {
 		handleResolverExpectCall(t, handleResolver, []byte{1, 2, 3}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 		leaf.EXPECT().VirtualGetAttributes(gomock.Any(), virtual.AttributesMaskSymlinkTarget, gomock.Any())
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "readlink",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_READLINK{},
-			},
+		res, err := program.compound(ctx, "readlink", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_READLINK()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "readlink",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READLINK{
-					Opreadlink: &nfsv4_xdr.Readlink4res_default{
-						Status: nfsv4_xdr.NFS4ERR_INVAL,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_INVAL,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_INVAL, "readlink", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READLINK().Default(nfsv4_xdr.NFS4ERR_INVAL)
 		}, res)
 	})
 
@@ -5704,35 +3964,20 @@ func TestNFS40ProgramCompound_OP_READLINK(t *testing.T) {
 				attributes.SetSymlinkTarget(path.UNIXFormat.NewParser("target"))
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "readlink",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{4, 5, 6},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_READLINK{},
-			},
+		res, err := program.compound(ctx, "readlink", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{4, 5, 6},
+			})
+			operations.Add().OP_READLINK()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "readlink",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_READLINK{
-					Opreadlink: &nfsv4_xdr.Readlink4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Readlink4resok{
-							Link: nfsv4_xdr.Linktext4("target"),
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "readlink", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_READLINK().NFS4_OK().WriteValue(nfsv4_xdr.Readlink4resok{
+				Link: nfsv4_xdr.Linktext4([]byte("target")),
+			})
 		}, res)
 	})
 }
@@ -5750,37 +3995,26 @@ func TestNFS40ProgramCompound_OP_RELEASE_LOCKOWNER(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x27, 0xe1, 0xcd, 0x6a, 0x3f, 0xf8, 0xb7, 0xb2}
 	stateIDOtherPrefix := [...]byte{0xab, 0x4f, 0xf6, 0x1c}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("StaleClientID", func(t *testing.T) {
 		// Calling RELEASE_LOCKOWNER against a non-existent
 		// short client ID should result in failure.
 		clock.EXPECT().Now().Return(time.Unix(1000, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "release_lockowner",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_RELEASE_LOCKOWNER{
-					OpreleaseLockowner: nfsv4_xdr.ReleaseLockowner4args{
-						LockOwner: nfsv4_xdr.LockOwner4{
-							Clientid: 0xf7fdfdc38f805b08,
-							Owner:    []byte{0xac, 0xce, 0x68, 0x2f, 0x60, 0x36, 0x4f, 0xbf},
-						},
-					},
+		res, err := program.compound(ctx, "release_lockowner", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_RELEASE_LOCKOWNER().WriteValue(nfsv4_xdr.ReleaseLockowner4args{
+				LockOwner: nfsv4_xdr.LockOwner4{
+					Clientid: 0xf7fdfdc38f805b08,
+					Owner:    []byte{0xac, 0xce, 0x68, 0x2f, 0x60, 0x36, 0x4f, 0xbf},
 				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "release_lockowner",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_RELEASE_LOCKOWNER{
-					OpreleaseLockowner: nfsv4_xdr.ReleaseLockowner4res{
-						Status: nfsv4_xdr.NFS4ERR_STALE_CLIENTID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_STALE_CLIENTID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_STALE_CLIENTID, "release_lockowner", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_RELEASE_LOCKOWNER(nfsv4_xdr.ReleaseLockowner4res{
+				Status: nfsv4_xdr.NFS4ERR_STALE_CLIENTID,
+			})
 		}, res)
 	})
 
@@ -5796,30 +4030,19 @@ func TestNFS40ProgramCompound_OP_RELEASE_LOCKOWNER(t *testing.T) {
 		// no-op.
 		clock.EXPECT().Now().Return(time.Unix(1003, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "release_lockowner",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_RELEASE_LOCKOWNER{
-					OpreleaseLockowner: nfsv4_xdr.ReleaseLockowner4args{
-						LockOwner: nfsv4_xdr.LockOwner4{
-							Clientid: 0xf7fdfdc38f805b08,
-							Owner:    []byte{0xad, 0x75, 0x31, 0x9f, 0xe7, 0xef, 0x5a, 0x00},
-						},
-					},
+		res, err := program.compound(ctx, "release_lockowner", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_RELEASE_LOCKOWNER().WriteValue(nfsv4_xdr.ReleaseLockowner4args{
+				LockOwner: nfsv4_xdr.LockOwner4{
+					Clientid: 0xf7fdfdc38f805b08,
+					Owner:    []byte{0xad, 0x75, 0x31, 0x9f, 0xe7, 0xef, 0x5a, 0x00},
 				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "release_lockowner",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_RELEASE_LOCKOWNER{
-					OpreleaseLockowner: nfsv4_xdr.ReleaseLockowner4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "release_lockowner", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_RELEASE_LOCKOWNER(nfsv4_xdr.ReleaseLockowner4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 
@@ -5862,67 +4085,47 @@ func TestNFS40ProgramCompound_OP_RELEASE_LOCKOWNER(t *testing.T) {
 	clock.EXPECT().Now().Return(time.Unix(1008, 0))
 	randomNumberGeneratorExpectRead(randomNumberGenerator, []byte{0xe8, 0xef, 0xf4, 0x3d, 0x9b, 0x99, 0x0e, 0xf1})
 
-	res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag: "lock",
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-				Opputfh: nfsv4_xdr.Putfh4args{
-					Object: nfsv4_xdr.NfsFh4{0xa7, 0x7b, 0xdf, 0xee, 0x60, 0xed, 0x37, 0x9d},
+	res, err := program.compound(ctx, "lock", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+			Object: nfsv4_xdr.NfsFh4{0xa7, 0x7b, 0xdf, 0xee, 0x60, 0xed, 0x37, 0x9d},
+		})
+		args := operations.Add().OP_LOCK()
+		args.SetLocktype(nfsv4_xdr.WRITE_LT)
+		args.SetReclaim(false)
+		args.SetOffset(100)
+		args.SetLength(100)
+		args.Locker().TRUE().WriteValue(nfsv4_xdr.OpenToLockOwner4{
+			OpenSeqid: 30432,
+			OpenStateid: nfsv4_xdr.Stateid4{
+				Seqid: 2,
+				Other: [...]byte{
+					0xab, 0x4f, 0xf6, 0x1c,
+					0x1e, 0x72, 0x2a, 0xe1,
+					0x85, 0x8e, 0x31, 0x01,
 				},
 			},
-			&nfsv4_xdr.NfsArgop4_OP_LOCK{
-				Oplock: nfsv4_xdr.Lock4args{
-					Locktype: nfsv4_xdr.WRITE_LT,
-					Reclaim:  false,
-					Offset:   100,
-					Length:   100,
-					Locker: &nfsv4_xdr.Locker4_TRUE{
-						OpenOwner: nfsv4_xdr.OpenToLockOwner4{
-							OpenSeqid: 30432,
-							OpenStateid: nfsv4_xdr.Stateid4{
-								Seqid: 2,
-								Other: [...]byte{
-									0xab, 0x4f, 0xf6, 0x1c,
-									0x1e, 0x72, 0x2a, 0xe1,
-									0x85, 0x8e, 0x31, 0x01,
-								},
-							},
-							LockSeqid: 16946,
-							LockOwner: nfsv4_xdr.LockOwner4{
-								Clientid: 0xf7fdfdc38f805b08,
-								Owner:    []byte{0xad, 0x75, 0x31, 0x9f, 0xe7, 0xef, 0x5a, 0x00},
-							},
-						},
-					},
-				},
+			LockSeqid: 16946,
+			LockOwner: nfsv4_xdr.LockOwner4{
+				Clientid: 0xf7fdfdc38f805b08,
+				Owner:    []byte{0xad, 0x75, 0x31, 0x9f, 0xe7, 0xef, 0x5a, 0x00},
 			},
-		},
+		})
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "lock",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_PUTFH{
-				Opputfh: nfsv4_xdr.Putfh4res{
-					Status: nfsv4_xdr.NFS4_OK,
+	requireResponse(t, nfsv4_xdr.NFS4_OK, "lock", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+			Status: nfsv4_xdr.NFS4_OK,
+		})
+		results.Add().OP_LOCK().NFS4_OK(nfsv4_xdr.Lock4resok{
+			LockStateid: nfsv4_xdr.Stateid4{
+				Seqid: 1,
+				Other: [...]byte{
+					0xab, 0x4f, 0xf6, 0x1c,
+					0xe8, 0xef, 0xf4, 0x3d,
+					0x9b, 0x99, 0x0e, 0xf1,
 				},
 			},
-			&nfsv4_xdr.NfsResop4_OP_LOCK{
-				Oplock: &nfsv4_xdr.Lock4res_NFS4_OK{
-					Resok4: nfsv4_xdr.Lock4resok{
-						LockStateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0xab, 0x4f, 0xf6, 0x1c,
-								0xe8, 0xef, 0xf4, 0x3d,
-								0x9b, 0x99, 0x0e, 0xf1,
-							},
-						},
-					},
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4_OK,
+		})
 	}, res)
 
 	t.Run("LocksHeld", func(t *testing.T) {
@@ -5930,85 +4133,57 @@ func TestNFS40ProgramCompound_OP_RELEASE_LOCKOWNER(t *testing.T) {
 		// RELEASE_LOCKOWNER can no longer be called.
 		clock.EXPECT().Now().Return(time.Unix(1010, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "release_lockowner",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_RELEASE_LOCKOWNER{
-					OpreleaseLockowner: nfsv4_xdr.ReleaseLockowner4args{
-						LockOwner: nfsv4_xdr.LockOwner4{
-							Clientid: 0xf7fdfdc38f805b08,
-							Owner:    []byte{0xad, 0x75, 0x31, 0x9f, 0xe7, 0xef, 0x5a, 0x00},
-						},
-					},
+		res, err := program.compound(ctx, "release_lockowner", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_RELEASE_LOCKOWNER().WriteValue(nfsv4_xdr.ReleaseLockowner4args{
+				LockOwner: nfsv4_xdr.LockOwner4{
+					Clientid: 0xf7fdfdc38f805b08,
+					Owner:    []byte{0xad, 0x75, 0x31, 0x9f, 0xe7, 0xef, 0x5a, 0x00},
 				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "release_lockowner",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_RELEASE_LOCKOWNER{
-					OpreleaseLockowner: nfsv4_xdr.ReleaseLockowner4res{
-						Status: nfsv4_xdr.NFS4ERR_LOCKS_HELD,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_LOCKS_HELD,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_LOCKS_HELD, "release_lockowner", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_RELEASE_LOCKOWNER(nfsv4_xdr.ReleaseLockowner4res{
+				Status: nfsv4_xdr.NFS4ERR_LOCKS_HELD,
+			})
 		}, res)
 	})
 
 	// Drop the lock.
 	clock.EXPECT().Now().Return(time.Unix(1011, 0))
 
-	res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag: "unlock",
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-				Opputfh: nfsv4_xdr.Putfh4args{
-					Object: nfsv4_xdr.NfsFh4{0xa7, 0x7b, 0xdf, 0xee, 0x60, 0xed, 0x37, 0x9d},
+	res, err = program.compound(ctx, "unlock", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+			Object: nfsv4_xdr.NfsFh4{0xa7, 0x7b, 0xdf, 0xee, 0x60, 0xed, 0x37, 0x9d},
+		})
+		operations.Add().OP_LOCKU(nfsv4_xdr.Locku4args{
+			Locktype: nfsv4_xdr.WRITE_LT,
+			Seqid:    16947,
+			LockStateid: nfsv4_xdr.Stateid4{
+				Seqid: 1,
+				Other: [...]byte{
+					0xab, 0x4f, 0xf6, 0x1c,
+					0xe8, 0xef, 0xf4, 0x3d,
+					0x9b, 0x99, 0x0e, 0xf1,
 				},
 			},
-			&nfsv4_xdr.NfsArgop4_OP_LOCKU{
-				Oplocku: nfsv4_xdr.Locku4args{
-					Locktype: nfsv4_xdr.WRITE_LT,
-					Seqid:    16947,
-					LockStateid: nfsv4_xdr.Stateid4{
-						Seqid: 1,
-						Other: [...]byte{
-							0xab, 0x4f, 0xf6, 0x1c,
-							0xe8, 0xef, 0xf4, 0x3d,
-							0x9b, 0x99, 0x0e, 0xf1,
-						},
-					},
-					Offset: 50,
-					Length: 200,
-				},
-			},
-		},
+			Offset: 50,
+			Length: 200,
+		})
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "unlock",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_PUTFH{
-				Opputfh: nfsv4_xdr.Putfh4res{
-					Status: nfsv4_xdr.NFS4_OK,
-				},
+	requireResponse(t, nfsv4_xdr.NFS4_OK, "unlock", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+			Status: nfsv4_xdr.NFS4_OK,
+		})
+		results.Add().OP_LOCKU().NFS4_OK(nfsv4_xdr.Stateid4{
+			Seqid: 2,
+			Other: [...]byte{
+				0xab, 0x4f, 0xf6, 0x1c,
+				0xe8, 0xef, 0xf4, 0x3d,
+				0x9b, 0x99, 0x0e, 0xf1,
 			},
-			&nfsv4_xdr.NfsResop4_OP_LOCKU{
-				Oplocku: &nfsv4_xdr.Locku4res_NFS4_OK{
-					LockStateid: nfsv4_xdr.Stateid4{
-						Seqid: 2,
-						Other: [...]byte{
-							0xab, 0x4f, 0xf6, 0x1c,
-							0xe8, 0xef, 0xf4, 0x3d,
-							0x9b, 0x99, 0x0e, 0xf1,
-						},
-					},
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4_OK,
+		})
 	}, res)
 
 	t.Run("SuccessAfterUnlock", func(t *testing.T) {
@@ -6016,30 +4191,19 @@ func TestNFS40ProgramCompound_OP_RELEASE_LOCKOWNER(t *testing.T) {
 		// possible to call RELEASE_LOCKOWNER once again.
 		clock.EXPECT().Now().Return(time.Unix(1013, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "release_lockowner",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_RELEASE_LOCKOWNER{
-					OpreleaseLockowner: nfsv4_xdr.ReleaseLockowner4args{
-						LockOwner: nfsv4_xdr.LockOwner4{
-							Clientid: 0xf7fdfdc38f805b08,
-							Owner:    []byte{0xad, 0x75, 0x31, 0x9f, 0xe7, 0xef, 0x5a, 0x00},
-						},
-					},
+		res, err := program.compound(ctx, "release_lockowner", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_RELEASE_LOCKOWNER().WriteValue(nfsv4_xdr.ReleaseLockowner4args{
+				LockOwner: nfsv4_xdr.LockOwner4{
+					Clientid: 0xf7fdfdc38f805b08,
+					Owner:    []byte{0xad, 0x75, 0x31, 0x9f, 0xe7, 0xef, 0x5a, 0x00},
 				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "release_lockowner",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_RELEASE_LOCKOWNER{
-					OpreleaseLockowner: nfsv4_xdr.ReleaseLockowner4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "release_lockowner", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_RELEASE_LOCKOWNER(nfsv4_xdr.ReleaseLockowner4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 
 		// As a consequence, future LOCK operations for the
@@ -6047,53 +4211,33 @@ func TestNFS40ProgramCompound_OP_RELEASE_LOCKOWNER(t *testing.T) {
 		// open_to_lock_owner4 is provided.
 		clock.EXPECT().Now().Return(time.Unix(1014, 0))
 
-		res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "lock",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0xa7, 0x7b, 0xdf, 0xee, 0x60, 0xed, 0x37, 0x9d},
+		res, err = program.compound(ctx, "lock", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0xa7, 0x7b, 0xdf, 0xee, 0x60, 0xed, 0x37, 0x9d},
+			})
+			args := operations.Add().OP_LOCK()
+			args.SetLocktype(nfsv4_xdr.WRITE_LT)
+			args.SetReclaim(false)
+			args.SetOffset(100)
+			args.SetLength(100)
+			args.Locker().FALSE(nfsv4_xdr.ExistLockOwner4{
+				LockSeqid: 16947,
+				LockStateid: nfsv4_xdr.Stateid4{
+					Seqid: 2,
+					Other: [...]byte{
+						0xab, 0x4f, 0xf6, 0x1c,
+						0xe8, 0xef, 0xf4, 0x3d,
+						0x9b, 0x99, 0x0e, 0xf1,
 					},
 				},
-				&nfsv4_xdr.NfsArgop4_OP_LOCK{
-					Oplock: nfsv4_xdr.Lock4args{
-						Locktype: nfsv4_xdr.WRITE_LT,
-						Reclaim:  false,
-						Offset:   100,
-						Length:   100,
-						Locker: &nfsv4_xdr.Locker4_FALSE{
-							LockOwner: nfsv4_xdr.ExistLockOwner4{
-								LockSeqid: 16947,
-								LockStateid: nfsv4_xdr.Stateid4{
-									Seqid: 2,
-									Other: [...]byte{
-										0xab, 0x4f, 0xf6, 0x1c,
-										0xe8, 0xef, 0xf4, 0x3d,
-										0x9b, 0x99, 0x0e, 0xf1,
-									},
-								},
-							},
-						},
-					},
-				},
-			},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "lock",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_LOCK{
-					Oplock: &nfsv4_xdr.Lock4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_STATEID, "lock", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_LOCK().Default(nfsv4_xdr.NFS4ERR_BAD_STATEID)
 		}, res)
 	})
 }
@@ -6111,31 +4255,18 @@ func TestNFS40ProgramCompound_OP_REMOVE(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0xe7, 0x77, 0x33, 0xf4, 0x21, 0xad, 0x7a, 0x1b}
 	stateIDOtherPrefix := [...]byte{0x4b, 0x46, 0x62, 0x3c}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoFileHandle", func(t *testing.T) {
 		// Calling REMOVE without a file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "unlink",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_REMOVE{
-					Opremove: nfsv4_xdr.Remove4args{
-						Target: "file",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "unlink", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_REMOVE().WriteValue(nfsv4_xdr.Remove4args{
+				Target: []byte("file"),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "unlink",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_REMOVE{
-					Opremove: &nfsv4_xdr.Remove4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "unlink", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_REMOVE().Default(nfsv4_xdr.NFS4ERR_NOFILEHANDLE)
 		}, res)
 	})
 
@@ -6143,95 +4274,50 @@ func TestNFS40ProgramCompound_OP_REMOVE(t *testing.T) {
 		leaf := mock.NewMockVirtualLeaf(ctrl)
 		handleResolverExpectCall(t, handleResolver, []byte{1, 2, 3}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "unlink",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_REMOVE{
-					Opremove: nfsv4_xdr.Remove4args{
-						Target: "file",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "unlink", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_REMOVE().WriteValue(nfsv4_xdr.Remove4args{
+				Target: []byte("file"),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "unlink",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_REMOVE{
-					Opremove: &nfsv4_xdr.Remove4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOTDIR,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOTDIR,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOTDIR, "unlink", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_REMOVE().Default(nfsv4_xdr.NFS4ERR_NOTDIR)
 		}, res)
 	})
 
 	t.Run("BadName", func(t *testing.T) {
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "unlink",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_REMOVE{
-					Opremove: nfsv4_xdr.Remove4args{
-						Target: "..",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "unlink", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_REMOVE().WriteValue(nfsv4_xdr.Remove4args{
+				Target: []byte(".."),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "unlink",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_REMOVE{
-					Opremove: &nfsv4_xdr.Remove4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BADNAME,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BADNAME,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BADNAME, "unlink", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_REMOVE().Default(nfsv4_xdr.NFS4ERR_BADNAME)
 		}, res)
 	})
 
 	t.Run("MissingName", func(t *testing.T) {
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "unlink",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_REMOVE{},
-			},
+		res, err := program.compound(ctx, "unlink", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_REMOVE().WriteValue(nfsv4_xdr.Remove4args{})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "unlink",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_REMOVE{
-					Opremove: &nfsv4_xdr.Remove4res_default{
-						Status: nfsv4_xdr.NFS4ERR_INVAL,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_INVAL,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_INVAL, "unlink", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_REMOVE().Default(nfsv4_xdr.NFS4ERR_INVAL)
 		}, res)
 	})
 
@@ -6243,33 +4329,18 @@ func TestNFS40ProgramCompound_OP_REMOVE(t *testing.T) {
 			true,
 		).Return(virtual.ChangeInfo{}, virtual.StatusErrAccess)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "unlink",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_REMOVE{
-					Opremove: nfsv4_xdr.Remove4args{
-						Target: "file",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "unlink", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_REMOVE().WriteValue(nfsv4_xdr.Remove4args{
+				Target: []byte("file"),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "unlink",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_REMOVE{
-					Opremove: &nfsv4_xdr.Remove4res_default{
-						Status: nfsv4_xdr.NFS4ERR_ACCESS,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_ACCESS,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_ACCESS, "unlink", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_REMOVE().Default(nfsv4_xdr.NFS4ERR_ACCESS)
 		}, res)
 	})
 
@@ -6284,39 +4355,24 @@ func TestNFS40ProgramCompound_OP_REMOVE(t *testing.T) {
 			After:  0x9c6360fa70cc3aea,
 		}, virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "unlink",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_REMOVE{
-					Opremove: nfsv4_xdr.Remove4args{
-						Target: "file",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "unlink", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_REMOVE().WriteValue(nfsv4_xdr.Remove4args{
+				Target: []byte("file"),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "unlink",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "unlink", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_REMOVE().NFS4_OK(nfsv4_xdr.Remove4resok{
+				Cinfo: nfsv4_xdr.ChangeInfo4{
+					Atomic: true,
+					Before: 0x65821b4665becdc0,
+					After:  0x9c6360fa70cc3aea,
 				},
-				&nfsv4_xdr.NfsResop4_OP_REMOVE{
-					Opremove: &nfsv4_xdr.Remove4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Remove4resok{
-							Cinfo: nfsv4_xdr.ChangeInfo4{
-								Atomic: true,
-								Before: 0x65821b4665becdc0,
-								After:  0x9c6360fa70cc3aea,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 }
@@ -6337,27 +4393,18 @@ func TestNFS40ProgramCompound_OP_RESTOREFH(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x5f, 0x98, 0x5c, 0xdf, 0x8a, 0xac, 0x4d, 0x97}
 	stateIDOtherPrefix := [...]byte{0xd4, 0x7c, 0xd1, 0x8f}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoSavedFileHandle", func(t *testing.T) {
 		// Calling RESTOREFH without a saved file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "restorefh",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_RESTOREFH{},
-			},
+		res, err := program.compound(ctx, "restorefh", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_RESTOREFH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "restorefh",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_RESTOREFH{
-					Oprestorefh: nfsv4_xdr.Restorefh4res{
-						Status: nfsv4_xdr.NFS4ERR_RESTOREFH,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_RESTOREFH,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_RESTOREFH, "restorefh", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_RESTOREFH(nfsv4_xdr.Restorefh4res{
+				Status: nfsv4_xdr.NFS4ERR_RESTOREFH,
+			})
 		}, res)
 	})
 
@@ -6368,61 +4415,36 @@ func TestNFS40ProgramCompound_OP_RESTOREFH(t *testing.T) {
 		leaf := mock.NewMockVirtualLeaf(ctrl)
 		handleResolverExpectCall(t, handleResolver, []byte{1, 2, 3}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "restorefh",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_SAVEFH{},
-				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_RESTOREFH{},
-				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
-			},
+		res, err := program.compound(ctx, "restorefh", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_SAVEFH()
+			operations.Add().OP_GETFH()
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_RESTOREFH()
+			operations.Add().OP_GETFH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "restorefh",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_SAVEFH{
-					Opsavefh: nfsv4_xdr.Savefh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_GETFH{
-					Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getfh4resok{
-							Object: nfsv4_xdr.NfsFh4{1, 2, 3},
-						},
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_RESTOREFH{
-					Oprestorefh: nfsv4_xdr.Restorefh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_GETFH{
-					Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Getfh4resok{
-							Object: nfsv4_xdr.NfsFh4{1, 2, 3},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "restorefh", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_SAVEFH(nfsv4_xdr.Savefh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_GETFH().NFS4_OK().WriteValue(nfsv4_xdr.Getfh4resok{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_RESTOREFH(nfsv4_xdr.Restorefh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_GETFH().NFS4_OK().WriteValue(nfsv4_xdr.Getfh4resok{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
 		}, res)
 	})
 }
@@ -6440,27 +4462,18 @@ func TestNFS40ProgramCompound_OP_SAVEFH(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0xe9, 0xf5, 0x40, 0xa0, 0x20, 0xd9, 0x2c, 0x52}
 	stateIDOtherPrefix := [...]byte{0xf1, 0xd0, 0x0e, 0xa0}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoFileHandle", func(t *testing.T) {
 		// Calling SAVEFH without a file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "savefh",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SAVEFH{},
-			},
+		res, err := program.compound(ctx, "savefh", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SAVEFH()
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "savefh",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SAVEFH{
-					Opsavefh: nfsv4_xdr.Savefh4res{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "savefh", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SAVEFH(nfsv4_xdr.Savefh4res{
+				Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+			})
 		}, res)
 	})
 
@@ -6480,31 +4493,18 @@ func TestNFS40ProgramCompound_OP_SECINFO(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x70, 0x34, 0xc6, 0x7a, 0x25, 0x6e, 0x08, 0xc0}
 	stateIDOtherPrefix := [...]byte{0xf9, 0x44, 0xa6, 0x25}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoFileHandle", func(t *testing.T) {
 		// Calling SECINFO without a file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "secinfo",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SECINFO{
-					Opsecinfo: nfsv4_xdr.Secinfo4args{
-						Name: "Hello",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "secinfo", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SECINFO().WriteValue(nfsv4_xdr.Secinfo4args{
+				Name: []byte("Hello"),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "secinfo",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SECINFO{
-					Opsecinfo: &nfsv4_xdr.Secinfo4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "secinfo", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SECINFO().Default(nfsv4_xdr.NFS4ERR_NOFILEHANDLE)
 		}, res)
 	})
 
@@ -6515,95 +4515,50 @@ func TestNFS40ProgramCompound_OP_SECINFO(t *testing.T) {
 		leaf := mock.NewMockVirtualLeaf(ctrl)
 		handleResolverExpectCall(t, handleResolver, []byte{1, 2, 3}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "secinfo",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
-					},
-				},
-				&nfsv4_xdr.NfsArgop4_OP_SECINFO{
-					Opsecinfo: nfsv4_xdr.Secinfo4args{
-						Name: "Hello",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "secinfo", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+			})
+			operations.Add().OP_SECINFO().WriteValue(nfsv4_xdr.Secinfo4args{
+				Name: []byte("Hello"),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "secinfo",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_SECINFO{
-					Opsecinfo: &nfsv4_xdr.Secinfo4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOTDIR,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOTDIR,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOTDIR, "secinfo", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_SECINFO().Default(nfsv4_xdr.NFS4ERR_NOTDIR)
 		}, res)
 	})
 
 	t.Run("BadName", func(t *testing.T) {
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "secinfo",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_SECINFO{
-					Opsecinfo: nfsv4_xdr.Secinfo4args{
-						Name: "..",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "secinfo", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_SECINFO().WriteValue(nfsv4_xdr.Secinfo4args{
+				Name: []byte(".."),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "secinfo",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_SECINFO{
-					Opsecinfo: &nfsv4_xdr.Secinfo4res_default{
-						Status: nfsv4_xdr.NFS4ERR_BADNAME,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BADNAME,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BADNAME, "secinfo", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_SECINFO().Default(nfsv4_xdr.NFS4ERR_BADNAME)
 		}, res)
 	})
 
 	t.Run("MissingName", func(t *testing.T) {
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "secinfo",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_SECINFO{},
-			},
+		res, err := program.compound(ctx, "secinfo", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_SECINFO().WriteValue(nfsv4_xdr.Secinfo4args{})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "secinfo",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_SECINFO{
-					Opsecinfo: &nfsv4_xdr.Secinfo4res_default{
-						Status: nfsv4_xdr.NFS4ERR_INVAL,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_INVAL,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_INVAL, "secinfo", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_SECINFO().Default(nfsv4_xdr.NFS4ERR_INVAL)
 		}, res)
 	})
 
@@ -6615,33 +4570,18 @@ func TestNFS40ProgramCompound_OP_SECINFO(t *testing.T) {
 			gomock.Any(),
 		).Return(virtual.DirectoryChild{}, virtual.StatusErrNoEnt)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "secinfo",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_SECINFO{
-					Opsecinfo: nfsv4_xdr.Secinfo4args{
-						Name: "Hello",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "secinfo", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_SECINFO().WriteValue(nfsv4_xdr.Secinfo4args{
+				Name: []byte("Hello"),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "secinfo",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_SECINFO{
-					Opsecinfo: &nfsv4_xdr.Secinfo4res_default{
-						Status: nfsv4_xdr.NFS4ERR_NOENT,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOENT,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOENT, "secinfo", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_SECINFO().Default(nfsv4_xdr.NFS4ERR_NOENT)
 		}, res)
 	})
 
@@ -6654,37 +4594,18 @@ func TestNFS40ProgramCompound_OP_SECINFO(t *testing.T) {
 			gomock.Any(),
 		).Return(virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "secinfo",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_SECINFO{
-					Opsecinfo: nfsv4_xdr.Secinfo4args{
-						Name: "Hello",
-					},
-				},
-			},
+		res, err := program.compound(ctx, "secinfo", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			operations.Add().OP_SECINFO().WriteValue(nfsv4_xdr.Secinfo4args{
+				Name: []byte("Hello"),
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "secinfo",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_SECINFO{
-					Opsecinfo: &nfsv4_xdr.Secinfo4res_NFS4_OK{
-						Resok4: []nfsv4_xdr.Secinfo4{
-							&nfsv4_xdr.Secinfo4_default{
-								Flavor: rpcv2.AUTH_NONE,
-							},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "secinfo", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_SECINFO().NFS4_OK().Add().Default(rpcv2.AUTH_NONE)
 		}, res)
 	})
 }
@@ -6702,40 +4623,26 @@ func TestNFS40ProgramCompound_OP_SETATTR(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x59, 0x15, 0xd9, 0x57, 0x64, 0x49, 0xad, 0x0c}
 	stateIDOtherPrefix := [...]byte{0x04, 0xe2, 0x2c, 0x0b}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoFileHandle", func(t *testing.T) {
 		// Calling SETATTR without a file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "chmod",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SETATTR{
-					Opsetattr: nfsv4_xdr.Setattr4args{
-						ObjAttributes: nfsv4_xdr.Fattr4{
-							Attrmask: nfsv4_xdr.Bitmap4{
-								0,
-								1 << (nfsv4_xdr.FATTR4_MODE - 32),
-							},
-							AttrVals: nfsv4_xdr.Attrlist4{
-								// FATTR4_MODE == 0o555.
-								0x00, 0x00, 0x01, 0x6d,
-							},
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "chmod", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			fattr := operations.Add().OP_SETATTR().ObjAttributes()
+			fattr.Attrmask().Add(
+				0,
+				1<<(nfsv4_xdr.FATTR4_MODE-32),
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_MODE == 0o555.
+				0x00, 0x00, 0x01, 0x6d,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "chmod",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SETATTR{
-					Opsetattr: nfsv4_xdr.Setattr4res{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "chmod", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			res := results.Add().OP_SETATTR()
+			res.SetStatus(nfsv4_xdr.NFS4ERR_NOFILEHANDLE)
+			res.Attrsset()
 		}, res)
 	})
 
@@ -6747,46 +4654,29 @@ func TestNFS40ProgramCompound_OP_SETATTR(t *testing.T) {
 			gomock.Any(),
 		)
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "chmod",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_SETATTR{
-					Opsetattr: nfsv4_xdr.Setattr4args{
-						ObjAttributes: nfsv4_xdr.Fattr4{
-							Attrmask: nfsv4_xdr.Bitmap4{
-								0,
-								1 << (nfsv4_xdr.FATTR4_MODE - 32),
-							},
-							AttrVals: nfsv4_xdr.Attrlist4{
-								// FATTR4_MODE == 0o555.
-								0x00, 0x00, 0x01, 0x6d,
-							},
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "chmod", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			fattr := operations.Add().OP_SETATTR().ObjAttributes()
+			fattr.Attrmask().Add(
+				0,
+				1<<(nfsv4_xdr.FATTR4_MODE-32),
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_MODE == 0o555.
+				0x00, 0x00, 0x01, 0x6d,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "chmod",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_SETATTR{
-					Opsetattr: nfsv4_xdr.Setattr4res{
-						Status: nfsv4_xdr.NFS4_OK,
-						Attrsset: nfsv4_xdr.Bitmap4{
-							0,
-							1 << (nfsv4_xdr.FATTR4_MODE - 32),
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "chmod", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			res := results.Add().OP_SETATTR()
+			res.SetStatus(nfsv4_xdr.NFS4_OK)
+			res.Attrsset().Add(
+				0,
+				1<<(nfsv4_xdr.FATTR4_MODE-32),
+			)
 		}, res)
 	})
 
@@ -6821,53 +4711,36 @@ func TestNFS40ProgramCompound_OP_SETATTR(t *testing.T) {
 		// hasn't been confirmed yet.
 		clock.EXPECT().Now().Return(time.Unix(1004, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "close",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x4e, 0xd7, 0x49, 0x8a, 0x14, 0xa0, 0xf7, 0x33},
-					},
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x4e, 0xd7, 0x49, 0x8a, 0x14, 0xa0, 0xf7, 0x33},
+			})
+			args := operations.Add().OP_SETATTR()
+			args.SetStateid(nfsv4_xdr.Stateid4{
+				Seqid: 1,
+				Other: [...]byte{
+					0x04, 0xe2, 0x2c, 0x0b,
+					0xc3, 0xad, 0x03, 0x35,
+					0x15, 0x81, 0x06, 0xf7,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_SETATTR{
-					Opsetattr: nfsv4_xdr.Setattr4args{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0x04, 0xe2, 0x2c, 0x0b,
-								0xc3, 0xad, 0x03, 0x35,
-								0x15, 0x81, 0x06, 0xf7,
-							},
-						},
-						ObjAttributes: nfsv4_xdr.Fattr4{
-							Attrmask: nfsv4_xdr.Bitmap4{
-								1 << nfsv4_xdr.FATTR4_SIZE,
-							},
-							AttrVals: nfsv4_xdr.Attrlist4{
-								// FATTR4_SIZE == 8192.
-								0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00,
-							},
-						},
-					},
-				},
-			},
+			})
+			fattr := args.ObjAttributes()
+			fattr.Attrmask().Add(
+				1 << nfsv4_xdr.FATTR4_SIZE,
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_SIZE == 8192.
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_SETATTR{
-					Opsetattr: nfsv4_xdr.Setattr4res{
-						Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BAD_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BAD_STATEID, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			res := results.Add().OP_SETATTR()
+			res.SetStatus(nfsv4_xdr.NFS4ERR_BAD_STATEID)
+			res.Attrsset()
 		}, res)
 	})
 
@@ -6891,53 +4764,36 @@ func TestNFS40ProgramCompound_OP_SETATTR(t *testing.T) {
 		// Can't call SETATTR on a state ID from the past.
 		clock.EXPECT().Now().Return(time.Unix(1006, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "close",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x4e, 0xd7, 0x49, 0x8a, 0x14, 0xa0, 0xf7, 0x33},
-					},
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x4e, 0xd7, 0x49, 0x8a, 0x14, 0xa0, 0xf7, 0x33},
+			})
+			args := operations.Add().OP_SETATTR()
+			args.SetStateid(nfsv4_xdr.Stateid4{
+				Seqid: 1,
+				Other: [...]byte{
+					0x04, 0xe2, 0x2c, 0x0b,
+					0xc3, 0xad, 0x03, 0x35,
+					0x15, 0x81, 0x06, 0xf7,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_SETATTR{
-					Opsetattr: nfsv4_xdr.Setattr4args{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 1,
-							Other: [...]byte{
-								0x04, 0xe2, 0x2c, 0x0b,
-								0xc3, 0xad, 0x03, 0x35,
-								0x15, 0x81, 0x06, 0xf7,
-							},
-						},
-						ObjAttributes: nfsv4_xdr.Fattr4{
-							Attrmask: nfsv4_xdr.Bitmap4{
-								1 << nfsv4_xdr.FATTR4_SIZE,
-							},
-							AttrVals: nfsv4_xdr.Attrlist4{
-								// FATTR4_SIZE == 8192.
-								0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00,
-							},
-						},
-					},
-				},
-			},
+			})
+			fattr := args.ObjAttributes()
+			fattr.Attrmask().Add(
+				1 << nfsv4_xdr.FATTR4_SIZE,
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_SIZE == 8192.
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_SETATTR{
-					Opsetattr: nfsv4_xdr.Setattr4res{
-						Status: nfsv4_xdr.NFS4ERR_OLD_STATEID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_OLD_STATEID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_OLD_STATEID, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			res := results.Add().OP_SETATTR()
+			res.SetStatus(nfsv4_xdr.NFS4ERR_OLD_STATEID)
+			res.Attrsset()
 		}, res)
 	})
 
@@ -6946,53 +4802,36 @@ func TestNFS40ProgramCompound_OP_SETATTR(t *testing.T) {
 		// opened for writing.
 		clock.EXPECT().Now().Return(time.Unix(1007, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "close",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x4e, 0xd7, 0x49, 0x8a, 0x14, 0xa0, 0xf7, 0x33},
-					},
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x4e, 0xd7, 0x49, 0x8a, 0x14, 0xa0, 0xf7, 0x33},
+			})
+			args := operations.Add().OP_SETATTR()
+			args.SetStateid(nfsv4_xdr.Stateid4{
+				Seqid: 2,
+				Other: [...]byte{
+					0x04, 0xe2, 0x2c, 0x0b,
+					0xc3, 0xad, 0x03, 0x35,
+					0x15, 0x81, 0x06, 0xf7,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_SETATTR{
-					Opsetattr: nfsv4_xdr.Setattr4args{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 2,
-							Other: [...]byte{
-								0x04, 0xe2, 0x2c, 0x0b,
-								0xc3, 0xad, 0x03, 0x35,
-								0x15, 0x81, 0x06, 0xf7,
-							},
-						},
-						ObjAttributes: nfsv4_xdr.Fattr4{
-							Attrmask: nfsv4_xdr.Bitmap4{
-								1 << nfsv4_xdr.FATTR4_SIZE,
-							},
-							AttrVals: nfsv4_xdr.Attrlist4{
-								// FATTR4_SIZE == 8192.
-								0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00,
-							},
-						},
-					},
-				},
-			},
+			})
+			fattr := args.ObjAttributes()
+			fattr.Attrmask().Add(
+				1 << nfsv4_xdr.FATTR4_SIZE,
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_SIZE == 8192.
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_SETATTR{
-					Opsetattr: nfsv4_xdr.Setattr4res{
-						Status: nfsv4_xdr.NFS4ERR_OPENMODE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_OPENMODE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_OPENMODE, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			res := results.Add().OP_SETATTR()
+			res.SetStatus(nfsv4_xdr.NFS4ERR_OPENMODE)
+			res.Attrsset()
 		}, res)
 	})
 
@@ -7015,60 +4854,42 @@ func TestNFS40ProgramCompound_OP_SETATTR(t *testing.T) {
 	})
 	clock.EXPECT().Now().Return(time.Unix(1009, 0))
 
-	res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-		Tag: "open",
-		Argarray: []nfsv4_xdr.NfsArgop4{
-			&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-			&nfsv4_xdr.NfsArgop4_OP_OPEN{
-				Opopen: nfsv4_xdr.Open4args{
-					Seqid:       45,
-					ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_WRITE,
-					ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
-					Owner: nfsv4_xdr.OpenOwner4{
-						Clientid: 0xdbb02d6b714876af,
-						Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
-					},
-					Openhow: &nfsv4_xdr.Openflag4_default{},
-					Claim: &nfsv4_xdr.OpenClaim4_CLAIM_NULL{
-						File: "Hello",
-					},
-				},
-			},
-		},
+	res, err := program.compound(ctx, "open", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+		operations.Add().OP_PUTROOTFH()
+		args := operations.Add().OP_OPEN()
+		args.SetSeqid(45)
+		args.SetShareAccess(nfsv4_xdr.OPEN4_SHARE_ACCESS_WRITE)
+		args.SetShareDeny(nfsv4_xdr.OPEN4_SHARE_DENY_NONE)
+		args.Owner().WriteValue(nfsv4_xdr.OpenOwner4{
+			Clientid: 0xdbb02d6b714876af,
+			Owner:    []byte{0xc4, 0x85, 0x50, 0x6b, 0xa5, 0xec, 0x8e, 0x2c},
+		})
+		afterOwner := args.AfterOwner()
+		afterOwner.Openhow().Default(0)
+		afterOwner.AfterOpenhow().Claim().CLAIM_NULL([]byte("Hello"))
 	})
 	require.NoError(t, err)
-	require.Equal(t, &nfsv4_xdr.Compound4res{
-		Tag: "open",
-		Resarray: []nfsv4_xdr.NfsResop4{
-			&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-				Opputrootfh: nfsv4_xdr.Putrootfh4res{
-					Status: nfsv4_xdr.NFS4_OK,
-				},
+	requireResponse(t, nfsv4_xdr.NFS4_OK, "open", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+		results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+			Status: nfsv4_xdr.NFS4_OK,
+		})
+		resok := results.Add().OP_OPEN().NFS4_OK()
+		resok.SetStateid(nfsv4_xdr.Stateid4{
+			Seqid: 3,
+			Other: [...]byte{
+				0x04, 0xe2, 0x2c, 0x0b,
+				0xc3, 0xad, 0x03, 0x35,
+				0x15, 0x81, 0x06, 0xf7,
 			},
-			&nfsv4_xdr.NfsResop4_OP_OPEN{
-				Opopen: &nfsv4_xdr.Open4res_NFS4_OK{
-					Resok4: nfsv4_xdr.Open4resok{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 3,
-							Other: [...]byte{
-								0x04, 0xe2, 0x2c, 0x0b,
-								0xc3, 0xad, 0x03, 0x35,
-								0x15, 0x81, 0x06, 0xf7,
-							},
-						},
-						Cinfo: nfsv4_xdr.ChangeInfo4{
-							Atomic: true,
-							Before: 0xa3812ac209ccfb3b,
-							After:  0x7268a30c20a040f7,
-						},
-						Rflags:     nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX,
-						Attrset:    nfsv4_xdr.Bitmap4{},
-						Delegation: &nfsv4_xdr.OpenDelegation4_OPEN_DELEGATE_NONE{},
-					},
-				},
-			},
-		},
-		Status: nfsv4_xdr.NFS4_OK,
+		})
+		resok.SetCinfo(nfsv4_xdr.ChangeInfo4{
+			Atomic: true,
+			Before: 0xa3812ac209ccfb3b,
+			After:  0x7268a30c20a040f7,
+		})
+		resok.SetRflags(nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX)
+		resok.Attrset()
+		resok.AfterAttrset().Delegation().OPEN_DELEGATE_NONE()
 	}, res)
 
 	t.Run("RegularStateID", func(t *testing.T) {
@@ -7081,56 +4902,38 @@ func TestNFS40ProgramCompound_OP_SETATTR(t *testing.T) {
 		)
 		clock.EXPECT().Now().Return(time.Unix(1011, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "close",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4args{
-						Object: nfsv4_xdr.NfsFh4{0x4e, 0xd7, 0x49, 0x8a, 0x14, 0xa0, 0xf7, 0x33},
-					},
+		res, err := program.compound(ctx, "close", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTFH().WriteValue(nfsv4_xdr.Putfh4args{
+				Object: nfsv4_xdr.NfsFh4{0x4e, 0xd7, 0x49, 0x8a, 0x14, 0xa0, 0xf7, 0x33},
+			})
+			args := operations.Add().OP_SETATTR()
+			args.SetStateid(nfsv4_xdr.Stateid4{
+				Seqid: 3,
+				Other: [...]byte{
+					0x04, 0xe2, 0x2c, 0x0b,
+					0xc3, 0xad, 0x03, 0x35,
+					0x15, 0x81, 0x06, 0xf7,
 				},
-				&nfsv4_xdr.NfsArgop4_OP_SETATTR{
-					Opsetattr: nfsv4_xdr.Setattr4args{
-						Stateid: nfsv4_xdr.Stateid4{
-							Seqid: 3,
-							Other: [...]byte{
-								0x04, 0xe2, 0x2c, 0x0b,
-								0xc3, 0xad, 0x03, 0x35,
-								0x15, 0x81, 0x06, 0xf7,
-							},
-						},
-						ObjAttributes: nfsv4_xdr.Fattr4{
-							Attrmask: nfsv4_xdr.Bitmap4{
-								1 << nfsv4_xdr.FATTR4_SIZE,
-							},
-							AttrVals: nfsv4_xdr.Attrlist4{
-								// FATTR4_SIZE == 8192.
-								0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00,
-							},
-						},
-					},
-				},
-			},
+			})
+			fattr := args.ObjAttributes()
+			fattr.Attrmask().Add(
+				1 << nfsv4_xdr.FATTR4_SIZE,
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_SIZE == 8192.
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "close",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTFH{
-					Opputfh: nfsv4_xdr.Putfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_SETATTR{
-					Opsetattr: nfsv4_xdr.Setattr4res{
-						Status: nfsv4_xdr.NFS4_OK,
-						Attrsset: nfsv4_xdr.Bitmap4{
-							1 << nfsv4_xdr.FATTR4_SIZE,
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "close", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTFH(nfsv4_xdr.Putfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			res := results.Add().OP_SETATTR()
+			res.SetStatus(nfsv4_xdr.NFS4_OK)
+			res.Attrsset().Add(
+				1 << nfsv4_xdr.FATTR4_SIZE,
+			)
 		}, res)
 	})
 }
@@ -7150,35 +4953,24 @@ func TestNFS40ProgramCompound_OP_SETCLIENTID_CONFIRM(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x73, 0xaf, 0xeb, 0xd6, 0x5b, 0x96, 0x74, 0xde}
 	stateIDOtherPrefix := [...]byte{0xdb, 0xd3, 0xb5, 0x41}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoKnownClientID", func(t *testing.T) {
 		// Calling SETCLIENTID_CONFIRM without calling
 		// SETCLIENTID first doesn't work.
 		clock.EXPECT().Now().Return(time.Unix(1000, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "setclientid_confirm",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SETCLIENTID_CONFIRM{
-					OpsetclientidConfirm: nfsv4_xdr.SetclientidConfirm4args{
-						Clientid:           0x90fee2857d7b5f5b,
-						SetclientidConfirm: nfsv4_xdr.Verifier4{0xa1, 0x30, 0xf6, 0x1a, 0xc0, 0xac, 0x1f, 0x36},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "setclientid_confirm", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SETCLIENTID_CONFIRM(nfsv4_xdr.SetclientidConfirm4args{
+				Clientid:           0x90fee2857d7b5f5b,
+				SetclientidConfirm: nfsv4_xdr.Verifier4{0xa1, 0x30, 0xf6, 0x1a, 0xc0, 0xac, 0x1f, 0x36},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "setclientid_confirm",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SETCLIENTID_CONFIRM{
-					OpsetclientidConfirm: nfsv4_xdr.SetclientidConfirm4res{
-						Status: nfsv4_xdr.NFS4ERR_STALE_CLIENTID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_STALE_CLIENTID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_STALE_CLIENTID, "setclientid_confirm", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SETCLIENTID_CONFIRM(nfsv4_xdr.SetclientidConfirm4res{
+				Status: nfsv4_xdr.NFS4ERR_STALE_CLIENTID,
+			})
 		}, res)
 	})
 
@@ -7190,67 +4982,43 @@ func TestNFS40ProgramCompound_OP_SETCLIENTID_CONFIRM(t *testing.T) {
 		randomNumberGenerator.EXPECT().Uint64().Return(uint64(0xabd34c548970a69b))
 		randomNumberGeneratorExpectRead(randomNumberGenerator, []byte{0xbd, 0x89, 0xa7, 0x95, 0xc4, 0x18, 0xd0, 0xd0})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "setclientid",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SETCLIENTID{
-					Opsetclientid: nfsv4_xdr.Setclientid4args{
-						Client: nfsv4_xdr.NfsClientId4{
-							Verifier: nfsv4_xdr.Verifier4{0xcd, 0xef, 0x89, 0x02, 0x4c, 0x39, 0x2d, 0xeb},
-							Id:       []byte{0x06, 0x3f, 0xfe, 0x38, 0x30, 0xc5, 0xa8, 0xbc},
-						},
-						Callback: nfsv4_xdr.CbClient4{
-							CbProgram: 0x7b3f75b9,
-							CbLocation: nfsv4_xdr.Clientaddr4{
-								NaRNetid: "tcp",
-								NaRAddr:  "127.0.0.1.200.123",
-							},
-						},
-						CallbackIdent: 0x1d004919,
+		res, err := program.compound(ctx, "setclientid", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SETCLIENTID().WriteValue(nfsv4_xdr.Setclientid4args{
+				Client: nfsv4_xdr.NfsClientId4{
+					Verifier: nfsv4_xdr.Verifier4{0xcd, 0xef, 0x89, 0x02, 0x4c, 0x39, 0x2d, 0xeb},
+					Id:       []byte{0x06, 0x3f, 0xfe, 0x38, 0x30, 0xc5, 0xa8, 0xbc},
+				},
+				Callback: nfsv4_xdr.CbClient4{
+					CbProgram: 0x7b3f75b9,
+					CbLocation: nfsv4_xdr.Clientaddr4{
+						NaRNetid: []byte("tcp"),
+						NaRAddr:  []byte("127.0.0.1.200.123"),
 					},
 				},
-			},
+				CallbackIdent: 0x1d004919,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "setclientid",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SETCLIENTID{
-					Opsetclientid: &nfsv4_xdr.Setclientid4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Setclientid4resok{
-							Clientid:           0xabd34c548970a69b,
-							SetclientidConfirm: nfsv4_xdr.Verifier4{0xbd, 0x89, 0xa7, 0x95, 0xc4, 0x18, 0xd0, 0xd0},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "setclientid", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SETCLIENTID().NFS4_OK(nfsv4_xdr.Setclientid4resok{
+				Clientid:           0xabd34c548970a69b,
+				SetclientidConfirm: nfsv4_xdr.Verifier4{0xbd, 0x89, 0xa7, 0x95, 0xc4, 0x18, 0xd0, 0xd0},
+			})
 		}, res)
 
 		clock.EXPECT().Now().Return(time.Unix(1221, 0))
 
-		res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "setclientid_confirm",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SETCLIENTID_CONFIRM{
-					OpsetclientidConfirm: nfsv4_xdr.SetclientidConfirm4args{
-						Clientid:           0xabd34c548970a69b,
-						SetclientidConfirm: nfsv4_xdr.Verifier4{0xbd, 0x89, 0xa7, 0x95, 0xc4, 0x18, 0xd0, 0xd0},
-					},
-				},
-			},
+		res, err = program.compound(ctx, "setclientid_confirm", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SETCLIENTID_CONFIRM(nfsv4_xdr.SetclientidConfirm4args{
+				Clientid:           0xabd34c548970a69b,
+				SetclientidConfirm: nfsv4_xdr.Verifier4{0xbd, 0x89, 0xa7, 0x95, 0xc4, 0x18, 0xd0, 0xd0},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "setclientid_confirm",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SETCLIENTID_CONFIRM{
-					OpsetclientidConfirm: nfsv4_xdr.SetclientidConfirm4res{
-						Status: nfsv4_xdr.NFS4ERR_STALE_CLIENTID,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_STALE_CLIENTID,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_STALE_CLIENTID, "setclientid_confirm", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SETCLIENTID_CONFIRM(nfsv4_xdr.SetclientidConfirm4res{
+				Status: nfsv4_xdr.NFS4ERR_STALE_CLIENTID,
+			})
 		}, res)
 	})
 
@@ -7260,67 +5028,43 @@ func TestNFS40ProgramCompound_OP_SETCLIENTID_CONFIRM(t *testing.T) {
 		randomNumberGenerator.EXPECT().Uint64().Return(uint64(0x23078b2a3f2e1856))
 		randomNumberGeneratorExpectRead(randomNumberGenerator, []byte{0xd8, 0x4d, 0xc4, 0x51, 0xcb, 0xe9, 0xec, 0xb9})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "setclientid",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SETCLIENTID{
-					Opsetclientid: nfsv4_xdr.Setclientid4args{
-						Client: nfsv4_xdr.NfsClientId4{
-							Verifier: nfsv4_xdr.Verifier4{0xd4, 0x3e, 0x5a, 0x75, 0x93, 0x4f, 0x01, 0x7c},
-							Id:       []byte{0x75, 0x89, 0x89, 0xbf, 0x89, 0x10, 0x20, 0xd3},
-						},
-						Callback: nfsv4_xdr.CbClient4{
-							CbProgram: 0xc32f5c62,
-							CbLocation: nfsv4_xdr.Clientaddr4{
-								NaRNetid: "tcp",
-								NaRAddr:  "127.0.0.1.200.472",
-							},
-						},
-						CallbackIdent: 0xf5dc603e,
+		res, err := program.compound(ctx, "setclientid", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SETCLIENTID().WriteValue(nfsv4_xdr.Setclientid4args{
+				Client: nfsv4_xdr.NfsClientId4{
+					Verifier: nfsv4_xdr.Verifier4{0xd4, 0x3e, 0x5a, 0x75, 0x93, 0x4f, 0x01, 0x7c},
+					Id:       []byte{0x75, 0x89, 0x89, 0xbf, 0x89, 0x10, 0x20, 0xd3},
+				},
+				Callback: nfsv4_xdr.CbClient4{
+					CbProgram: 0xc32f5c62,
+					CbLocation: nfsv4_xdr.Clientaddr4{
+						NaRNetid: []byte("tcp"),
+						NaRAddr:  []byte("127.0.0.1.200.472"),
 					},
 				},
-			},
+				CallbackIdent: 0xf5dc603e,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "setclientid",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SETCLIENTID{
-					Opsetclientid: &nfsv4_xdr.Setclientid4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Setclientid4resok{
-							Clientid:           0x23078b2a3f2e1856,
-							SetclientidConfirm: nfsv4_xdr.Verifier4{0xd8, 0x4d, 0xc4, 0x51, 0xcb, 0xe9, 0xec, 0xb9},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "setclientid", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SETCLIENTID().NFS4_OK(nfsv4_xdr.Setclientid4resok{
+				Clientid:           0x23078b2a3f2e1856,
+				SetclientidConfirm: nfsv4_xdr.Verifier4{0xd8, 0x4d, 0xc4, 0x51, 0xcb, 0xe9, 0xec, 0xb9},
+			})
 		}, res)
 
 		clock.EXPECT().Now().Return(time.Unix(1301, 0))
 
-		res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "setclientid_confirm",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SETCLIENTID_CONFIRM{
-					OpsetclientidConfirm: nfsv4_xdr.SetclientidConfirm4args{
-						Clientid:           0x23078b2a3f2e1856,
-						SetclientidConfirm: nfsv4_xdr.Verifier4{0xd8, 0x4d, 0xc4, 0x51, 0xcb, 0xe9, 0xec, 0xb9},
-					},
-				},
-			},
+		res, err = program.compound(ctx, "setclientid_confirm", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SETCLIENTID_CONFIRM(nfsv4_xdr.SetclientidConfirm4args{
+				Clientid:           0x23078b2a3f2e1856,
+				SetclientidConfirm: nfsv4_xdr.Verifier4{0xd8, 0x4d, 0xc4, 0x51, 0xcb, 0xe9, 0xec, 0xb9},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "setclientid_confirm",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SETCLIENTID_CONFIRM{
-					OpsetclientidConfirm: nfsv4_xdr.SetclientidConfirm4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "setclientid_confirm", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SETCLIENTID_CONFIRM(nfsv4_xdr.SetclientidConfirm4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 
@@ -7351,28 +5095,17 @@ func TestNFS40ProgramCompound_OP_SETCLIENTID_CONFIRM(t *testing.T) {
 		// as before.
 		clock.EXPECT().Now().Return(time.Unix(1304, 0))
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "setclientid_confirm",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SETCLIENTID_CONFIRM{
-					OpsetclientidConfirm: nfsv4_xdr.SetclientidConfirm4args{
-						Clientid:           0x23078b2a3f2e1856,
-						SetclientidConfirm: nfsv4_xdr.Verifier4{0xd8, 0x4d, 0xc4, 0x51, 0xcb, 0xe9, 0xec, 0xb9},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "setclientid_confirm", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SETCLIENTID_CONFIRM(nfsv4_xdr.SetclientidConfirm4args{
+				Clientid:           0x23078b2a3f2e1856,
+				SetclientidConfirm: nfsv4_xdr.Verifier4{0xd8, 0x4d, 0xc4, 0x51, 0xcb, 0xe9, 0xec, 0xb9},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "setclientid_confirm",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SETCLIENTID_CONFIRM{
-					OpsetclientidConfirm: nfsv4_xdr.SetclientidConfirm4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "setclientid_confirm", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SETCLIENTID_CONFIRM(nfsv4_xdr.SetclientidConfirm4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 
@@ -7384,41 +5117,28 @@ func TestNFS40ProgramCompound_OP_SETCLIENTID_CONFIRM(t *testing.T) {
 		randomNumberGenerator.EXPECT().Uint64().Return(uint64(0x23078b2a3f2e1856))
 		randomNumberGeneratorExpectRead(randomNumberGenerator, []byte{0x76, 0x23, 0x20, 0xcb, 0xb5, 0x5d, 0xed, 0x61})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "setclientid",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SETCLIENTID{
-					Opsetclientid: nfsv4_xdr.Setclientid4args{
-						Client: nfsv4_xdr.NfsClientId4{
-							Verifier: nfsv4_xdr.Verifier4{0x2c, 0xf9, 0x38, 0xc4, 0xc6, 0xea, 0x03, 0x72},
-							Id:       []byte{0x75, 0x89, 0x89, 0xbf, 0x89, 0x10, 0x20, 0xd3},
-						},
-						Callback: nfsv4_xdr.CbClient4{
-							CbProgram: 0xc32f5c62,
-							CbLocation: nfsv4_xdr.Clientaddr4{
-								NaRNetid: "tcp",
-								NaRAddr:  "127.0.0.1.200.472",
-							},
-						},
-						CallbackIdent: 0xf5dc603e,
+		res, err := program.compound(ctx, "setclientid", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SETCLIENTID().WriteValue(nfsv4_xdr.Setclientid4args{
+				Client: nfsv4_xdr.NfsClientId4{
+					Verifier: nfsv4_xdr.Verifier4{0x2c, 0xf9, 0x38, 0xc4, 0xc6, 0xea, 0x03, 0x72},
+					Id:       []byte{0x75, 0x89, 0x89, 0xbf, 0x89, 0x10, 0x20, 0xd3},
+				},
+				Callback: nfsv4_xdr.CbClient4{
+					CbProgram: 0xc32f5c62,
+					CbLocation: nfsv4_xdr.Clientaddr4{
+						NaRNetid: []byte("tcp"),
+						NaRAddr:  []byte("127.0.0.1.200.472"),
 					},
 				},
-			},
+				CallbackIdent: 0xf5dc603e,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "setclientid",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SETCLIENTID{
-					Opsetclientid: &nfsv4_xdr.Setclientid4res_NFS4_OK{
-						Resok4: nfsv4_xdr.Setclientid4resok{
-							Clientid:           0x23078b2a3f2e1856,
-							SetclientidConfirm: nfsv4_xdr.Verifier4{0x76, 0x23, 0x20, 0xcb, 0xb5, 0x5d, 0xed, 0x61},
-						},
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "setclientid", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SETCLIENTID().NFS4_OK(nfsv4_xdr.Setclientid4resok{
+				Clientid:           0x23078b2a3f2e1856,
+				SetclientidConfirm: nfsv4_xdr.Verifier4{0x76, 0x23, 0x20, 0xcb, 0xb5, 0x5d, 0xed, 0x61},
+			})
 		}, res)
 
 		// Confirming the new verifier should cause the server
@@ -7427,28 +5147,17 @@ func TestNFS40ProgramCompound_OP_SETCLIENTID_CONFIRM(t *testing.T) {
 		clock.EXPECT().Now().Return(time.Unix(1306, 0))
 		leaf.EXPECT().VirtualClose(virtual.ShareMaskRead)
 
-		res, err = program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "setclientid_confirm",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_SETCLIENTID_CONFIRM{
-					OpsetclientidConfirm: nfsv4_xdr.SetclientidConfirm4args{
-						Clientid:           0x23078b2a3f2e1856,
-						SetclientidConfirm: nfsv4_xdr.Verifier4{0x76, 0x23, 0x20, 0xcb, 0xb5, 0x5d, 0xed, 0x61},
-					},
-				},
-			},
+		res, err = program.compound(ctx, "setclientid_confirm", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_SETCLIENTID_CONFIRM(nfsv4_xdr.SetclientidConfirm4args{
+				Clientid:           0x23078b2a3f2e1856,
+				SetclientidConfirm: nfsv4_xdr.Verifier4{0x76, 0x23, 0x20, 0xcb, 0xb5, 0x5d, 0xed, 0x61},
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "setclientid_confirm",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_SETCLIENTID_CONFIRM{
-					OpsetclientidConfirm: nfsv4_xdr.SetclientidConfirm4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "setclientid_confirm", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_SETCLIENTID_CONFIRM(nfsv4_xdr.SetclientidConfirm4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 }
@@ -7466,39 +5175,25 @@ func TestNFS40ProgramCompound_OP_VERIFY(t *testing.T) {
 	rebootVerifier := nfsv4_xdr.Verifier4{0x71, 0x69, 0x6c, 0x7c, 0x90, 0x79, 0x3b, 0x13}
 	stateIDOtherPrefix := [...]byte{0x19, 0xed, 0x93, 0x5f}
 	clock := mock.NewMockClock(ctrl)
-	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+	program := newTestProgram(t, 0, nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []rpcv2.AuthFlavor{rpcv2.AUTH_NONE}))
 
 	t.Run("NoFileHandle", func(t *testing.T) {
 		// Calling VERIFY without a file handle should fail.
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "verify",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_VERIFY{
-					Opverify: nfsv4_xdr.Verify4args{
-						ObjAttributes: nfsv4_xdr.Fattr4{
-							Attrmask: nfsv4_xdr.Bitmap4{
-								1 << nfsv4_xdr.FATTR4_TYPE,
-							},
-							AttrVals: nfsv4_xdr.Attrlist4{
-								// FATTR4_TYPE == NF4DIR.
-								0x00, 0x00, 0x00, 0x02,
-							},
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "verify", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			fattr := operations.Add().OP_VERIFY().ObjAttributes()
+			fattr.Attrmask().Add(
+				1 << nfsv4_xdr.FATTR4_TYPE,
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_TYPE == NF4DIR.
+				0x00, 0x00, 0x00, 0x02,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "verify",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_VERIFY{
-					Opverify: nfsv4_xdr.Verify4res{
-						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOFILEHANDLE, "verify", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_VERIFY(nfsv4_xdr.Verify4res{
+				Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+			})
 		}, res)
 	})
 
@@ -7513,41 +5208,25 @@ func TestNFS40ProgramCompound_OP_VERIFY(t *testing.T) {
 				attributes.SetIsInNamedAttributeDirectory(false)
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "verify",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_VERIFY{
-					Opverify: nfsv4_xdr.Verify4args{
-						ObjAttributes: nfsv4_xdr.Fattr4{
-							Attrmask: nfsv4_xdr.Bitmap4{
-								1 << nfsv4_xdr.FATTR4_TYPE,
-							},
-							AttrVals: nfsv4_xdr.Attrlist4{
-								// FATTR4_TYPE, truncated.
-								0x00, 0x00, 0x00,
-							},
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "verify", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			fattr := operations.Add().OP_VERIFY().ObjAttributes()
+			fattr.Attrmask().Add(
+				1 << nfsv4_xdr.FATTR4_TYPE,
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_TYPE, truncated.
+				0x00, 0x00, 0x00,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "verify",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_VERIFY{
-					Opverify: nfsv4_xdr.Verify4res{
-						Status: nfsv4_xdr.NFS4ERR_BADXDR,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BADXDR,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BADXDR, "verify", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_VERIFY(nfsv4_xdr.Verify4res{
+				Status: nfsv4_xdr.NFS4ERR_BADXDR,
+			})
 		}, res)
 	})
 
@@ -7560,43 +5239,27 @@ func TestNFS40ProgramCompound_OP_VERIFY(t *testing.T) {
 				attributes.SetIsInNamedAttributeDirectory(false)
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "verify",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_VERIFY{
-					Opverify: nfsv4_xdr.Verify4args{
-						ObjAttributes: nfsv4_xdr.Fattr4{
-							Attrmask: nfsv4_xdr.Bitmap4{
-								1 << nfsv4_xdr.FATTR4_TYPE,
-							},
-							AttrVals: nfsv4_xdr.Attrlist4{
-								// FATTR4_TYPE == NF4DIR.
-								0x00, 0x00, 0x00, 0x02,
-								// Trailing garbage.
-								0xde, 0xad, 0xc0, 0xde,
-							},
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "verify", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			fattr := operations.Add().OP_VERIFY().ObjAttributes()
+			fattr.Attrmask().Add(
+				1 << nfsv4_xdr.FATTR4_TYPE,
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_TYPE == NF4DIR.
+				0x00, 0x00, 0x00, 0x02,
+				// Trailing garbage.
+				0xde, 0xad, 0xc0, 0xde,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "verify",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_VERIFY{
-					Opverify: nfsv4_xdr.Verify4res{
-						Status: nfsv4_xdr.NFS4ERR_BADXDR,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_BADXDR,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_BADXDR, "verify", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_VERIFY(nfsv4_xdr.Verify4res{
+				Status: nfsv4_xdr.NFS4ERR_BADXDR,
+			})
 		}, res)
 	})
 
@@ -7610,44 +5273,28 @@ func TestNFS40ProgramCompound_OP_VERIFY(t *testing.T) {
 				attributes.SetIsInNamedAttributeDirectory(false)
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "verify",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_VERIFY{
-					Opverify: nfsv4_xdr.Verify4args{
-						ObjAttributes: nfsv4_xdr.Fattr4{
-							Attrmask: nfsv4_xdr.Bitmap4{
-								1 << nfsv4_xdr.FATTR4_TYPE,
-								1 << (nfsv4_xdr.FATTR4_SYSTEM - 32),
-							},
-							AttrVals: nfsv4_xdr.Attrlist4{
-								// FATTR4_TYPE == NF4DIR.
-								0x00, 0x00, 0x00, 0x02,
-								// FATTR4_SYSTEM == TRUE.
-								0x00, 0x00, 0x00, 0x01,
-							},
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "verify", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			fattr := operations.Add().OP_VERIFY().ObjAttributes()
+			fattr.Attrmask().Add(
+				1<<nfsv4_xdr.FATTR4_TYPE,
+				1<<(nfsv4_xdr.FATTR4_SYSTEM-32),
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_TYPE == NF4DIR.
+				0x00, 0x00, 0x00, 0x02,
+				// FATTR4_SYSTEM == TRUE.
+				0x00, 0x00, 0x00, 0x01,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "verify",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_VERIFY{
-					Opverify: nfsv4_xdr.Verify4res{
-						Status: nfsv4_xdr.NFS4ERR_ATTRNOTSUPP,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_ATTRNOTSUPP,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_ATTRNOTSUPP, "verify", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_VERIFY(nfsv4_xdr.Verify4res{
+				Status: nfsv4_xdr.NFS4ERR_ATTRNOTSUPP,
+			})
 		}, res)
 	})
 
@@ -7660,44 +5307,28 @@ func TestNFS40ProgramCompound_OP_VERIFY(t *testing.T) {
 				attributes.SetIsInNamedAttributeDirectory(false)
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "verify",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_VERIFY{
-					Opverify: nfsv4_xdr.Verify4args{
-						ObjAttributes: nfsv4_xdr.Fattr4{
-							Attrmask: nfsv4_xdr.Bitmap4{
-								(1 << nfsv4_xdr.FATTR4_TYPE) |
-									(1 << nfsv4_xdr.FATTR4_RDATTR_ERROR),
-							},
-							AttrVals: nfsv4_xdr.Attrlist4{
-								// FATTR4_TYPE == NF4DIR.
-								0x00, 0x00, 0x00, 0x02,
-								// FATTR4_RDATTR_ERROR == NFS4ERR_IO.
-								0x00, 0x00, 0x00, 0x05,
-							},
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "verify", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			fattr := operations.Add().OP_VERIFY().ObjAttributes()
+			fattr.Attrmask().Add(
+				(1 << nfsv4_xdr.FATTR4_TYPE) |
+					(1 << nfsv4_xdr.FATTR4_RDATTR_ERROR),
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_TYPE == NF4DIR.
+				0x00, 0x00, 0x00, 0x02,
+				// FATTR4_RDATTR_ERROR == NFS4ERR_IO.
+				0x00, 0x00, 0x00, 0x05,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "verify",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_VERIFY{
-					Opverify: nfsv4_xdr.Verify4res{
-						Status: nfsv4_xdr.NFS4ERR_INVAL,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_INVAL,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_INVAL, "verify", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_VERIFY(nfsv4_xdr.Verify4res{
+				Status: nfsv4_xdr.NFS4ERR_INVAL,
+			})
 		}, res)
 	})
 
@@ -7708,41 +5339,25 @@ func TestNFS40ProgramCompound_OP_VERIFY(t *testing.T) {
 				attributes.SetIsInNamedAttributeDirectory(false)
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "verify",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_VERIFY{
-					Opverify: nfsv4_xdr.Verify4args{
-						ObjAttributes: nfsv4_xdr.Fattr4{
-							Attrmask: nfsv4_xdr.Bitmap4{
-								1 << nfsv4_xdr.FATTR4_TYPE,
-							},
-							AttrVals: nfsv4_xdr.Attrlist4{
-								// FATTR4_TYPE == NF4BLK.
-								0x00, 0x00, 0x00, 0x03,
-							},
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "verify", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			fattr := operations.Add().OP_VERIFY().ObjAttributes()
+			fattr.Attrmask().Add(
+				1 << nfsv4_xdr.FATTR4_TYPE,
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_TYPE == NF4BLK.
+				0x00, 0x00, 0x00, 0x03,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "verify",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_VERIFY{
-					Opverify: nfsv4_xdr.Verify4res{
-						Status: nfsv4_xdr.NFS4ERR_NOT_SAME,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4ERR_NOT_SAME,
+		requireResponse(t, nfsv4_xdr.NFS4ERR_NOT_SAME, "verify", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_VERIFY(nfsv4_xdr.Verify4res{
+				Status: nfsv4_xdr.NFS4ERR_NOT_SAME,
+			})
 		}, res)
 	})
 
@@ -7754,44 +5369,28 @@ func TestNFS40ProgramCompound_OP_VERIFY(t *testing.T) {
 				attributes.SetIsInNamedAttributeDirectory(false)
 			})
 
-		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
-			Tag: "verify",
-			Argarray: []nfsv4_xdr.NfsArgop4{
-				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
-				&nfsv4_xdr.NfsArgop4_OP_VERIFY{
-					Opverify: nfsv4_xdr.Verify4args{
-						ObjAttributes: nfsv4_xdr.Fattr4{
-							Attrmask: nfsv4_xdr.Bitmap4{
-								(1 << nfsv4_xdr.FATTR4_TYPE) |
-									(1 << nfsv4_xdr.FATTR4_FILEID),
-							},
-							AttrVals: nfsv4_xdr.Attrlist4{
-								// FATTR4_TYPE == NF4DIR.
-								0x00, 0x00, 0x00, 0x02,
-								// FATTR4_FILEID.
-								0x67, 0x6b, 0x7b, 0xcb, 0x66, 0xd9, 0x2e, 0xd6,
-							},
-						},
-					},
-				},
-			},
+		res, err := program.compound(ctx, "verify", func(operations nfsv4_xdr.NfsArgop4ArrayWriter) {
+			operations.Add().OP_PUTROOTFH()
+			fattr := operations.Add().OP_VERIFY().ObjAttributes()
+			fattr.Attrmask().Add(
+				(1 << nfsv4_xdr.FATTR4_TYPE) |
+					(1 << nfsv4_xdr.FATTR4_FILEID),
+			)
+			fattr.AfterAttrmask().AttrVals(nfsv4_xdr.Attrlist4{
+				// FATTR4_TYPE == NF4DIR.
+				0x00, 0x00, 0x00, 0x02,
+				// FATTR4_FILEID.
+				0x67, 0x6b, 0x7b, 0xcb, 0x66, 0xd9, 0x2e, 0xd6,
+			})
 		})
 		require.NoError(t, err)
-		require.Equal(t, &nfsv4_xdr.Compound4res{
-			Tag: "verify",
-			Resarray: []nfsv4_xdr.NfsResop4{
-				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: nfsv4_xdr.Putrootfh4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-				&nfsv4_xdr.NfsResop4_OP_VERIFY{
-					Opverify: nfsv4_xdr.Verify4res{
-						Status: nfsv4_xdr.NFS4_OK,
-					},
-				},
-			},
-			Status: nfsv4_xdr.NFS4_OK,
+		requireResponse(t, nfsv4_xdr.NFS4_OK, "verify", func(results nfsv4_xdr.NfsResop4ArrayWriter) {
+			results.Add().OP_PUTROOTFH(nfsv4_xdr.Putrootfh4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
+			results.Add().OP_VERIFY(nfsv4_xdr.Verify4res{
+				Status: nfsv4_xdr.NFS4_OK,
+			})
 		}, res)
 	})
 }

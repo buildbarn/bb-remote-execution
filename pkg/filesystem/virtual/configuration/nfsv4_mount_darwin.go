@@ -4,9 +4,7 @@
 package configuration
 
 import (
-	"bytes"
 	"context"
-	"io"
 	"log"
 	"net"
 	"os"
@@ -20,6 +18,7 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/util"
 	nfs_sys_prot "github.com/buildbarn/go-xdr/pkg/protocols/darwin_nfs_sys_prot"
 	"github.com/buildbarn/go-xdr/pkg/rpcserver"
+	"github.com/buildbarn/go-xdr/pkg/wire"
 
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc/codes"
@@ -28,24 +27,23 @@ import (
 
 var initializeNFSOnce sync.Once
 
-func writeNfstime32(d time.Duration, w io.Writer) {
+func writeNfstime32(d time.Duration, e *wire.Encoder) {
 	nanos := d.Nanoseconds()
-	t := nfs_sys_prot.Nfstime32{
+	nfs_sys_prot.EncodeNfstime32(e, nfs_sys_prot.Nfstime32{
 		Seconds:  int32(nanos / 1e9),
 		Nseconds: uint32(nanos % 1e9),
-	}
-	t.WriteTo(w)
+	})
 }
 
 // writeAttributeCachingDuration writes the minimum and maximum amount
 // of time the client may cache attributes.
-func writeAttributeCachingDuration(enabled bool, w io.Writer) {
+func writeAttributeCachingDuration(enabled bool, e *wire.Encoder) {
 	var minimum, maximum time.Duration
 	if enabled {
 		minimum, maximum = time.Minute, 5*time.Minute
 	}
-	writeNfstime32(minimum, w)
-	writeNfstime32(maximum, w)
+	writeNfstime32(minimum, e)
+	writeNfstime32(maximum, e)
 }
 
 func (m *nfsv4Mount) mount(terminationGroup program.Group, rpcServer *rpcserver.Server) error {
@@ -96,37 +94,30 @@ func (m *nfsv4Mount) mount(terminationGroup program.Group, rpcServer *rpcserver.
 	// these attributes are stored in an XDR message. Similar to how
 	// NFSv4's fattr4 works, the attributes need to be emitted in
 	// increasing order by bitmask field.
-	attrMask := make(nfs_sys_prot.Bitmap, nfs_sys_prot.NFS_MATTR_BITMAP_LEN)
-	var attrVals bytes.Buffer
+	attrMask := make([]uint32, nfs_sys_prot.NFS_MATTR_BITMAP_LEN)
+	var attrVals wire.Encoder
 
 	// Don't bother setting up a callback service, as we don't issue
 	// CB_NOTIFY operations. Using this option is also a requirement
 	// for making NFSv4 over UNIX sockets work.
 	attrMask[0] |= 1 << nfs_sys_prot.NFS_MATTR_FLAGS
-	flags := nfs_sys_prot.NfsMattrFlags{
-		Mask: []uint32{
-			(1 << nfs_sys_prot.NFS_MFLAG_NOCALLBACK) |
-				(1 << nfs_sys_prot.NFS_MFLAG_NAMEDATTR) |
-				(1 << nfs_sys_prot.NFS_MFLAG_SKIP_RENEW),
-		},
-		Value: []uint32{
-			(1 << nfs_sys_prot.NFS_MFLAG_NOCALLBACK) |
-				(1 << nfs_sys_prot.NFS_MFLAG_NAMEDATTR) |
-				(1 << nfs_sys_prot.NFS_MFLAG_SKIP_RENEW),
-		},
-	}
-	flags.WriteTo(&attrVals)
+	const flags = (1 << nfs_sys_prot.NFS_MFLAG_NOCALLBACK) |
+		(1 << nfs_sys_prot.NFS_MFLAG_NAMEDATTR) |
+		(1 << nfs_sys_prot.NFS_MFLAG_SKIP_RENEW)
+	mattrFlags := nfs_sys_prot.NewNfsMattrFlagsWriter(&attrVals)
+	mattrFlags.Mask().Add(flags)
+	mattrFlags.AfterMask().Value().Add(flags)
 
 	// Request the use of the desired NFSv4 protocol minor version.
 	// If no minor version is specified, use the latest version that
 	// is supported by the operating system.
 	attrMask[0] |= 1 << nfs_sys_prot.NFS_MATTR_NFS_VERSION
-	nfs_sys_prot.WriteNfsMattrNfsVersion(&attrVals, 4)
+	nfs_sys_prot.EncodeNfsMattrNfsVersion(&attrVals, 4)
 	attrMask[0] |= 1 << nfs_sys_prot.NFS_MATTR_NFS_MINOR_VERSION
 	if msg := osConfiguration.MinorVersion; msg != nil {
-		nfs_sys_prot.WriteNfsMattrNfsMinorVersion(&attrVals, msg.Value)
+		nfs_sys_prot.EncodeNfsMattrNfsMinorVersion(&attrVals, msg.Value)
 	} else {
-		nfs_sys_prot.WriteNfsMattrNfsMinorVersion(&attrVals, 0)
+		nfs_sys_prot.EncodeNfsMattrNfsMinorVersion(&attrVals, 0)
 	}
 
 	// Set attribute caching durations. This needs to be set at
@@ -143,55 +134,49 @@ func (m *nfsv4Mount) mount(terminationGroup program.Group, rpcServer *rpcserver.
 	// "ticotsord" is the X/Open Transport Interface (XTI)
 	// equivalent of AF_LOCAL with SOCK_STREAM.
 	attrMask[0] |= 1 << nfs_sys_prot.NFS_MATTR_SOCKET_TYPE
-	nfs_sys_prot.WriteNfsMattrSocketType(&attrVals, "ticotsord")
+	nfs_sys_prot.EncodeNfsMattrSocketType(&attrVals, []byte("ticotsord"))
 
 	attrMask[0] |= 1 << nfs_sys_prot.NFS_MATTR_FS_LOCATIONS
-	fsLocations := nfs_sys_prot.NfsFsLocations{
-		NfslLocation: []nfs_sys_prot.NfsFsLocation{{
-			NfslServer: []nfs_sys_prot.NfsFsServer{{
-				NfssName:    m.fsName,
-				NfssAddress: []string{osConfiguration.SocketPath},
-			}},
-		}},
-	}
-	fsLocations.WriteTo(&attrVals)
+	fsLocations := nfs_sys_prot.NewNfsMattrFsLocationsWriter(&attrVals)
+	location := fsLocations.NfslLocation().Add()
+	server := location.NfslServer().Add()
+	server.NfssName([]byte(m.fsName))
+	afterName := server.AfterNfssName()
+	afterName.NfssAddress().Add([]byte(osConfiguration.SocketPath))
+	afterName.AfterNfssAddress().NfssServerInfo(nil)
+	location.AfterNfslServer().NfslRootpath()
+	fsLocations.AfterNfslLocation().NfslLocationsInfo(nil)
 
 	attrMask[0] |= 1 << nfs_sys_prot.NFS_MATTR_LOCAL_NFS_PORT
-	nfs_sys_prot.WriteNfsMattrLocalNfsPort(&attrVals, osConfiguration.SocketPath)
+	nfs_sys_prot.EncodeNfsMattrLocalNfsPort(&attrVals, []byte(osConfiguration.SocketPath))
 
 	if !m.leavesAttributeCaching {
 		attrMask[1] |= 1 << (nfs_sys_prot.NFS_MATTR_READLINK_NOCACHE - 32)
-		nfs_sys_prot.NFS_READLINK_CACHE_MODE_FULLY_UNCACHED.WriteTo(&attrVals)
+		nfs_sys_prot.EncodeNfsMattrReadlinkNocache(&attrVals, nfs_sys_prot.NFS_READLINK_CACHE_MODE_FULLY_UNCACHED)
 	}
 
 	if osConfiguration.AccessCacheSize > 0 {
 		attrMask[1] |= 1 << (nfs_sys_prot.NFS_MATTR_ACCESS_CACHE - 32)
-		nfs_sys_prot.WriteNfsMattrAccessCache(&attrVals, osConfiguration.AccessCacheSize)
+		nfs_sys_prot.EncodeNfsMattrAccessCache(&attrVals, osConfiguration.AccessCacheSize)
 	}
 
 	// Construct the nfs_mount_args message and serialize it.
 	for attrMask[len(attrMask)-1] == 0 {
 		attrMask = attrMask[:len(attrMask)-1]
 	}
-	mountArgs := nfs_sys_prot.NfsMountArgs{
-		ArgsVersion:    nfs_sys_prot.NFS_ARGSVERSION_XDR,
-		XdrArgsVersion: nfs_sys_prot.NFS_XDRARGS_VERSION_0,
-		NfsMountAttrs: nfs_sys_prot.NfsMattr{
-			Attrmask: attrMask,
-			AttrVals: attrVals.Bytes(),
-		},
-	}
-	mountArgs.ArgsLength = uint32(mountArgs.GetEncodedSizeBytes())
-
-	mountArgsBuf := bytes.NewBuffer(make([]byte, 0, mountArgs.ArgsLength))
-	if _, err := mountArgs.WriteTo(mountArgsBuf); err != nil {
-		return util.StatusWrap(err, "Failed to marshal NFS mount arguments")
-	}
+	var mountArgs wire.Encoder
+	mountArgsWriter := nfs_sys_prot.NewNfsMountArgsWriter(&mountArgs)
+	mountArgsWriter.SetArgsVersion(nfs_sys_prot.NFS_ARGSVERSION_XDR)
+	mountArgsWriter.SetXdrArgsVersion(nfs_sys_prot.NFS_XDRARGS_VERSION_0)
+	mountAttrs := mountArgsWriter.NfsMountAttrs()
+	mountAttrs.Attrmask().Add(attrMask...)
+	mountAttrs.AfterAttrmask().AttrVals(attrVals.Bytes())
+	mountArgsWriter.SetArgsLength(uint32(mountArgs.Len()))
 
 	// Call mount(2) with the serialized nfs_mount_args message.
 	mountPath := m.mountPath
 	removeStaleMounts(mountPath)
-	if err := unix.Mount("nfs", mountPath, 0, unsafe.Pointer(&mountArgsBuf.Bytes()[0])); err != nil {
+	if err := unix.Mount("nfs", mountPath, 0, unsafe.Pointer(&mountArgs.Bytes()[0])); err != nil {
 		return util.StatusWrap(err, "Mounting NFS volume failed")
 	}
 

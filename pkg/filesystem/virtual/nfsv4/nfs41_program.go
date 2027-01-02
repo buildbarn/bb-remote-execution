@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"io"
-	"strconv"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -16,7 +14,8 @@ import (
 	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
 	"github.com/buildbarn/bb-storage/pkg/random"
 	"github.com/buildbarn/go-xdr/pkg/protocols/nfsv4"
-	"github.com/buildbarn/go-xdr/pkg/runtime"
+	"github.com/buildbarn/go-xdr/pkg/protocols/rpcv2"
+	"github.com/buildbarn/go-xdr/pkg/wire"
 )
 
 // Special state IDs, as documented in RFC 8881, section 8.2.3.
@@ -39,17 +38,17 @@ var (
 )
 
 type nfs41Program struct {
-	rootFileHandle     nfs41FileHandle
-	openedFilesPool    *OpenedFilesPool
-	serverOwner        nfsv4.ServerOwner4
-	serverScope        []byte
-	maxForeChanAttrs   *nfsv4.ChannelAttrs4
-	rebootVerifier     nfsv4.Verifier4
-	clock              clock.Clock
-	enforcedLeaseTime  time.Duration
-	announcedLeaseTime nfsv4.NfsLease4
-	pathFormat         path.Format
-	securityFlavors    []nfsv4.Secinfo4
+	attributesEncoder
+
+	rootFileHandle    nfs41FileHandle
+	openedFilesPool   *OpenedFilesPool
+	serverOwner       nfsv4.ServerOwner4
+	serverScope       []byte
+	maxForeChanAttrs  *nfsv4.ChannelAttrs4
+	rebootVerifier    nfsv4.Verifier4
+	clock             clock.Clock
+	enforcedLeaseTime time.Duration
+	securityFlavors   []rpcv2.AuthFlavor
 
 	clientsLock                  sync.Mutex
 	now                          time.Time
@@ -63,6 +62,10 @@ type nfs41Program struct {
 // NewNFS41Program creates an nfsv4.Nfs4Program that forwards all
 // operations to a virtual file system. It implements most of the
 // features of NFSv4.1.
+//
+// Arguments refer to a buffer that is reused after the request
+// completes. Any state that outlives the request, such as the names of
+// lock-owners, must therefore be cloned.
 func NewNFS41Program(
 	rootDirectory virtual.Directory,
 	openedFilesPool *OpenedFilesPool,
@@ -74,25 +77,28 @@ func NewNFS41Program(
 	clock clock.Clock,
 	enforcedLeaseTime, announcedLeaseTime time.Duration,
 	pathFormat path.Format,
-	securityFlavors []nfsv4.Secinfo4,
+	securityFlavors []rpcv2.AuthFlavor,
 ) nfsv4.Nfs4Program {
 	var attributes virtual.Attributes
 	rootDirectory.VirtualGetAttributes(context.Background(), virtual.AttributesMaskFileHandle, &attributes)
 	p := &nfs41Program{
+		attributesEncoder: attributesEncoder{
+			supportedAttributes: nfs41SupportedAttributes[:],
+			announcedLeaseTime:  nfsv4.NfsLease4(announcedLeaseTime.Seconds()),
+			pathFormat:          pathFormat,
+		},
 		rootFileHandle: nfs41FileHandle{
 			handle: attributes.GetFileHandle(),
 			node:   virtual.DirectoryChild{}.FromDirectory(rootDirectory),
 		},
-		openedFilesPool:    openedFilesPool,
-		serverOwner:        serverOwner,
-		serverScope:        serverScope,
-		maxForeChanAttrs:   maxForeChanAttrs,
-		rebootVerifier:     rebootVerifier,
-		clock:              clock,
-		enforcedLeaseTime:  enforcedLeaseTime,
-		announcedLeaseTime: nfsv4.NfsLease4(announcedLeaseTime.Seconds()),
-		pathFormat:         pathFormat,
-		securityFlavors:    securityFlavors,
+		openedFilesPool:   openedFilesPool,
+		serverOwner:       serverOwner,
+		serverScope:       serverScope,
+		maxForeChanAttrs:  maxForeChanAttrs,
+		rebootVerifier:    rebootVerifier,
+		clock:             clock,
+		enforcedLeaseTime: enforcedLeaseTime,
+		securityFlavors:   securityFlavors,
 
 		randomNumberGenerator:        randomNumberGenerator,
 		clientsByOwnerID:             map[string]*nfs41ClientState{},
@@ -139,99 +145,82 @@ func (*nfs41Program) NfsV4Nfsproc4Null(ctx context.Context) error {
 	return nil
 }
 
-func (p *nfs41Program) NfsV4Nfsproc4Compound(ctx context.Context, arguments *nfsv4.Compound4args) (*nfsv4.Compound4res, error) {
+func (p *nfs41Program) NfsV4Nfsproc4Compound(ctx context.Context, arguments nfsv4.Compound4args, compoundRes nfsv4.Compound4resWriter) error {
+	compoundRes.Tag(arguments.Tag)
+	resarray := compoundRes.AfterTag().Resarray()
 	if arguments.Minorversion != 1 {
-		return &nfsv4.Compound4res{
-			Status: nfsv4.NFS4ERR_MINOR_VERS_MISMATCH,
-			Tag:    arguments.Tag,
-		}, nil
+		compoundRes.SetStatus(nfsv4.NFS4ERR_MINOR_VERS_MISMATCH)
+		return nil
 	}
 
-	var resArray []nfsv4.NfsResop4
-	status := nfsv4.NFS4_OK
-	if len(arguments.Argarray) >= 1 {
-		// There are only six operations that are permitted to
-		// be used as the first operation in a compound request.
-		switch firstOp := arguments.Argarray[0].(type) {
-		case *nfsv4.NfsArgop4_OP_BIND_CONN_TO_SESSION:
-			var res nfsv4.BindConnToSession4res
-			if len(arguments.Argarray) > 1 {
-				res = &nfsv4.BindConnToSession4res_default{BctsrStatus: nfsv4.NFS4ERR_NOT_ONLY_OP}
-			} else {
-				res = p.opBindConnToSession(&firstOp.OpbindConnToSession)
-			}
-			resArray = []nfsv4.NfsResop4{&nfsv4.NfsResop4_OP_BIND_CONN_TO_SESSION{
-				OpbindConnToSession: res,
-			}}
-			status = res.GetBctsrStatus()
-		case *nfsv4.NfsArgop4_OP_CREATE_SESSION:
-			var res nfsv4.CreateSession4res
-			if len(arguments.Argarray) > 1 {
-				res = &nfsv4.CreateSession4res_default{CsrStatus: nfsv4.NFS4ERR_NOT_ONLY_OP}
-			} else {
-				res = p.opCreateSession(&firstOp.OpcreateSession)
-			}
-			resArray = []nfsv4.NfsResop4{&nfsv4.NfsResop4_OP_CREATE_SESSION{
-				OpcreateSession: res,
-			}}
-			status = res.GetCsrStatus()
-		case *nfsv4.NfsArgop4_OP_DESTROY_CLIENTID:
-			var res nfsv4.DestroyClientid4res
-			if len(arguments.Argarray) > 1 {
-				res = nfsv4.DestroyClientid4res{
-					DcrStatus: nfsv4.NFS4ERR_NOT_ONLY_OP,
-				}
-			} else {
-				res = p.opDestroyClientID(&firstOp.OpdestroyClientid)
-			}
-			resArray = []nfsv4.NfsResop4{&nfsv4.NfsResop4_OP_DESTROY_CLIENTID{
-				OpdestroyClientid: res,
-			}}
-			status = res.DcrStatus
-		case *nfsv4.NfsArgop4_OP_DESTROY_SESSION:
-			var res nfsv4.DestroySession4res
-			if len(arguments.Argarray) > 1 {
-				res = nfsv4.DestroySession4res{
-					DsrStatus: nfsv4.NFS4ERR_NOT_ONLY_OP,
-				}
-			} else {
-				res = p.opDestroySession(&firstOp.OpdestroySession)
-			}
-			resArray = []nfsv4.NfsResop4{&nfsv4.NfsResop4_OP_DESTROY_SESSION{
-				OpdestroySession: res,
-			}}
-			status = res.DsrStatus
-		case *nfsv4.NfsArgop4_OP_EXCHANGE_ID:
-			var res nfsv4.ExchangeId4res
-			if len(arguments.Argarray) > 1 {
-				res = &nfsv4.ExchangeId4res_default{EirStatus: nfsv4.NFS4ERR_NOT_ONLY_OP}
-			} else {
-				res = p.opExchangeID(&firstOp.OpexchangeId)
-			}
-			resArray = []nfsv4.NfsResop4{&nfsv4.NfsResop4_OP_EXCHANGE_ID{
-				OpexchangeId: res,
-			}}
-			status = res.GetEirStatus()
-		case *nfsv4.NfsArgop4_OP_SEQUENCE:
-			res := p.opSequence(ctx, &firstOp.Opsequence, arguments.Argarray[1:])
-			resArray = res.resArray
-			status = res.status
-		default:
-			res := nfsv4.Illegal4res{Status: nfsv4.NFS4ERR_OP_NOT_IN_SESSION}
-			resArray = []nfsv4.NfsResop4{&nfsv4.NfsResop4_OP_ILLEGAL{
-				Opillegal: res,
-			}}
-			status = res.Status
-		}
+	argarray := arguments.Argarray
+	firstOperation, ok := argarray.Next()
+	if !ok {
+		compoundRes.SetStatus(nfsv4.NFS4_OK)
+		return nil
 	}
-	return &nfsv4.Compound4res{
-		Status:   status,
-		Tag:      arguments.Tag,
-		Resarray: resArray,
-	}, nil
+	isOnlyOperation := argarray.Len() == 0
+
+	// There are only six operations that are permitted to be used
+	// as the first operation in a compound request.
+	var status nfsv4.Nfsstat4
+	switch firstOperation.GetArgop() {
+	case nfsv4.OP_BIND_CONN_TO_SESSION:
+		args, _ := firstOperation.AsOP_BIND_CONN_TO_SESSION()
+		res := resarray.Add().OP_BIND_CONN_TO_SESSION()
+		status = nfsv4.NFS4ERR_NOT_ONLY_OP
+		if isOnlyOperation {
+			status = p.opBindConnToSession(&args, res)
+		}
+		if status != nfsv4.NFS4_OK {
+			res.Default(status)
+		}
+	case nfsv4.OP_CREATE_SESSION:
+		args, _ := firstOperation.AsOP_CREATE_SESSION()
+		res := resarray.Add().OP_CREATE_SESSION()
+		status = nfsv4.NFS4ERR_NOT_ONLY_OP
+		if isOnlyOperation {
+			status = p.opCreateSession(&args, res)
+		}
+		if status != nfsv4.NFS4_OK {
+			res.Default(status)
+		}
+	case nfsv4.OP_DESTROY_CLIENTID:
+		args, _ := firstOperation.AsOP_DESTROY_CLIENTID()
+		status = nfsv4.NFS4ERR_NOT_ONLY_OP
+		if isOnlyOperation {
+			status = p.opDestroyClientID(&args)
+		}
+		resarray.Add().OP_DESTROY_CLIENTID(nfsv4.DestroyClientid4res{DcrStatus: status})
+	case nfsv4.OP_DESTROY_SESSION:
+		args, _ := firstOperation.AsOP_DESTROY_SESSION()
+		status = nfsv4.NFS4ERR_NOT_ONLY_OP
+		if isOnlyOperation {
+			status = p.opDestroySession(&args)
+		}
+		resarray.Add().OP_DESTROY_SESSION(nfsv4.DestroySession4res{DsrStatus: status})
+	case nfsv4.OP_EXCHANGE_ID:
+		args, _ := firstOperation.AsOP_EXCHANGE_ID()
+		res := resarray.Add().OP_EXCHANGE_ID()
+		status = nfsv4.NFS4ERR_NOT_ONLY_OP
+		if isOnlyOperation {
+			status = p.opExchangeID(&args, res)
+		}
+		if status != nfsv4.NFS4_OK {
+			res.Default(status)
+		}
+	case nfsv4.OP_SEQUENCE:
+		args, _ := firstOperation.AsOP_SEQUENCE()
+		status = p.opSequence(ctx, &args, argarray, resarray)
+	default:
+		status = nfsv4.NFS4ERR_OP_NOT_IN_SESSION
+		resarray.Add().OP_ILLEGAL(nfsv4.Illegal4res{Status: status})
+	}
+	compoundRes.SetStatus(status)
+	return nil
 }
 
-func (p *nfs41Program) opBindConnToSession(args *nfsv4.BindConnToSession4args) nfsv4.BindConnToSession4res {
+func (p *nfs41Program) opBindConnToSession(args *nfsv4.BindConnToSession4args, res nfsv4.BindConnToSession4resWriter) nfsv4.Nfsstat4 {
 	// As this server does not implement state protection and does
 	// not send any requests over the backchannel, we only provide a
 	// stub implementation that validates that the session ID is
@@ -247,7 +236,7 @@ func (p *nfs41Program) opBindConnToSession(args *nfsv4.BindConnToSession4args) n
 	case nfsv4.CDFC4_BACK_OR_BOTH:
 		dirFromServer = nfsv4.CDFS4_BOTH
 	default:
-		return &nfsv4.BindConnToSession4res_default{BctsrStatus: nfsv4.NFS4ERR_INVAL}
+		return nfsv4.NFS4ERR_INVAL
 	}
 
 	sessID := args.BctsaSessid
@@ -255,18 +244,17 @@ func (p *nfs41Program) opBindConnToSession(args *nfsv4.BindConnToSession4args) n
 	_, ok := p.sessionsBySessionID[sessID]
 	p.leave()
 	if !ok {
-		return &nfsv4.BindConnToSession4res_default{BctsrStatus: nfsv4.NFS4ERR_BADSESSION}
+		return nfsv4.NFS4ERR_BADSESSION
 	}
 
-	return &nfsv4.BindConnToSession4res_NFS4_OK{
-		BctsrResok4: nfsv4.BindConnToSession4resok{
-			BctsrSessid: sessID,
-			BctsrDir:    dirFromServer,
-		},
-	}
+	res.NFS4_OK(nfsv4.BindConnToSession4resok{
+		BctsrSessid: sessID,
+		BctsrDir:    dirFromServer,
+	})
+	return nfsv4.NFS4_OK
 }
 
-func (p *nfs41Program) opCreateSession(args *nfsv4.CreateSession4args) nfsv4.CreateSession4res {
+func (p *nfs41Program) opCreateSession(args *nfsv4.CreateSession4args, res nfsv4.CreateSession4resWriter) nfsv4.Nfsstat4 {
 	var ll leavesToClose
 	defer ll.closeAll()
 	p.enter()
@@ -274,13 +262,13 @@ func (p *nfs41Program) opCreateSession(args *nfsv4.CreateSession4args) nfsv4.Cre
 
 	cis, ok := p.clientIncarnationsByClientID[args.CsaClientid]
 	if !ok {
-		return &nfsv4.CreateSession4res_default{CsrStatus: nfsv4.NFS4ERR_STALE_CLIENTID}
+		return nfsv4.NFS4ERR_STALE_CLIENTID
 	}
 
 	switch args.CsaSequence {
 	case cis.lastSequenceID:
 		// Replay of the previous CREATE_SESSION request.
-		return cis.lastCreateSessionResponse
+		return cis.lastCreateSessionResult.write(res)
 	case cis.lastSequenceID + 1:
 		// Hold and release the incarnation, so that the time at
 		// which the incarnation gets garbage collected is
@@ -299,7 +287,7 @@ func (p *nfs41Program) opCreateSession(args *nfsv4.CreateSession4args) nfsv4.Cre
 					// one or more blocking operations. This
 					// prevents us from closing files and
 					// releasing locks.
-					return &nfsv4.CreateSession4res_default{CsrStatus: nfsv4.NFS4ERR_DELAY}
+					return nfsv4.NFS4ERR_DELAY
 				}
 				confirmedIncarnation.emptyAndRemove(p, &ll)
 			}
@@ -307,13 +295,6 @@ func (p *nfs41Program) opCreateSession(args *nfsv4.CreateSession4args) nfsv4.Cre
 		}
 
 		// Allocate a new session.
-		slots := make([]slotState, 0, p.maxForeChanAttrs.CaMaxrequests)
-		for i := nfsv4.Count4(0); i < p.maxForeChanAttrs.CaMaxrequests; i++ {
-			slots = append(slots, slotState{
-				lastSequenceID: 0,
-				lastResult:     sequenceCompoundResultSeqMisordered,
-			})
-		}
 		var sessionID nfsv4.Sessionid4
 		p.randomNumberGenerator.Read(sessionID[:])
 		session := &sessionState{
@@ -322,14 +303,16 @@ func (p *nfs41Program) opCreateSession(args *nfsv4.CreateSession4args) nfsv4.Cre
 
 			previous: &cis.sessions,
 			next:     cis.sessions.next,
-			slots:    slots,
+			slots:    make([]slotState, p.maxForeChanAttrs.CaMaxrequests),
 		}
 		session.previous.next = session
 		session.next.previous = session
 		p.sessionsBySessionID[sessionID] = session
 
-		res := &nfsv4.CreateSession4res_NFS4_OK{
-			CsrResok4: nfsv4.CreateSession4resok{
+		cis.lastSequenceID = args.CsaSequence
+		cis.lastCreateSessionResult = createSessionResult{
+			status: nfsv4.NFS4_OK,
+			resok: nfsv4.CreateSession4resok{
 				CsrSessionid: sessionID,
 				CsrSequence:  args.CsaSequence,
 				// As for this use case we don't care
@@ -352,266 +335,103 @@ func (p *nfs41Program) opCreateSession(args *nfsv4.CreateSession4args) nfsv4.Cre
 				CsrBackChanAttrs: args.CsaBackChanAttrs,
 			},
 		}
-
-		cis.lastSequenceID = args.CsaSequence
-		cis.lastCreateSessionResponse = res
-		return res
+		// The only part that still refers to the request.
+		rdmaIRD := &cis.lastCreateSessionResult.resok.CsrBackChanAttrs.CaRdmaIrd
+		for v, ok := rdmaIRD.Next(); ok; v, ok = rdmaIRD.Next() {
+			cis.lastCreateSessionResult.backChanRDMAIRD = append(cis.lastCreateSessionResult.backChanRDMAIRD, v)
+		}
+		*rdmaIRD = nfsv4.Uint32TArray{}
+		return cis.lastCreateSessionResult.write(res)
 	default:
-		return &nfsv4.CreateSession4res_default{CsrStatus: nfsv4.NFS4ERR_SEQ_MISORDERED}
+		return nfsv4.NFS4ERR_SEQ_MISORDERED
 	}
 }
 
-func (p *nfs41Program) opDestroyClientID(args *nfsv4.DestroyClientid4args) nfsv4.DestroyClientid4res {
+func (p *nfs41Program) opDestroyClientID(args *nfsv4.DestroyClientid4args) nfsv4.Nfsstat4 {
 	p.enter()
 	defer p.leave()
 
 	cis, ok := p.clientIncarnationsByClientID[args.DcaClientid]
 	if !ok {
-		return nfsv4.DestroyClientid4res{DcrStatus: nfsv4.NFS4ERR_STALE_CLIENTID}
+		return nfsv4.NFS4ERR_STALE_CLIENTID
 	}
 	if cis.holdCount != 0 || len(cis.openOwnersByOwner) != 0 || cis.sessions.next != &cis.sessions {
-		return nfsv4.DestroyClientid4res{DcrStatus: nfsv4.NFS4ERR_CLIENTID_BUSY}
+		return nfsv4.NFS4ERR_CLIENTID_BUSY
 	}
 	cis.remove(p)
-	return nfsv4.DestroyClientid4res{DcrStatus: nfsv4.NFS4_OK}
+	return nfsv4.NFS4_OK
 }
 
-func (p *nfs41Program) opDestroySession(args *nfsv4.DestroySession4args) nfsv4.DestroySession4res {
+func (p *nfs41Program) opDestroySession(args *nfsv4.DestroySession4args) nfsv4.Nfsstat4 {
 	p.enter()
 	defer p.leave()
 
 	session, ok := p.sessionsBySessionID[args.DsaSessionid]
 	if !ok {
-		return nfsv4.DestroySession4res{DsrStatus: nfsv4.NFS4ERR_BADSESSION}
+		return nfsv4.NFS4ERR_BADSESSION
 	}
 	session.remove(p)
-	return nfsv4.DestroySession4res{DsrStatus: nfsv4.NFS4_OK}
+	return nfsv4.NFS4_OK
 }
 
-// writeAttributes converts file attributes returned by the virtual file
-// system into the NFSv4 wire format. It also returns a bitmask
-// indicating which attributes were actually emitted.
-func (p *nfs41Program) writeAttributes(attributes *virtual.Attributes, attrRequest nfsv4.Bitmap4, w io.Writer) nfsv4.Bitmap4 {
-	attrMask := make(nfsv4.Bitmap4, len(attrRequest))
-	if len(attrRequest) > 0 {
-		// Attributes 0 to 31.
-		f := attrRequest[0]
-		var s uint32
-		if b := uint32(1 << nfsv4.FATTR4_SUPPORTED_ATTRS); f&b != 0 {
-			s |= b
-			nfsv4.WriteBitmap4(w, nfsv4.Bitmap4{
-				(1 << nfsv4.FATTR4_SUPPORTED_ATTRS) |
-					(1 << nfsv4.FATTR4_TYPE) |
-					(1 << nfsv4.FATTR4_FH_EXPIRE_TYPE) |
-					(1 << nfsv4.FATTR4_CHANGE) |
-					(1 << nfsv4.FATTR4_SIZE) |
-					(1 << nfsv4.FATTR4_LINK_SUPPORT) |
-					(1 << nfsv4.FATTR4_SYMLINK_SUPPORT) |
-					(1 << nfsv4.FATTR4_NAMED_ATTR) |
-					(1 << nfsv4.FATTR4_FSID) |
-					(1 << nfsv4.FATTR4_UNIQUE_HANDLES) |
-					(1 << nfsv4.FATTR4_LEASE_TIME) |
-					(1 << nfsv4.FATTR4_RDATTR_ERROR) |
-					(1 << nfsv4.FATTR4_FILEHANDLE) |
-					(1 << nfsv4.FATTR4_FILEID),
-				(1 << (nfsv4.FATTR4_MODE - 32)) |
-					(1 << (nfsv4.FATTR4_NUMLINKS - 32)) |
-					(1 << (nfsv4.FATTR4_OWNER - 32)) |
-					(1 << (nfsv4.FATTR4_OWNER_GROUP - 32)) |
-					(1 << (nfsv4.FATTR4_RAWDEV - 32)) |
-					(1 << (nfsv4.FATTR4_TIME_ACCESS - 32)) |
-					(1 << (nfsv4.FATTR4_TIME_ACCESS_SET - 32)) |
-					(1 << (nfsv4.FATTR4_TIME_METADATA - 32)) |
-					(1 << (nfsv4.FATTR4_TIME_MODIFY - 32)) |
-					(1 << (nfsv4.FATTR4_TIME_MODIFY_SET - 32)),
-				1 << (nfsv4.FATTR4_SUPPATTR_EXCLCREAT - 64),
-			})
-		}
-		if b := uint32(1 << nfsv4.FATTR4_TYPE); f&b != 0 {
-			s |= b
-			attributesToNfsFtype4(attributes).WriteTo(w)
-		}
-		if b := uint32(1 << nfsv4.FATTR4_FH_EXPIRE_TYPE); f&b != 0 {
-			s |= b
-			// Using HandleResolver, we can resolve any
-			// object in the file system until it is removed
-			// from the file system.
-			nfsv4.WriteUint32T(w, nfsv4.FH4_PERSISTENT)
-		}
-		if b := uint32(1 << nfsv4.FATTR4_CHANGE); f&b != 0 {
-			s |= b
-			nfsv4.WriteChangeid4(w, attributes.GetChangeID())
-		}
-		if b := uint32(1 << nfsv4.FATTR4_SIZE); f&b != 0 {
-			s |= b
-			if sizeBytes, ok := attributes.GetSizeBytes(); ok {
-				nfsv4.WriteUint64T(w, sizeBytes)
-			} else if symlinkTarget, ok := attributes.GetSymlinkTarget(); ok {
-				if link, ok := pathParserToLinktext4(symlinkTarget, p.pathFormat); ok {
-					nfsv4.WriteUint64T(w, uint64(len(link)))
-				} else {
-					nfsv4.WriteUint64T(w, 1)
-				}
-			} else {
-				panic("FATTR4_SIZE is a required attribute")
-			}
-		}
-		if b := uint32(1 << nfsv4.FATTR4_LINK_SUPPORT); f&b != 0 {
-			s |= b
-			runtime.WriteBool(w, true)
-		}
-		if b := uint32(1 << nfsv4.FATTR4_SYMLINK_SUPPORT); f&b != 0 {
-			s |= b
-			runtime.WriteBool(w, true)
-		}
-		if b := uint32(1 << nfsv4.FATTR4_NAMED_ATTR); f&b != 0 {
-			s |= b
-			runtime.WriteBool(w, attributes.GetHasNamedAttributes())
-		}
-		if b := uint32(1 << nfsv4.FATTR4_FSID); f&b != 0 {
-			s |= b
-			fsid := nfsv4.Fsid4{
-				Major: 1,
-				Minor: 1,
-			}
-			fsid.WriteTo(w)
-		}
-		if b := uint32(1 << nfsv4.FATTR4_UNIQUE_HANDLES); f&b != 0 {
-			s |= b
-			runtime.WriteBool(w, true)
-		}
-		if b := uint32(1 << nfsv4.FATTR4_LEASE_TIME); f&b != 0 {
-			s |= b
-			nfsv4.WriteNfsLease4(w, p.announcedLeaseTime)
-		}
-		if b := uint32(1 << nfsv4.FATTR4_FILEHANDLE); f&b != 0 {
-			s |= b
-			nfsv4.WriteNfsFh4(w, attributes.GetFileHandle())
-		}
-		if b := uint32(1 << nfsv4.FATTR4_FILEID); f&b != 0 {
-			s |= b
-			nfsv4.WriteUint64T(w, attributes.GetInodeNumber())
-		}
-		attrMask[0] = s
-	}
-	if len(attrRequest) > 1 {
-		// Attributes 32 to 63.
-		f := attrRequest[1]
-		var s uint32
-		if b := uint32(1 << (nfsv4.FATTR4_MODE - 32)); f&b != 0 {
-			if permissions, ok := attributes.GetPermissions(); ok {
-				s |= b
-				nfsv4.WriteMode4(w, permissions.ToMode())
-			}
-		}
-		if b := uint32(1 << (nfsv4.FATTR4_NUMLINKS - 32)); f&b != 0 {
-			s |= b
-			nfsv4.WriteUint32T(w, attributes.GetLinkCount())
-		}
-		if b := uint32(1 << (nfsv4.FATTR4_OWNER - 32)); f&b != 0 {
-			// The macOS NFSv4 driver requires that if
-			// FATTR4_OWNER is a supported attribute, all
-			// files in the file system report it.
-			s |= b
-			v := ""
-			if ownerUserID, ok := attributes.GetOwnerUserID(); ok {
-				v = strconv.FormatUint(uint64(ownerUserID), 10)
-			}
-			nfsv4.WriteUtf8strMixed(w, v)
-		}
-		if b := uint32(1 << (nfsv4.FATTR4_OWNER_GROUP - 32)); f&b != 0 {
-			s |= b
-			v := ""
-			if ownerGroupID, ok := attributes.GetOwnerGroupID(); ok {
-				v = strconv.FormatUint(uint64(ownerGroupID), 10)
-			}
-			nfsv4.WriteUtf8strMixed(w, v)
-		}
-		if b := uint32(1 << (nfsv4.FATTR4_RAWDEV - 32)); f&b != 0 {
-			s |= b
-			var sd nfsv4.Specdata4
-			if devNum, ok := attributes.GetDeviceNumber(); ok {
-				maj, min := devNum.ToMajorMinor()
-				sd = nfsv4.Specdata4{Specdata1: maj, Specdata2: min}
-			}
-			sd.WriteTo(w)
-		}
-		if b := uint32(1 << (nfsv4.FATTR4_TIME_ACCESS - 32)); f&b != 0 {
-			s |= b
-			t := deterministicNfstime4
-			if lastAccessTime, ok := attributes.GetLastAccessTime(); ok {
-				t = timeToNfstime4(lastAccessTime)
-			}
-			t.WriteTo(w)
-		}
-		if b := uint32(1 << (nfsv4.FATTR4_TIME_METADATA - 32)); f&b != 0 {
-			s |= b
-			t := deterministicNfstime4
-			if lastStatusChangeTime, ok := attributes.GetLastStatusChangeTime(); ok {
-				t = timeToNfstime4(lastStatusChangeTime)
-			}
-			t.WriteTo(w)
-		}
-		if b := uint32(1 << (nfsv4.FATTR4_TIME_MODIFY - 32)); f&b != 0 {
-			s |= b
-			t := deterministicNfstime4
-			if lastDataModificationTime, ok := attributes.GetLastDataModificationTime(); ok {
-				t = timeToNfstime4(lastDataModificationTime)
-			}
-			t.WriteTo(w)
-		}
-		attrMask[1] = s
-	}
-	if len(attrRequest) > 2 {
-		// Attributes 64 to 95.
-		f := attrRequest[2]
-		var s uint32
-		if b := uint32(1 << (nfsv4.FATTR4_SUPPATTR_EXCLCREAT - 64)); f&b != 0 {
-			s |= b
-			// Considering that this server always announces
-			// sessions to be persistent, clients should
-			// never use EXCLUSIVE4_1. We therefore don't
-			// need to announce any supported attributes.
-			nfsv4.WriteBitmap4(w, nil)
-		}
-		attrMask[2] = s
-	}
-	return attrMask
+// nfs41SupportedAttributes is the value of FATTR4_SUPPORTED_ATTRS that
+// is announced to clients.
+var nfs41SupportedAttributes = [...]uint32{
+	nfs40SupportedAttributes[0],
+	nfs40SupportedAttributes[1],
+	1 << (nfsv4.FATTR4_SUPPATTR_EXCLCREAT - 64),
 }
 
-// attributesToFattr4 converts attributes returned by the virtual file
-// system layer to an NFSv4 fattr4 structure. As required by the
-// protocol, attributes are stored in the order of the FATTR4_*
-// constants.
-func (p *nfs41Program) attributesToFattr4(attributes *virtual.Attributes, attrRequest nfsv4.Bitmap4) nfsv4.Fattr4 {
-	w := bytes.NewBuffer(nil)
-	attrMask := p.writeAttributes(attributes, attrRequest, w)
-	return nfsv4.Fattr4{
-		Attrmask: attrMask,
-		AttrVals: w.Bytes(),
-	}
+var serverImplementationDomain = []byte("buildbarn.github.io")
+
+// createSessionResult is the outcome of a call to CREATE_SESSION. For
+// every client incarnation, we need to cache the one of the last call.
+type createSessionResult struct {
+	status nfsv4.Nfsstat4
+
+	// Only set if successful. The ca_rdma_ird field of the back
+	// channel is stored separately, so that this structure does not
+	// refer to memory owned by the request.
+	resok           nfsv4.CreateSession4resok
+	backChanRDMAIRD []uint32
 }
 
-var serverImplementationID = []nfsv4.NfsImplId4{{
-	NiiDomain: "buildbarn.github.io",
-}}
-
-// For every client incarnation, we need to store a cached response to
-// the last call to CREATE_SESSION. This is the cached response that is
-// returned if the client hasn't called CREATE_SESSION yet. This
-// prevents the need for having a special case in CREATE_SESSION.
+// initialLastCreateSessionResult is the cached result that is returned
+// if the client hasn't called CREATE_SESSION yet. This prevents the need
+// for having a special case in CREATE_SESSION.
 //
 // More details: RFC 8881, section 18.36.4, paragraph 4.
-var initialLastCreateSessionResponse = nfsv4.CreateSession4res_default{CsrStatus: nfsv4.NFS4ERR_SEQ_MISORDERED}
+var initialLastCreateSessionResult = createSessionResult{status: nfsv4.NFS4ERR_SEQ_MISORDERED}
 
-func (p *nfs41Program) opExchangeID(args *nfsv4.ExchangeId4args) nfsv4.ExchangeId4res {
+func (r *createSessionResult) write(res nfsv4.CreateSession4resWriter) nfsv4.Nfsstat4 {
+	if r.status == nfsv4.NFS4_OK {
+		resok := res.NFS4_OK()
+		resok.SetCsrSessionid(r.resok.CsrSessionid)
+		resok.SetCsrSequence(r.resok.CsrSequence)
+		resok.SetCsrFlags(r.resok.CsrFlags)
+		writeChannelAttrs4(resok.CsrForeChanAttrs(), &r.resok.CsrForeChanAttrs, nil)
+		writeChannelAttrs4(resok.AfterCsrForeChanAttrs().CsrBackChanAttrs(), &r.resok.CsrBackChanAttrs, r.backChanRDMAIRD)
+	}
+	return r.status
+}
+
+func writeChannelAttrs4(w nfsv4.ChannelAttrs4Writer, attrs *nfsv4.ChannelAttrs4, rdmaIRD []uint32) {
+	w.SetCaHeaderpadsize(attrs.CaHeaderpadsize)
+	w.SetCaMaxrequestsize(attrs.CaMaxrequestsize)
+	w.SetCaMaxresponsesize(attrs.CaMaxresponsesize)
+	w.SetCaMaxresponsesizeCached(attrs.CaMaxresponsesizeCached)
+	w.SetCaMaxoperations(attrs.CaMaxoperations)
+	w.SetCaMaxrequests(attrs.CaMaxrequests)
+	w.CaRdmaIrd().Add(rdmaIRD...)
+}
+
+func (p *nfs41Program) opExchangeID(args *nfsv4.ExchangeId4args, res nfsv4.ExchangeId4resWriter) nfsv4.Nfsstat4 {
 	p.enter()
 	defer p.leave()
 
 	clientOwnerID := string(args.EiaClientowner.CoOwnerid)
 	client, ok := p.clientsByOwnerID[clientOwnerID]
-	if ok {
-	} else {
+	if !ok {
 		client = &nfs41ClientState{
 			ownerID:                      clientOwnerID,
 			incarnationsByClientVerifier: map[nfsv4.Verifier4]*clientIncarnationState{},
@@ -627,8 +447,8 @@ func (p *nfs41Program) opExchangeID(args *nfsv4.ExchangeId4args) nfsv4.ExchangeI
 			clientID:       p.randomNumberGenerator.Uint64(),
 			clientVerifier: clientVerifier,
 
-			lastSequenceID:            p.randomNumberGenerator.Uint32(),
-			lastCreateSessionResponse: &initialLastCreateSessionResponse,
+			lastSequenceID:          p.randomNumberGenerator.Uint32(),
+			lastCreateSessionResult: initialLastCreateSessionResult,
 
 			openOwnersByOwner:     map[string]*nfs41OpenOwnerState{},
 			openOwnerFilesByOther: map[uint64]*nfs41OpenOwnerFileState{},
@@ -642,60 +462,95 @@ func (p *nfs41Program) opExchangeID(args *nfsv4.ExchangeId4args) nfsv4.ExchangeI
 		cis.insertIntoIdleList(p)
 	}
 
-	res := &nfsv4.ExchangeId4res_NFS4_OK{
-		EirResok4: nfsv4.ExchangeId4resok{
-			EirClientid:     cis.clientID,
-			EirFlags:        nfsv4.EXCHGID4_FLAG_USE_NON_PNFS,
-			EirStateProtect: &nfsv4.StateProtect4R_SP4_NONE{},
-			EirServerOwner:  p.serverOwner,
-			EirServerScope:  p.serverScope,
-			EirServerImplId: serverImplementationID,
-		},
-	}
+	resok := res.NFS4_OK()
+	resok.SetEirClientid(cis.clientID)
 	if client.confirmedIncarnation == cis {
-		res.EirResok4.EirFlags |= nfsv4.EXCHGID4_FLAG_CONFIRMED_R
+		resok.SetEirFlags(nfsv4.EXCHGID4_FLAG_USE_NON_PNFS | nfsv4.EXCHGID4_FLAG_CONFIRMED_R)
 	} else {
-		res.EirResok4.EirSequenceid = cis.lastSequenceID + 1
+		resok.SetEirFlags(nfsv4.EXCHGID4_FLAG_USE_NON_PNFS)
+		resok.SetEirSequenceid(cis.lastSequenceID + 1)
 	}
-	return res
+	resok.EirStateProtect().SP4_NONE()
+	resokServerOwner := resok.AfterEirStateProtect()
+	resokServerOwner.EirServerOwner().WriteValue(p.serverOwner)
+	resokServerScope := resokServerOwner.AfterEirServerOwner()
+	resokServerScope.EirServerScope(p.serverScope)
+	resokServerScope.AfterEirServerScope().EirServerImplId().Add().WriteValue(nfsv4.NfsImplId4{
+		NiiDomain: serverImplementationDomain,
+	})
+	return nfsv4.NFS4_OK
 }
 
-// getNfsResop4WithError returns an nfs_resop4 that uses the same
-// operation type, but has the status set to the provided value.
-//
-// Because each operation type has its own error message, we must resort
-// to marshaling/unmarshaling the message to get the right type.
-func getNfsResop4WithError(original nfsv4.NfsResop4, status nfsv4.Nfsstat4) nfsv4.NfsResop4 {
-	// Manually construct a marshaled nfs_resop4.
-	b := bytes.NewBuffer(make([]byte, 0, nfsv4.NfsOpnum4EncodedSizeBytes+nfsv4.Nfsstat4EncodedSizeBytes))
-	if _, err := original.GetResop().WriteTo(b); err != nil {
-		panic(err)
-	}
-	if _, err := status.WriteTo(b); err != nil {
-		panic(err)
-	}
+// maximumRetainedReplySizeBytes is the maximum size of the buffer used to
+// cache the last reply of a slot that is reused to cache the next one.
+// This prevents slots from permanently holding on to large amounts of
+// memory if they were used to process an unusually large request.
+const maximumRetainedReplySizeBytes = 4096
 
-	// Unmarshal it again.
-	withError, _, err := nfsv4.ReadNfsResop4(b)
-	if err != nil {
-		panic(err)
-	}
-	return withError
+// encodeUncachedReply encodes a COMPOUND4res that is returned if the
+// client retries a request for which it didn't ask the reply to be
+// cached.
+func encodeUncachedReply(b []byte, sequenceResok nfsv4.Sequence4resok, operation nfsv4.NfsOpnum4) []byte {
+	e := wire.NewEncoder(b[:0])
+	compoundRes := nfsv4.NewCompound4resWriter(e)
+	compoundRes.SetStatus(nfsv4.NFS4ERR_RETRY_UNCACHED_REP)
+	compoundRes.Tag(nil)
+	resarray := compoundRes.AfterTag().Resarray()
+	resarray.Add().OP_SEQUENCE().NFS4_OK(sequenceResok)
+
+	// Each operation type has its own error message. Because all of
+	// the operations that may succeed directly after SEQUENCE merely
+	// return a status upon failure, there is no need to distinguish
+	// between them.
+	resarray.Add()
+	nfsv4.EncodeNfsOpnum4(e, operation)
+	nfsv4.EncodeNfsstat4(e, nfsv4.NFS4ERR_RETRY_UNCACHED_REP)
+	return e.Bytes()
 }
 
-func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args, argArray []nfsv4.NfsArgop4) compoundResult {
+// encodeReply encodes a COMPOUND4res containing results that were
+// written previously. The tag is left empty, as that needs to be copied
+// from the request.
+func encodeReply(b []byte, status nfsv4.Nfsstat4, results nfsv4.NfsResop4Array) []byte {
+	e := wire.NewEncoder(b[:0])
+	compoundRes := nfsv4.NewCompound4resWriter(e)
+	compoundRes.SetStatus(status)
+	compoundRes.Tag(nil)
+	compoundRes.AfterTag().Resarray().AddAll(results)
+	return e.Bytes()
+}
+
+// decodeReply decodes a COMPOUND4res that was created by encodeReply()
+// or encodeUncachedReply().
+func decodeReply(b []byte) nfsv4.Compound4res {
+	d := wire.NewDecoder(b)
+	reply := nfsv4.DecodeCompound4res(&d)
+	if err := d.Finish(); err != nil {
+		panic(err)
+	}
+	return reply
+}
+
+// failSequence writes the results of a COMPOUND procedure for which the
+// initial SEQUENCE operation fails.
+func failSequence(resarray nfsv4.NfsResop4ArrayWriter, status nfsv4.Nfsstat4) nfsv4.Nfsstat4 {
+	resarray.Add().OP_SEQUENCE().Default(status)
+	return status
+}
+
+func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args, argarray nfsv4.NfsArgop4Array, resarray nfsv4.NfsResop4ArrayWriter) nfsv4.Nfsstat4 {
 	// Look up the session and slot referenced by the request.
 	p.enter()
 	session, ok := p.sessionsBySessionID[args.SaSessionid]
 	if !ok {
 		p.leave()
-		return sequenceCompoundResultBadSession
+		return failSequence(resarray, nfsv4.NFS4ERR_BADSESSION)
 	}
 
 	slotCount := nfsv4.Slotid4(len(session.slots))
 	if args.SaSlotid >= slotCount {
 		p.leave()
-		return sequenceCompoundResultBadSlot
+		return failSequence(resarray, nfsv4.NFS4ERR_BADSLOT)
 	}
 	slot := &session.slots[args.SaSlotid]
 
@@ -705,387 +560,69 @@ func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args
 		// of the previous call, only after making sure that the
 		// cached response has the same shape as the request.
 		defer p.leave()
-		cachedResults := slot.lastResult.resArray[1:]
-		if len(cachedResults) > len(argArray) || (slot.lastResult.status == nfsv4.NFS4_OK && len(cachedResults) != len(argArray)) {
-			return sequenceCompoundResultSeqFalseRetry
+		if slot.lastReply == nil {
+			return failSequence(resarray, nfsv4.NFS4ERR_SEQ_MISORDERED)
 		}
-		for i, res := range cachedResults {
-			if opNum := res.GetResop(); opNum != argArray[i].GetArgop() && opNum != nfsv4.OP_ILLEGAL {
-				return sequenceCompoundResultSeqFalseRetry
+		lastReply := decodeReply(slot.lastReply)
+		cachedResults := lastReply.Resarray
+		cachedResults.Next()
+		if cachedResults.Len() > argarray.Len() || (lastReply.Status == nfsv4.NFS4_OK && cachedResults.Len() != argarray.Len()) {
+			return failSequence(resarray, nfsv4.NFS4ERR_SEQ_FALSE_RETRY)
+		}
+		for res, ok := cachedResults.Next(); ok; res, ok = cachedResults.Next() {
+			operation, _ := argarray.Next()
+			if opNum := res.GetResop(); opNum != operation.GetArgop() && opNum != nfsv4.OP_ILLEGAL {
+				return failSequence(resarray, nfsv4.NFS4ERR_SEQ_FALSE_RETRY)
 			}
 		}
-		return slot.lastResult
+		resarray.AddAll(lastReply.Resarray)
+		return lastReply.Status
 	case slot.lastSequenceID + 1:
 		// Start of a new sequence. This could be a duplicate
 		// call, so deduplicate it if needed.
 		if slot.currentSequenceWaiters != nil {
-			ch := make(chan compoundResult, 1)
+			ch := make(chan nfsv4.Compound4res, 1)
 			slot.currentSequenceWaiters = append(slot.currentSequenceWaiters, ch)
 			p.leave()
-			return <-ch
+			reply := <-ch
+			resarray.AddAll(reply.Resarray)
+			return reply.Status
 		}
 
 		// Throw away the previously cached results, as we know
-		// the client no longer has a need requesting them.
-		slot.lastResult = sequenceCompoundResultSeqMisordered
+		// the client no longer has a need requesting them. Its
+		// storage may be reused to cache the new results. While
+		// the slot is busy, nothing else refers to it.
+		replyBuffer := slot.lastReply
+		slot.lastReply = nil
+		if cap(replyBuffer) > maximumRetainedReplySizeBytes {
+			replyBuffer = nil
+		}
 
-		if 1+len(argArray) > int(p.maxForeChanAttrs.CaMaxoperations) {
+		if 1+argarray.Len() > int(p.maxForeChanAttrs.CaMaxoperations) {
 			p.leave()
-			return sequenceCompoundResultTooManyOps
+			return failSequence(resarray, nfsv4.NFS4ERR_TOO_MANY_OPS)
 		}
 
 		// Mark the slot as busy, so that we can process
 		// operations in the compound request without holding
 		// locks.
-		slot.currentSequenceWaiters = make([]chan<- compoundResult, 0)
+		slot.currentSequenceWaiters = make([]chan<- nfsv4.Compound4res, 0)
 
 		session.clientIncarnation.hold()
 		p.leave()
 
-		result := compoundResult{
-			resArray: append(
-				make([]nfsv4.NfsResop4, 0, 1+len(argArray)),
-				&nfsv4.NfsResop4_OP_SEQUENCE{
-					Opsequence: &nfsv4.Sequence4res_NFS4_OK{
-						SrResok4: nfsv4.Sequence4resok{
-							SrSessionid:           args.SaSessionid,
-							SrSequenceid:          args.SaSequenceid,
-							SrSlotid:              args.SaSlotid,
-							SrHighestSlotid:       slotCount - 1,
-							SrTargetHighestSlotid: slotCount - 1,
-							SrStatusFlags:         0,
-						},
-					},
-				},
-			),
-			status: nfsv4.NFS4_OK,
+		sequenceResok := nfsv4.Sequence4resok{
+			SrSessionid:           args.SaSessionid,
+			SrSequenceid:          args.SaSequenceid,
+			SrSlotid:              args.SaSlotid,
+			SrHighestSlotid:       slotCount - 1,
+			SrTargetHighestSlotid: slotCount - 1,
+			SrStatusFlags:         0,
 		}
+		resarray.Add().OP_SEQUENCE().NFS4_OK(sequenceResok)
 
-		state := sequenceState{
-			program: p,
-			session: session,
-		}
-		for _, operation := range argArray {
-			switch op := operation.(type) {
-			case *nfsv4.NfsArgop4_OP_ACCESS:
-				res := state.opAccess(ctx, &op.Opaccess)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_ACCESS{
-					Opaccess: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_BACKCHANNEL_CTL:
-				res := state.opBackchannelCtl(&op.OpbackchannelCtl)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_BACKCHANNEL_CTL{
-					OpbackchannelCtl: res,
-				})
-				result.status = res.BcrStatus
-			case *nfsv4.NfsArgop4_OP_BIND_CONN_TO_SESSION:
-				res := state.opBindConnToSession(&op.OpbindConnToSession)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_BIND_CONN_TO_SESSION{
-					OpbindConnToSession: res,
-				})
-				result.status = res.GetBctsrStatus()
-			case *nfsv4.NfsArgop4_OP_CLOSE:
-				res := state.opClose(&op.Opclose)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_CLOSE{
-					Opclose: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_COMMIT:
-				res := state.opCommit(&op.Opcommit)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_COMMIT{
-					Opcommit: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_CREATE:
-				res := state.opCreate(ctx, &op.Opcreate)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_CREATE{
-					Opcreate: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_CREATE_SESSION:
-				res := p.opCreateSession(&op.OpcreateSession)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_CREATE_SESSION{
-					OpcreateSession: res,
-				})
-				result.status = res.GetCsrStatus()
-			case *nfsv4.NfsArgop4_OP_DELEGPURGE:
-				res := state.opDelegPurge(&op.Opdelegpurge)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_DELEGPURGE{
-					Opdelegpurge: res,
-				})
-				result.status = res.Status
-			case *nfsv4.NfsArgop4_OP_DELEGRETURN:
-				res := state.opDelegReturn(&op.Opdelegreturn)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_DELEGRETURN{
-					Opdelegreturn: res,
-				})
-				result.status = res.Status
-			case *nfsv4.NfsArgop4_OP_DESTROY_CLIENTID:
-				res := p.opDestroyClientID(&op.OpdestroyClientid)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_DESTROY_CLIENTID{
-					OpdestroyClientid: res,
-				})
-				result.status = res.DcrStatus
-			case *nfsv4.NfsArgop4_OP_DESTROY_SESSION:
-				res := p.opDestroySession(&op.OpdestroySession)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_DESTROY_SESSION{
-					OpdestroySession: res,
-				})
-				result.status = res.DsrStatus
-			case *nfsv4.NfsArgop4_OP_EXCHANGE_ID:
-				res := p.opExchangeID(&op.OpexchangeId)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_EXCHANGE_ID{
-					OpexchangeId: res,
-				})
-				result.status = res.GetEirStatus()
-			case *nfsv4.NfsArgop4_OP_FREE_STATEID:
-				res := state.opFreeStateID(&op.OpfreeStateid)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_FREE_STATEID{
-					OpfreeStateid: res,
-				})
-				result.status = res.FsrStatus
-			case *nfsv4.NfsArgop4_OP_GETATTR:
-				res := state.opGetAttr(ctx, &op.Opgetattr)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_GETATTR{
-					Opgetattr: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_GETDEVICEINFO:
-				res := state.opGetDeviceInfo(&op.Opgetdeviceinfo)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_GETDEVICEINFO{
-					Opgetdeviceinfo: res,
-				})
-				result.status = res.GetGdirStatus()
-			case *nfsv4.NfsArgop4_OP_GETDEVICELIST:
-				res := state.opGetDeviceList(&op.Opgetdevicelist)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_GETDEVICELIST{
-					Opgetdevicelist: res,
-				})
-				result.status = res.GetGdlrStatus()
-			case *nfsv4.NfsArgop4_OP_GETFH:
-				res := state.opGetFH()
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_GETFH{
-					Opgetfh: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_GET_DIR_DELEGATION:
-				res := state.opGetDirDelegation(&op.OpgetDirDelegation)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_GET_DIR_DELEGATION{
-					OpgetDirDelegation: res,
-				})
-				result.status = res.GetGddrStatus()
-			case *nfsv4.NfsArgop4_OP_LAYOUTCOMMIT:
-				res := state.opLayoutCommit(&op.Oplayoutcommit)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_LAYOUTCOMMIT{
-					Oplayoutcommit: res,
-				})
-				result.status = res.GetLocrStatus()
-			case *nfsv4.NfsArgop4_OP_LAYOUTGET:
-				res := state.opLayoutGet(&op.Oplayoutget)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_LAYOUTGET{
-					Oplayoutget: res,
-				})
-				result.status = res.GetLogrStatus()
-			case *nfsv4.NfsArgop4_OP_LAYOUTRETURN:
-				res := state.opLayoutReturn(&op.Oplayoutreturn)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_LAYOUTRETURN{
-					Oplayoutreturn: res,
-				})
-				result.status = res.GetLorrStatus()
-			case *nfsv4.NfsArgop4_OP_LINK:
-				res := state.opLink(ctx, &op.Oplink)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_LINK{
-					Oplink: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_LOCK:
-				res := state.opLock(&op.Oplock)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_LOCK{
-					Oplock: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_LOCKT:
-				res := state.opLockT(&op.Oplockt)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_LOCKT{
-					Oplockt: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_LOCKU:
-				res := state.opLockU(&op.Oplocku)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_LOCKU{
-					Oplocku: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_LOOKUP:
-				res := state.opLookup(ctx, &op.Oplookup)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_LOOKUP{
-					Oplookup: res,
-				})
-				result.status = res.Status
-			case *nfsv4.NfsArgop4_OP_LOOKUPP:
-				res := state.opLookupP(ctx)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_LOOKUPP{
-					Oplookupp: res,
-				})
-				result.status = res.Status
-			case *nfsv4.NfsArgop4_OP_NVERIFY:
-				res := state.opNVerify(ctx, &op.Opnverify)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_NVERIFY{
-					Opnverify: res,
-				})
-				result.status = res.Status
-			case *nfsv4.NfsArgop4_OP_OPEN:
-				res := state.opOpen(ctx, &op.Opopen)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_OPEN{
-					Opopen: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_OPENATTR:
-				res := state.opOpenAttr(ctx, &op.Opopenattr)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_OPENATTR{
-					Opopenattr: res,
-				})
-				result.status = res.Status
-			case *nfsv4.NfsArgop4_OP_OPEN_DOWNGRADE:
-				res := state.opOpenDowngrade(&op.OpopenDowngrade)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_OPEN_DOWNGRADE{
-					OpopenDowngrade: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_PUTFH:
-				res := state.opPutFH(&op.Opputfh)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_PUTFH{
-					Opputfh: res,
-				})
-				result.status = res.Status
-			case *nfsv4.NfsArgop4_OP_PUTPUBFH:
-				res := state.opPutPubFH()
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_PUTPUBFH{
-					Opputpubfh: res,
-				})
-				result.status = res.Status
-			case *nfsv4.NfsArgop4_OP_PUTROOTFH:
-				res := state.opPutRootFH()
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: res,
-				})
-				result.status = res.Status
-			case *nfsv4.NfsArgop4_OP_READ:
-				res := state.opRead(ctx, &op.Opread)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_READ{
-					Opread: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_READDIR:
-				res := state.opReadDir(ctx, &op.Opreaddir)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_READDIR{
-					Opreaddir: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_READLINK:
-				res := state.opReadLink(ctx)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_READLINK{
-					Opreadlink: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_RECLAIM_COMPLETE:
-				res := state.opReclaimComplete(&op.OpreclaimComplete)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_RECLAIM_COMPLETE{
-					OpreclaimComplete: res,
-				})
-				result.status = res.RcrStatus
-			case *nfsv4.NfsArgop4_OP_REMOVE:
-				res := state.opRemove(ctx, &op.Opremove)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_REMOVE{
-					Opremove: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_RENAME:
-				res := state.opRename(ctx, &op.Oprename)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_RENAME{
-					Oprename: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_RESTOREFH:
-				res := state.opRestoreFH()
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_RESTOREFH{
-					Oprestorefh: res,
-				})
-				result.status = res.Status
-			case *nfsv4.NfsArgop4_OP_SAVEFH:
-				res := state.opSaveFH()
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_SAVEFH{
-					Opsavefh: res,
-				})
-				result.status = res.Status
-			case *nfsv4.NfsArgop4_OP_SECINFO:
-				res := state.opSecInfo(ctx, &op.Opsecinfo)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_SECINFO{
-					Opsecinfo: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_SECINFO_NO_NAME:
-				res := state.opSecInfoNoName(&op.OpsecinfoNoName)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_SECINFO_NO_NAME{
-					OpsecinfoNoName: res,
-				})
-				result.status = res.GetStatus()
-			case *nfsv4.NfsArgop4_OP_SEQUENCE:
-				res := state.opSequence(&op.Opsequence)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_SEQUENCE{
-					Opsequence: res,
-				})
-				result.status = res.GetSrStatus()
-			case *nfsv4.NfsArgop4_OP_SETATTR:
-				res := state.opSetAttr(ctx, &op.Opsetattr)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_SETATTR{
-					Opsetattr: res,
-				})
-				result.status = res.Status
-			case *nfsv4.NfsArgop4_OP_SET_SSV:
-				res := state.opSetSSV(&op.OpsetSsv)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_SET_SSV{
-					OpsetSsv: res,
-				})
-				result.status = res.GetSsrStatus()
-			case *nfsv4.NfsArgop4_OP_TEST_STATEID:
-				res := state.opTestStateID(&op.OptestStateid)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_TEST_STATEID{
-					OptestStateid: res,
-				})
-				result.status = res.GetTsrStatus()
-			case *nfsv4.NfsArgop4_OP_VERIFY:
-				res := state.opVerify(ctx, &op.Opverify)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_VERIFY{
-					Opverify: res,
-				})
-				result.status = res.Status
-			case *nfsv4.NfsArgop4_OP_WANT_DELEGATION:
-				res := state.opWantDelegation(&op.OpwantDelegation)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_WANT_DELEGATION{
-					OpwantDelegation: res,
-				})
-				result.status = res.GetWdrStatus()
-			case *nfsv4.NfsArgop4_OP_WRITE:
-				res := state.opWrite(ctx, &op.Opwrite)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_WRITE{
-					Opwrite: res,
-				})
-				result.status = res.GetStatus()
-			default:
-				res := nfsv4.Illegal4res{Status: nfsv4.NFS4ERR_OP_ILLEGAL}
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_ILLEGAL{
-					Opillegal: res,
-				})
-				result.status = res.Status
-			}
-			if result.status != nfsv4.NFS4_OK {
-				// Terminate evaluation of further operations
-				// upon failure.
-				break
-			}
-		}
+		status := p.processSequence(ctx, session, argarray, resarray)
 
 		// Optional reply caching. If either the client asked us
 		// to cache the reply, or the reply is sufficiently
@@ -1094,17 +631,14 @@ func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args
 		// the second response be NFS4ERR_RETRY_UNCACHED_REP.
 		//
 		// More details: RFC 8881, section 2.10.6.1.3, paragraph 2.
-		var cachedResult compoundResult
-		if args.SaCachethis || len(result.resArray) < 2 || (len(result.resArray) == 2 && result.status != nfsv4.NFS4_OK) {
-			cachedResult = result
+		results := resarray.Elements()
+		if args.SaCachethis || results.Len() < 2 || (results.Len() == 2 && status != nfsv4.NFS4_OK) {
+			replyBuffer = encodeReply(replyBuffer, status, results)
 		} else {
-			cachedResult = compoundResult{
-				resArray: []nfsv4.NfsResop4{
-					result.resArray[0],
-					getNfsResop4WithError(result.resArray[1], nfsv4.NFS4ERR_RETRY_UNCACHED_REP),
-				},
-				status: nfsv4.NFS4ERR_RETRY_UNCACHED_REP,
-			}
+			remainingResults := results
+			remainingResults.Next()
+			secondResult, _ := remainingResults.Next()
+			replyBuffer = encodeUncachedReply(replyBuffer, sequenceResok, secondResult.GetResop())
 		}
 
 		p.enter()
@@ -1112,19 +646,280 @@ func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args
 
 		sequenceWaiters := slot.currentSequenceWaiters
 		slot.lastSequenceID = args.SaSequenceid
-		slot.lastResult = cachedResult
+		slot.lastReply = replyBuffer
 		slot.currentSequenceWaiters = nil
 		p.leave()
 
-		// Broadcast result to parallel calls with the same sequence ID.
-		for _, waiter := range sequenceWaiters {
-			waiter <- result
+		// Broadcast result to parallel calls with the same
+		// sequence ID. These may outlive the current call, so
+		// they need to be provided with a copy.
+		if len(sequenceWaiters) > 0 {
+			reply := decodeReply(encodeReply(nil, status, results))
+			for _, waiter := range sequenceWaiters {
+				waiter <- reply
+			}
 		}
-		return result
+		return status
 	default:
 		p.leave()
-		return sequenceCompoundResultSeqMisordered
+		return failSequence(resarray, nfsv4.NFS4ERR_SEQ_MISORDERED)
 	}
+}
+
+// processSequence processes all operations in a COMPOUND procedure that
+// follow the initial SEQUENCE.
+//
+// Operations returning a union write the arm of the response for the
+// successful case themselves. If they fail, it is replaced by an arm that
+// merely contains the status.
+func (p *nfs41Program) processSequence(ctx context.Context, session *sessionState, argarray nfsv4.NfsArgop4Array, resarray nfsv4.NfsResop4ArrayWriter) nfsv4.Nfsstat4 {
+	state := sequenceState{
+		program: p,
+		session: session,
+	}
+
+	status := nfsv4.NFS4_OK
+	for operation, ok := argarray.Next(); ok && status == nfsv4.NFS4_OK; operation, ok = argarray.Next() {
+		resop := resarray.Add()
+		switch operation.GetArgop() {
+		case nfsv4.OP_ACCESS:
+			args, _ := operation.AsOP_ACCESS()
+			res := resop.OP_ACCESS()
+			if status = state.opAccess(ctx, &args, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_BACKCHANNEL_CTL:
+			status = state.opBackchannelCtl()
+			resop.OP_BACKCHANNEL_CTL(nfsv4.BackchannelCtl4res{BcrStatus: status})
+		case nfsv4.OP_BIND_CONN_TO_SESSION:
+			status = state.opBindConnToSession()
+			resop.OP_BIND_CONN_TO_SESSION().Default(status)
+		case nfsv4.OP_CLOSE:
+			args, _ := operation.AsOP_CLOSE()
+			res := resop.OP_CLOSE()
+			if status = state.opClose(&args, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_COMMIT:
+			res := resop.OP_COMMIT()
+			if status = state.opCommit(res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_CREATE:
+			args, _ := operation.AsOP_CREATE()
+			res := resop.OP_CREATE()
+			if status = state.opCreate(ctx, &args, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_CREATE_SESSION:
+			args, _ := operation.AsOP_CREATE_SESSION()
+			res := resop.OP_CREATE_SESSION()
+			if status = p.opCreateSession(&args, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_DELEGPURGE:
+			status = state.opDelegPurge()
+			resop.OP_DELEGPURGE(nfsv4.Delegpurge4res{Status: status})
+		case nfsv4.OP_DELEGRETURN:
+			status = state.opDelegReturn()
+			resop.OP_DELEGRETURN(nfsv4.Delegreturn4res{Status: status})
+		case nfsv4.OP_DESTROY_CLIENTID:
+			args, _ := operation.AsOP_DESTROY_CLIENTID()
+			status = p.opDestroyClientID(&args)
+			resop.OP_DESTROY_CLIENTID(nfsv4.DestroyClientid4res{DcrStatus: status})
+		case nfsv4.OP_DESTROY_SESSION:
+			args, _ := operation.AsOP_DESTROY_SESSION()
+			status = p.opDestroySession(&args)
+			resop.OP_DESTROY_SESSION(nfsv4.DestroySession4res{DsrStatus: status})
+		case nfsv4.OP_EXCHANGE_ID:
+			args, _ := operation.AsOP_EXCHANGE_ID()
+			res := resop.OP_EXCHANGE_ID()
+			if status = p.opExchangeID(&args, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_FREE_STATEID:
+			args, _ := operation.AsOP_FREE_STATEID()
+			status = state.opFreeStateID(&args)
+			resop.OP_FREE_STATEID(nfsv4.FreeStateid4res{FsrStatus: status})
+		case nfsv4.OP_GETATTR:
+			args, _ := operation.AsOP_GETATTR()
+			res := resop.OP_GETATTR()
+			if status = state.opGetAttr(ctx, &args, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_GETDEVICEINFO:
+			status = state.opGetDeviceInfo()
+			resop.OP_GETDEVICEINFO().Default(status)
+		case nfsv4.OP_GETDEVICELIST:
+			status = state.opGetDeviceList()
+			resop.OP_GETDEVICELIST().Default(status)
+		case nfsv4.OP_GETFH:
+			res := resop.OP_GETFH()
+			if status = state.opGetFH(res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_GET_DIR_DELEGATION:
+			status = state.opGetDirDelegation()
+			resop.OP_GET_DIR_DELEGATION().Default(status)
+		case nfsv4.OP_LAYOUTCOMMIT:
+			status = state.opLayoutCommit()
+			resop.OP_LAYOUTCOMMIT().Default(status)
+		case nfsv4.OP_LAYOUTGET:
+			status = state.opLayoutGet()
+			resop.OP_LAYOUTGET().Default(status)
+		case nfsv4.OP_LAYOUTRETURN:
+			status = state.opLayoutReturn()
+			resop.OP_LAYOUTRETURN().Default(status)
+		case nfsv4.OP_LINK:
+			args, _ := operation.AsOP_LINK()
+			res := resop.OP_LINK()
+			if status = state.opLink(ctx, &args, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_LOCK:
+			args, _ := operation.AsOP_LOCK()
+			res := resop.OP_LOCK()
+			if status = state.opLock(&args, res); status != nfsv4.NFS4_OK && status != nfsv4.NFS4ERR_DENIED {
+				res.Default(status)
+			}
+		case nfsv4.OP_LOCKT:
+			args, _ := operation.AsOP_LOCKT()
+			res := resop.OP_LOCKT()
+			if status = state.opLockT(&args, res); status != nfsv4.NFS4_OK && status != nfsv4.NFS4ERR_DENIED {
+				res.Default(status)
+			}
+		case nfsv4.OP_LOCKU:
+			args, _ := operation.AsOP_LOCKU()
+			res := resop.OP_LOCKU()
+			if status = state.opLockU(&args, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_LOOKUP:
+			args, _ := operation.AsOP_LOOKUP()
+			status = state.opLookup(ctx, &args)
+			resop.OP_LOOKUP(nfsv4.Lookup4res{Status: status})
+		case nfsv4.OP_LOOKUPP:
+			status = state.opLookupP(ctx)
+			resop.OP_LOOKUPP(nfsv4.Lookupp4res{Status: status})
+		case nfsv4.OP_NVERIFY:
+			args, _ := operation.AsOP_NVERIFY()
+			status = state.opNVerify(ctx, &args)
+			resop.OP_NVERIFY(nfsv4.Nverify4res{Status: status})
+		case nfsv4.OP_OPEN:
+			args, _ := operation.AsOP_OPEN()
+			res := resop.OP_OPEN()
+			if status = state.opOpen(ctx, &args, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_OPENATTR:
+			args, _ := operation.AsOP_OPENATTR()
+			status = state.opOpenAttr(ctx, &args)
+			resop.OP_OPENATTR(nfsv4.Openattr4res{Status: status})
+		case nfsv4.OP_OPEN_DOWNGRADE:
+			args, _ := operation.AsOP_OPEN_DOWNGRADE()
+			res := resop.OP_OPEN_DOWNGRADE()
+			if status = state.opOpenDowngrade(&args, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_PUTFH:
+			args, _ := operation.AsOP_PUTFH()
+			status = state.opPutFH(&args)
+			resop.OP_PUTFH(nfsv4.Putfh4res{Status: status})
+		case nfsv4.OP_PUTPUBFH:
+			status = state.opPutPubFH()
+			resop.OP_PUTPUBFH(nfsv4.Putpubfh4res{Status: status})
+		case nfsv4.OP_PUTROOTFH:
+			status = state.opPutRootFH()
+			resop.OP_PUTROOTFH(nfsv4.Putrootfh4res{Status: status})
+		case nfsv4.OP_READ:
+			args, _ := operation.AsOP_READ()
+			res := resop.OP_READ()
+			if status = state.opRead(ctx, &args, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_READDIR:
+			args, _ := operation.AsOP_READDIR()
+			res := resop.OP_READDIR()
+			if status = state.opReadDir(ctx, &args, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_READLINK:
+			res := resop.OP_READLINK()
+			if status = state.opReadLink(ctx, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_RECLAIM_COMPLETE:
+			status = state.opReclaimComplete()
+			resop.OP_RECLAIM_COMPLETE(nfsv4.ReclaimComplete4res{RcrStatus: status})
+		case nfsv4.OP_REMOVE:
+			args, _ := operation.AsOP_REMOVE()
+			res := resop.OP_REMOVE()
+			if status = state.opRemove(ctx, &args, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_RENAME:
+			args, _ := operation.AsOP_RENAME()
+			res := resop.OP_RENAME()
+			if status = state.opRename(ctx, &args, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_RESTOREFH:
+			status = state.opRestoreFH()
+			resop.OP_RESTOREFH(nfsv4.Restorefh4res{Status: status})
+		case nfsv4.OP_SAVEFH:
+			status = state.opSaveFH()
+			resop.OP_SAVEFH(nfsv4.Savefh4res{Status: status})
+		case nfsv4.OP_SECINFO:
+			args, _ := operation.AsOP_SECINFO()
+			res := resop.OP_SECINFO()
+			if status = state.opSecInfo(ctx, &args, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_SECINFO_NO_NAME:
+			res := resop.OP_SECINFO_NO_NAME()
+			if status = state.opSecInfoNoName(res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_SEQUENCE:
+			status = state.opSequence()
+			resop.OP_SEQUENCE().Default(status)
+		case nfsv4.OP_SETATTR:
+			args, _ := operation.AsOP_SETATTR()
+			status = state.opSetAttr(ctx, &args)
+			res := resop.OP_SETATTR()
+			res.SetStatus(status)
+			attrsset := res.Attrsset()
+			if status == nfsv4.NFS4_OK {
+				attrsset.AddAll(args.ObjAttributes.Attrmask)
+			}
+		case nfsv4.OP_SET_SSV:
+			status = state.opSetSSV()
+			resop.OP_SET_SSV().Default(status)
+		case nfsv4.OP_TEST_STATEID:
+			args, _ := operation.AsOP_TEST_STATEID()
+			res := resop.OP_TEST_STATEID()
+			if status = state.opTestStateID(&args, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		case nfsv4.OP_VERIFY:
+			args, _ := operation.AsOP_VERIFY()
+			status = state.opVerify(ctx, &args)
+			resop.OP_VERIFY(nfsv4.Verify4res{Status: status})
+		case nfsv4.OP_WANT_DELEGATION:
+			status = state.opWantDelegation()
+			resop.OP_WANT_DELEGATION().Default(status)
+		case nfsv4.OP_WRITE:
+			args, _ := operation.AsOP_WRITE()
+			res := resop.OP_WRITE()
+			if status = state.opWrite(ctx, &args, res); status != nfsv4.NFS4_OK {
+				res.Default(status)
+			}
+		default:
+			status = nfsv4.NFS4ERR_OP_ILLEGAL
+			resop.OP_ILLEGAL(nfsv4.Illegal4res{Status: status})
+		}
+	}
+	return status
 }
 
 // nfs41FileHandle contains information on the current or saved file
@@ -1216,33 +1011,6 @@ func (sid *nfs41RegularStateID) incrementSeqID() {
 	}
 }
 
-type compoundResult struct {
-	resArray []nfsv4.NfsResop4
-	status   nfsv4.Nfsstat4
-}
-
-func newSequenceCompoundResultForError(status nfsv4.Nfsstat4) compoundResult {
-	return compoundResult{
-		resArray: []nfsv4.NfsResop4{
-			&nfsv4.NfsResop4_OP_SEQUENCE{
-				Opsequence: &nfsv4.Sequence4res_default{
-					SrStatus: status,
-				},
-			},
-		},
-		status: status,
-	}
-}
-
-// Predeclared responses for calls to SEQUENC that fail.
-var (
-	sequenceCompoundResultBadSession    = newSequenceCompoundResultForError(nfsv4.NFS4ERR_BADSESSION)
-	sequenceCompoundResultBadSlot       = newSequenceCompoundResultForError(nfsv4.NFS4ERR_BADSLOT)
-	sequenceCompoundResultSeqFalseRetry = newSequenceCompoundResultForError(nfsv4.NFS4ERR_SEQ_FALSE_RETRY)
-	sequenceCompoundResultSeqMisordered = newSequenceCompoundResultForError(nfsv4.NFS4ERR_SEQ_MISORDERED)
-	sequenceCompoundResultTooManyOps    = newSequenceCompoundResultForError(nfsv4.NFS4ERR_TOO_MANY_OPS)
-)
-
 // nfs41ClientState keeps track of all state corresponding to a single
 // client. For every client we track one or more incarnations that are
 // created through EXCHANGE_ID and confirmed through an initial call to
@@ -1263,13 +1031,13 @@ type clientIncarnationState struct {
 	clientVerifier nfsv4.Verifier4
 
 	// Fields protected by nfs41ProgramState.clientsLock.
-	previousIdle              *clientIncarnationState
-	nextIdle                  *clientIncarnationState
-	lastSeen                  time.Time
-	holdCount                 int
-	lastSequenceID            nfsv4.Sequenceid4
-	lastCreateSessionResponse nfsv4.CreateSession4res
-	sessions                  sessionState
+	previousIdle            *clientIncarnationState
+	nextIdle                *clientIncarnationState
+	lastSeen                time.Time
+	holdCount               int
+	lastSequenceID          nfsv4.Sequenceid4
+	lastCreateSessionResult createSessionResult
+	sessions                sessionState
 
 	// Fields that are protected by nfs41ProgramState.clientsLock if
 	// clientIncarnationState.holdCount == 0, and
@@ -1422,9 +1190,11 @@ func (ss *sessionState) remove(p *nfs41Program) {
 // slotState keeps track of all state corresponding to a single slot of
 // execution within a session.
 type slotState struct {
-	lastSequenceID         nfsv4.Sequenceid4
-	lastResult             compoundResult
-	currentSequenceWaiters []chan<- compoundResult
+	lastSequenceID nfsv4.Sequenceid4
+	// The encoded COMPOUND4res that needs to be returned if the
+	// client repeats its last request, or nil if there is none.
+	lastReply              []byte
+	currentSequenceWaiters []chan<- nfsv4.Compound4res
 }
 
 // nfs41OpenOwnerState stores information on a single open-owner, which
@@ -1600,6 +1370,33 @@ type sequenceState struct {
 	savedFileHandle   nfs41FileHandle
 }
 
+// nfs41OpenedLeaf is a leaf that has been obtained through
+// getOpenedLeaf(). It must be closed after performing the I/O operation.
+type nfs41OpenedLeaf struct {
+	virtual.Leaf
+
+	shareAccess virtual.ShareMask
+
+	// Only set if the client provided a regular state ID.
+	openOwnerFile     *nfs41OpenOwnerFileState
+	clientIncarnation *clientIncarnationState
+}
+
+func (ol *nfs41OpenedLeaf) close() {
+	oofs := ol.openOwnerFile
+	if oofs == nil {
+		ol.VirtualClose(ol.shareAccess)
+		return
+	}
+
+	var ll leavesToClose
+	cis := ol.clientIncarnation
+	cis.lock.Lock()
+	oofs.downgradeShareAccess(&ol.shareAccess, 0, &ll)
+	cis.lock.Unlock()
+	ll.closeAll()
+}
+
 // getOpenOwnerFileByStateID obtains an open-owner file by open state
 // ID. It also checks whether the open state ID corresponds to the
 // current file handle, and that the client provided sequence ID matches
@@ -1680,7 +1477,7 @@ func (s *sequenceState) getLockOwnerFileByStateID(rawStateID *nfsv4.Stateid4) (*
 // temporarily opened for the duration of the operation. When a
 // non-special state ID is provided, it ensures that the file was
 // originally opened with the correct share access mask.
-func (s *sequenceState) getOpenedLeaf(ctx context.Context, stateID *nfsv4.Stateid4, shareAccess virtual.ShareMask) (virtual.Leaf, func(), nfsv4.Nfsstat4) {
+func (s *sequenceState) getOpenedLeaf(ctx context.Context, stateID *nfsv4.Stateid4, shareAccess virtual.ShareMask) (nfs41OpenedLeaf, nfsv4.Nfsstat4) {
 	if *stateID != anonymousStateID && *stateID != readBypassStateID {
 		return s.getOpenedLeafWithRegularStateID(stateID, shareAccess)
 	}
@@ -1689,7 +1486,7 @@ func (s *sequenceState) getOpenedLeaf(ctx context.Context, stateID *nfsv4.Statei
 	// ID. Temporarily open the file to perform the operation.
 	currentLeaf, st := s.currentFileHandle.getLeaf()
 	if st != nfsv4.NFS4_OK {
-		return nil, nil, st
+		return nfs41OpenedLeaf{}, st
 	}
 	if vs := currentLeaf.VirtualOpenSelf(
 		ctx,
@@ -1698,17 +1495,18 @@ func (s *sequenceState) getOpenedLeaf(ctx context.Context, stateID *nfsv4.Statei
 		0,
 		&virtual.Attributes{},
 	); vs != virtual.StatusOK {
-		return nil, nil, toNFSv4Status(vs)
+		return nfs41OpenedLeaf{}, toNFSv4Status(vs)
 	}
-	return currentLeaf, func() {
-		currentLeaf.VirtualClose(shareAccess)
+	return nfs41OpenedLeaf{
+		Leaf:        currentLeaf,
+		shareAccess: shareAccess,
 	}, nfsv4.NFS4_OK
 }
 
 // getOpenedLeafWithRegularStateID is used by READ, SETATTR and WRITE
 // operations to obtain an opened leaf corresponding to a file handle
 // and regular state ID.
-func (s *sequenceState) getOpenedLeafWithRegularStateID(stateID *nfsv4.Stateid4, shareAccess virtual.ShareMask) (virtual.Leaf, func(), nfsv4.Nfsstat4) {
+func (s *sequenceState) getOpenedLeafWithRegularStateID(stateID *nfsv4.Stateid4, shareAccess virtual.ShareMask) (nfs41OpenedLeaf, nfsv4.Nfsstat4) {
 	cis := s.session.clientIncarnation
 	cis.lock.Lock()
 	defer cis.lock.Unlock()
@@ -1719,13 +1517,13 @@ func (s *sequenceState) getOpenedLeafWithRegularStateID(stateID *nfsv4.Stateid4,
 		if shareAccess&^oofs.shareAccess != 0 {
 			// Attempting to write to a file opened for
 			// reading, or vice versa.
-			return nil, nil, nfsv4.NFS4ERR_OPENMODE
+			return nfs41OpenedLeaf{}, nfsv4.NFS4ERR_OPENMODE
 		}
 	case nfsv4.NFS4ERR_BAD_STATEID:
 		// Client may have provided a lock state ID.
 		lofs, st := s.getLockOwnerFileByStateID(stateID)
 		if st != nfsv4.NFS4_OK {
-			return nil, nil, st
+			return nfs41OpenedLeaf{}, st
 		}
 		oofs = lofs.openOwnerFile
 		if shareAccess&^lofs.shareAccess != 0 {
@@ -1735,21 +1533,19 @@ func (s *sequenceState) getOpenedLeafWithRegularStateID(stateID *nfsv4.Stateid4,
 			//
 			// More details: RFC 8881, section 9.1.2,
 			// paragraph 7.
-			return nil, nil, nfsv4.NFS4ERR_OPENMODE
+			return nfs41OpenedLeaf{}, nfsv4.NFS4ERR_OPENMODE
 		}
 	default:
-		return nil, nil, st
+		return nfs41OpenedLeaf{}, st
 	}
 
 	// Ensure that the file is not released while the I/O operation
 	// is taking place.
-	clonedShareAccess := oofs.shareCount.clone(shareAccess)
-	return oofs.openedFile.GetLeaf(), func() {
-		var ll leavesToClose
-		cis.lock.Lock()
-		oofs.downgradeShareAccess(&clonedShareAccess, 0, &ll)
-		cis.lock.Unlock()
-		ll.closeAll()
+	return nfs41OpenedLeaf{
+		Leaf:              oofs.openedFile.GetLeaf(),
+		shareAccess:       oofs.shareCount.clone(shareAccess),
+		openOwnerFile:     oofs,
+		clientIncarnation: cis,
 	}, nfsv4.NFS4_OK
 }
 
@@ -1761,42 +1557,13 @@ func (s *sequenceState) verifyAttributes(ctx context.Context, fattr *nfsv4.Fattr
 		return st
 	}
 
-	// Request attributes of the file. Don't actually store them in
-	// a fattr4 structure. Use comparingWriter to check whether the
-	// generated attributes are equal to the ones provided.
-	attrRequest := fattr.Attrmask
-	var attributes virtual.Attributes
-	currentNode.VirtualGetAttributes(ctx, attrRequestToAttributesMask(attrRequest), &attributes)
-	w := comparingWriter{
-		reference: fattr.AttrVals,
-		status:    nfsv4.NFS4ERR_SAME,
-	}
-	p := s.program
-	attrMask := p.writeAttributes(&attributes, attrRequest, &w)
-
-	for i := 0; i < len(attrRequest); i++ {
-		if attrMask[i] != attrRequest[i] {
-			// One or more of the provided attributes were
-			// not generated. This either means that the
-			// client provided unsupported attributes or
-			// ones that are write-only.
-			if attrRequest[0]&(1<<nfsv4.FATTR4_RDATTR_ERROR) != 0 {
-				return nfsv4.NFS4ERR_INVAL
-			}
-			return nfsv4.NFS4ERR_ATTRNOTSUPP
-		}
-	}
-	if len(w.reference) > 0 {
-		// Provided attributes contain trailing data.
-		return nfsv4.NFS4ERR_BADXDR
-	}
-	return w.status
+	return s.program.compareAttributes(ctx, currentNode, fattr)
 }
 
-func (s *sequenceState) opAccess(ctx context.Context, args *nfsv4.Access4args) nfsv4.Access4res {
+func (s *sequenceState) opAccess(ctx context.Context, args *nfsv4.Access4args, res nfsv4.Access4resWriter) nfsv4.Nfsstat4 {
 	currentNode, isDirectory, st := s.currentFileHandle.getNode()
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Access4res_default{Status: st}
+		return st
 	}
 
 	// Depending on whether the node is a directory or a leaf, we
@@ -1829,25 +1596,24 @@ func (s *sequenceState) opAccess(ctx context.Context, args *nfsv4.Access4args) n
 		access |= executeMask
 	}
 
-	return &nfsv4.Access4res_NFS4_OK{
-		Resok4: nfsv4.Access4resok{
-			Supported: (readMask | writeMask | executeMask) & args.Access,
-			Access:    access & args.Access,
-		},
-	}
+	res.NFS4_OK(nfsv4.Access4resok{
+		Supported: (readMask | writeMask | executeMask) & args.Access,
+		Access:    access & args.Access,
+	})
+	return nfsv4.NFS4_OK
 }
 
-func (sequenceState) opBackchannelCtl(args *nfsv4.BackchannelCtl4args) nfsv4.BackchannelCtl4res {
+func (sequenceState) opBackchannelCtl() nfsv4.Nfsstat4 {
 	// We don't send any traffic across the backchannel, so there is
 	// nothing in the arguments that needs to be preserved.
-	return nfsv4.BackchannelCtl4res{BcrStatus: nfsv4.NFS4_OK}
+	return nfsv4.NFS4_OK
 }
 
-func (sequenceState) opBindConnToSession(args *nfsv4.BindConnToSession4args) nfsv4.BindConnToSession4res {
-	return &nfsv4.BindConnToSession4res_default{BctsrStatus: nfsv4.NFS4ERR_NOT_ONLY_OP}
+func (sequenceState) opBindConnToSession() nfsv4.Nfsstat4 {
+	return nfsv4.NFS4ERR_NOT_ONLY_OP
 }
 
-func (s *sequenceState) opClose(args *nfsv4.Close4args) nfsv4.Close4res {
+func (s *sequenceState) opClose(args *nfsv4.Close4args, res nfsv4.Close4resWriter) nfsv4.Nfsstat4 {
 	var ll leavesToClose
 	defer ll.closeAll()
 	cis := s.session.clientIncarnation
@@ -1856,114 +1622,114 @@ func (s *sequenceState) opClose(args *nfsv4.Close4args) nfsv4.Close4res {
 
 	oofs, st := s.getOpenOwnerFileByStateID(&args.OpenStateid, true)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Close4res_default{Status: st}
+		return st
 	}
 	oofs.remove(s.program, cis, &ll)
-	return &nfsv4.Close4res_NFS4_OK{
-		OpenStateid: invalidStateID,
-	}
+	res.NFS4_OK(invalidStateID)
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opCommit(args *nfsv4.Commit4args) nfsv4.Commit4res {
+func (s *sequenceState) opCommit(res nfsv4.Commit4resWriter) nfsv4.Nfsstat4 {
 	// As this implementation is purely built for the purpose of
 	// doing builds, there is no need to actually commit to storage.
 	if _, st := s.currentFileHandle.getLeaf(); st != nfsv4.NFS4_OK {
-		return &nfsv4.Commit4res_default{Status: st}
+		return st
 	}
-	return &nfsv4.Commit4res_NFS4_OK{
-		Resok4: nfsv4.Commit4resok{
-			Writeverf: s.program.rebootVerifier,
-		},
-	}
+	res.NFS4_OK(nfsv4.Commit4resok{
+		Writeverf: s.program.rebootVerifier,
+	})
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opCreate(ctx context.Context, args *nfsv4.Create4args) nfsv4.Create4res {
+func (s *sequenceState) opCreate(ctx context.Context, args *nfsv4.Create4args, res nfsv4.Create4resWriter) nfsv4.Nfsstat4 {
 	currentDirectory, st := s.currentFileHandle.getDirectory()
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Create4res_default{Status: st}
+		return st
 	}
 	name, st := nfsv4NewComponent(args.Objname)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Create4res_default{Status: st}
+		return st
 	}
 
 	var createAttributes virtual.Attributes
 	if st := fattr4ToAttributes(&args.Createattrs, &createAttributes); st != nfsv4.NFS4_OK {
-		return &nfsv4.Create4res_default{Status: st}
+		return st
 	}
 	var actualAttributes virtual.Attributes
 	var changeInfo virtual.ChangeInfo
 	var fileHandle nfs41FileHandle
 	var vs virtual.Status
-	switch objectType := args.Objtype.(type) {
-	case *nfsv4.Createtype4_NF4BLK:
+	switch args.Objtype.GetType() {
+	case nfsv4.NF4BLK:
+		devdata, _ := args.Objtype.AsNF4BLK()
 		createAttributes.SetFileType(filesystem.FileTypeBlockDevice)
-		createAttributes.SetDeviceNumber(filesystem.NewDeviceNumberFromMajorMinor(objectType.Devdata.Specdata1, objectType.Devdata.Specdata2))
+		createAttributes.SetDeviceNumber(filesystem.NewDeviceNumberFromMajorMinor(devdata.Specdata1, devdata.Specdata2))
 		var leaf virtual.Leaf
 		leaf, changeInfo, vs = currentDirectory.VirtualMknod(ctx, name, &createAttributes, virtual.AttributesMaskFileHandle, &actualAttributes)
 		fileHandle.node = virtual.DirectoryChild{}.FromLeaf(leaf)
-	case *nfsv4.Createtype4_NF4CHR:
+	case nfsv4.NF4CHR:
+		devdata, _ := args.Objtype.AsNF4CHR()
 		createAttributes.SetFileType(filesystem.FileTypeCharacterDevice)
-		createAttributes.SetDeviceNumber(filesystem.NewDeviceNumberFromMajorMinor(objectType.Devdata.Specdata1, objectType.Devdata.Specdata2))
+		createAttributes.SetDeviceNumber(filesystem.NewDeviceNumberFromMajorMinor(devdata.Specdata1, devdata.Specdata2))
 		var leaf virtual.Leaf
 		leaf, changeInfo, vs = currentDirectory.VirtualMknod(ctx, name, &createAttributes, virtual.AttributesMaskFileHandle, &actualAttributes)
 		fileHandle.node = virtual.DirectoryChild{}.FromLeaf(leaf)
-	case *nfsv4.Createtype4_NF4DIR:
+	case nfsv4.NF4DIR:
 		var directory virtual.Directory
 		directory, changeInfo, vs = currentDirectory.VirtualMkdir(ctx, name, &createAttributes, virtual.AttributesMaskFileHandle, &actualAttributes)
 		fileHandle.node = virtual.DirectoryChild{}.FromDirectory(directory)
-	case *nfsv4.Createtype4_NF4FIFO:
+	case nfsv4.NF4FIFO:
 		createAttributes.SetFileType(filesystem.FileTypeFIFO)
 		var leaf virtual.Leaf
 		leaf, changeInfo, vs = currentDirectory.VirtualMknod(ctx, name, &createAttributes, virtual.AttributesMaskFileHandle, &actualAttributes)
 		fileHandle.node = virtual.DirectoryChild{}.FromLeaf(leaf)
-	case *nfsv4.Createtype4_NF4LNK:
+	case nfsv4.NF4LNK:
+		linkdata, _ := args.Objtype.AsNF4LNK()
 		createAttributes.SetFileType(filesystem.FileTypeSymlink)
-		if !utf8.Valid(objectType.Linkdata) {
-			return &nfsv4.Create4res_default{Status: nfsv4.NFS4ERR_BADCHAR}
+		if !utf8.Valid(linkdata) {
+			return nfsv4.NFS4ERR_BADCHAR
 		}
-		createAttributes.SetSymlinkTarget(path.UNIXFormat.NewParser(string(objectType.Linkdata)))
+		createAttributes.SetSymlinkTarget(path.UNIXFormat.NewParser(string(linkdata)))
 		var leaf virtual.Leaf
 		leaf, changeInfo, vs = currentDirectory.VirtualMknod(ctx, name, &createAttributes, virtual.AttributesMaskFileHandle, &actualAttributes)
 		fileHandle.node = virtual.DirectoryChild{}.FromLeaf(leaf)
-	case *nfsv4.Createtype4_NF4SOCK:
+	case nfsv4.NF4SOCK:
 		createAttributes.SetFileType(filesystem.FileTypeSocket)
 		var leaf virtual.Leaf
 		leaf, changeInfo, vs = currentDirectory.VirtualMknod(ctx, name, &createAttributes, virtual.AttributesMaskFileHandle, &actualAttributes)
 		fileHandle.node = virtual.DirectoryChild{}.FromLeaf(leaf)
 	default:
-		return &nfsv4.Create4res_default{Status: nfsv4.NFS4ERR_BADTYPE}
+		return nfsv4.NFS4ERR_BADTYPE
 	}
 	if vs != virtual.StatusOK {
-		return &nfsv4.Create4res_default{Status: toNFSv4Status(vs)}
+		return toNFSv4Status(vs)
 	}
 	fileHandle.handle = actualAttributes.GetFileHandle()
 
 	s.currentFileHandle = fileHandle
-	return &nfsv4.Create4res_NFS4_OK{
-		Resok4: nfsv4.Create4resok{
-			Cinfo: toNFSv4ChangeInfo(&changeInfo),
-		},
-	}
+	resok := res.NFS4_OK()
+	resok.SetCinfo(toNFSv4ChangeInfo(&changeInfo))
+	resok.Attrset()
+	return nfsv4.NFS4_OK
 }
 
-func (sequenceState) opDelegPurge(args *nfsv4.Delegpurge4args) nfsv4.Delegpurge4res {
+func (sequenceState) opDelegPurge() nfsv4.Nfsstat4 {
 	// This implementation does not support CLAIM_DELEGATE_PREV, so
 	// there is no need to implement DELEGPURGE.
-	return nfsv4.Delegpurge4res{Status: nfsv4.NFS4ERR_NOTSUPP}
+	return nfsv4.NFS4ERR_NOTSUPP
 }
 
-func (sequenceState) opDelegReturn(args *nfsv4.Delegreturn4args) nfsv4.Delegreturn4res {
+func (sequenceState) opDelegReturn() nfsv4.Nfsstat4 {
 	// This implementation never hands out any delegations to the
 	// client, meaning that any state ID provided to this operation
 	// is invalid.
-	return nfsv4.Delegreturn4res{Status: nfsv4.NFS4ERR_BAD_STATEID}
+	return nfsv4.NFS4ERR_BAD_STATEID
 }
 
-func (s *sequenceState) opFreeStateID(args *nfsv4.FreeStateid4args) nfsv4.FreeStateid4res {
+func (s *sequenceState) opFreeStateID(args *nfsv4.FreeStateid4args) nfsv4.Nfsstat4 {
 	stateID, st := newNFS41RegularStateID(&args.FsaStateid)
 	if st != nfsv4.NFS4_OK {
-		return nfsv4.FreeStateid4res{FsrStatus: st}
+		return st
 	}
 
 	var ll leavesToClose
@@ -1974,91 +1740,84 @@ func (s *sequenceState) opFreeStateID(args *nfsv4.FreeStateid4args) nfsv4.FreeSt
 
 	lofs, ok := cis.lockOwnerFilesByOther[stateID.other]
 	if !ok {
-		return nfsv4.FreeStateid4res{FsrStatus: nfsv4.NFS4ERR_BAD_STATEID}
+		return nfsv4.NFS4ERR_BAD_STATEID
 	}
 	if st := nfs41CompareStateSeqID(stateID.seqID, lofs.stateID.seqID); st != nfsv4.NFS4_OK {
-		return nfsv4.FreeStateid4res{FsrStatus: st}
+		return st
 	}
 	lofs.remove(cis, &ll)
-	return nfsv4.FreeStateid4res{FsrStatus: nfsv4.NFS4_OK}
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opGetAttr(ctx context.Context, args *nfsv4.Getattr4args) nfsv4.Getattr4res {
+func (s *sequenceState) opGetAttr(ctx context.Context, args *nfsv4.Getattr4args, res nfsv4.Getattr4resWriter) nfsv4.Nfsstat4 {
 	currentNode, _, st := s.currentFileHandle.getNode()
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Getattr4res_default{Status: st}
+		return st
 	}
+	attrRequest := newAttributeBitmap(args.AttrRequest)
 	var attributes virtual.Attributes
-	currentNode.VirtualGetAttributes(ctx, attrRequestToAttributesMask(args.AttrRequest), &attributes)
-	p := s.program
-	return &nfsv4.Getattr4res_NFS4_OK{
-		Resok4: nfsv4.Getattr4resok{
-			ObjAttributes: p.attributesToFattr4(&attributes, args.AttrRequest),
-		},
-	}
+	currentNode.VirtualGetAttributes(ctx, attrRequestToAttributesMask(&attrRequest), &attributes)
+	s.program.writeFattr4(&attributes, args.AttrRequest, res.NFS4_OK().ObjAttributes())
+	return nfsv4.NFS4_OK
 }
 
-func (sequenceState) opGetDeviceInfo(args *nfsv4.Getdeviceinfo4args) nfsv4.Getdeviceinfo4res {
-	return &nfsv4.Getdeviceinfo4res_default{GdirStatus: nfsv4.NFS4ERR_NOTSUPP}
+func (sequenceState) opGetDeviceInfo() nfsv4.Nfsstat4 {
+	return nfsv4.NFS4ERR_NOTSUPP
 }
 
-func (sequenceState) opGetDeviceList(args *nfsv4.Getdevicelist4args) nfsv4.Getdevicelist4res {
-	return &nfsv4.Getdevicelist4res_default{GdlrStatus: nfsv4.NFS4ERR_NOTSUPP}
+func (sequenceState) opGetDeviceList() nfsv4.Nfsstat4 {
+	return nfsv4.NFS4ERR_NOTSUPP
 }
 
-func (s *sequenceState) opGetFH() nfsv4.Getfh4res {
+func (s *sequenceState) opGetFH(res nfsv4.Getfh4resWriter) nfsv4.Nfsstat4 {
 	_, _, st := s.currentFileHandle.getNode()
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Getfh4res_default{Status: st}
+		return st
 	}
-	return &nfsv4.Getfh4res_NFS4_OK{
-		Resok4: nfsv4.Getfh4resok{
-			Object: s.currentFileHandle.handle,
-		},
-	}
+	res.NFS4_OK().Object(s.currentFileHandle.handle)
+	return nfsv4.NFS4_OK
 }
 
-func (sequenceState) opGetDirDelegation(args *nfsv4.GetDirDelegation4args) nfsv4.GetDirDelegation4res {
-	return &nfsv4.GetDirDelegation4res_default{GddrStatus: nfsv4.NFS4ERR_NOTSUPP}
+func (sequenceState) opGetDirDelegation() nfsv4.Nfsstat4 {
+	return nfsv4.NFS4ERR_NOTSUPP
 }
 
-func (sequenceState) opLayoutCommit(args *nfsv4.Layoutcommit4args) nfsv4.Layoutcommit4res {
-	return &nfsv4.Layoutcommit4res_default{LocrStatus: nfsv4.NFS4ERR_NOTSUPP}
+func (sequenceState) opLayoutCommit() nfsv4.Nfsstat4 {
+	return nfsv4.NFS4ERR_NOTSUPP
 }
 
-func (sequenceState) opLayoutGet(args *nfsv4.Layoutget4args) nfsv4.Layoutget4res {
-	return &nfsv4.Layoutget4res_default{LogrStatus: nfsv4.NFS4ERR_NOTSUPP}
+func (sequenceState) opLayoutGet() nfsv4.Nfsstat4 {
+	return nfsv4.NFS4ERR_NOTSUPP
 }
 
-func (sequenceState) opLayoutReturn(args *nfsv4.Layoutreturn4args) nfsv4.Layoutreturn4res {
-	return &nfsv4.Layoutreturn4res_default{LorrStatus: nfsv4.NFS4ERR_NOTSUPP}
+func (sequenceState) opLayoutReturn() nfsv4.Nfsstat4 {
+	return nfsv4.NFS4ERR_NOTSUPP
 }
 
-func (s *sequenceState) opLink(ctx context.Context, args *nfsv4.Link4args) nfsv4.Link4res {
+func (s *sequenceState) opLink(ctx context.Context, args *nfsv4.Link4args, res nfsv4.Link4resWriter) nfsv4.Nfsstat4 {
 	sourceLeaf, st := s.savedFileHandle.getLeaf()
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Link4res_default{Status: st}
+		return st
 	}
 	targetDirectory, st := s.currentFileHandle.getDirectory()
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Link4res_default{Status: st}
+		return st
 	}
 	name, st := nfsv4NewComponent(args.Newname)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Link4res_default{Status: st}
+		return st
 	}
 	changeInfo, vs := targetDirectory.VirtualLink(ctx, name, sourceLeaf, 0, &virtual.Attributes{})
 	if vs != virtual.StatusOK {
-		return &nfsv4.Link4res_default{Status: toNFSv4Status(vs)}
+		return toNFSv4Status(vs)
 	}
-	return &nfsv4.Link4res_NFS4_OK{
-		Resok4: nfsv4.Link4resok{
-			Cinfo: toNFSv4ChangeInfo(&changeInfo),
-		},
-	}
+	res.NFS4_OK(nfsv4.Link4resok{
+		Cinfo: toNFSv4ChangeInfo(&changeInfo),
+	})
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opLock(args *nfsv4.Lock4args) nfsv4.Lock4res {
+func (s *sequenceState) opLock(args *nfsv4.Lock4args, res nfsv4.Lock4resWriter) nfsv4.Nfsstat4 {
 	cis := s.session.clientIncarnation
 	cis.lock.Lock()
 	defer cis.lock.Unlock()
@@ -2066,16 +1825,15 @@ func (s *sequenceState) opLock(args *nfsv4.Lock4args) nfsv4.Lock4res {
 	var lofs *nfs41LockOwnerFileState
 	var los *nfs41LockOwnerState
 	var oofs *nfs41OpenOwnerFileState
-	switch locker := args.Locker.(type) {
-	case *nfsv4.Locker4_TRUE:
+	if openOwner, ok := args.Locker.AsTRUE(); ok {
 		// Create a new lock-owner file if needed.
 		var st nfsv4.Nfsstat4
-		oofs, st = s.getOpenOwnerFileByStateID(&locker.OpenOwner.OpenStateid, false)
+		oofs, st = s.getOpenOwnerFileByStateID(&openOwner.OpenStateid, false)
 		if st != nfsv4.NFS4_OK {
-			return &nfsv4.Lock4res_default{Status: st}
+			return st
 		}
 
-		lockOwner := locker.OpenOwner.LockOwner.Owner
+		lockOwner := openOwner.LockOwner.Owner
 		var ok bool
 		los, ok = cis.lockOwnersByOwner[string(lockOwner)]
 		if !ok {
@@ -2083,30 +1841,33 @@ func (s *sequenceState) opLock(args *nfsv4.Lock4args) nfsv4.Lock4res {
 				clientIncarnation: cis,
 				owner: nfsv4.LockOwner4{
 					Clientid: cis.clientID,
-					Owner:    lockOwner,
+					Owner:    bytes.Clone(lockOwner),
 				},
 				fileCount: 1,
 			}
 			defer los.decreaseFileCount()
 		}
 		lofs = oofs.lockOwnerFiles[los]
-	case *nfsv4.Locker4_FALSE:
+	} else {
 		// Add additional lock to existing lock-owner file.
+		lockOwner, _ := args.Locker.AsFALSE()
 		var st nfsv4.Nfsstat4
-		lofs, st = s.getLockOwnerFileByStateID(&locker.LockOwner.LockStateid)
+		lofs, st = s.getLockOwnerFileByStateID(&lockOwner.LockStateid)
 		if st != nfsv4.NFS4_OK {
-			return &nfsv4.Lock4res_default{Status: st}
+			return st
 		}
 		los = lofs.lockOwner
 		oofs = lofs.openOwnerFile
-	default:
-		// Incorrectly encoded boolean value.
-		return &nfsv4.Lock4res_default{Status: nfsv4.NFS4ERR_BADXDR}
 	}
 
-	lockCountDelta, res := oofs.openedFile.Lock(&los.owner, args.Offset, args.Length, args.Locktype)
-	if res != nil {
-		return res
+	lockCountDelta, lockDenied, st := oofs.openedFile.Lock(&los.owner, args.Offset, args.Length, args.Locktype)
+	switch st {
+	case nfsv4.NFS4_OK:
+	case nfsv4.NFS4ERR_DENIED:
+		res.NFS4ERR_DENIED().WriteValue(lockDenied)
+		return st
+	default:
+		return st
 	}
 
 	if lofs == nil {
@@ -2128,17 +1889,16 @@ func (s *sequenceState) opLock(args *nfsv4.Lock4args) nfsv4.Lock4res {
 	lofs.stateID.incrementSeqID()
 
 	s.currentFileHandle.stateID = lofs.stateID
-	return &nfsv4.Lock4res_NFS4_OK{
-		Resok4: nfsv4.Lock4resok{
-			LockStateid: lofs.stateID.externalize(),
-		},
-	}
+	res.NFS4_OK(nfsv4.Lock4resok{
+		LockStateid: lofs.stateID.externalize(),
+	})
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opLockT(args *nfsv4.Lockt4args) nfsv4.Lockt4res {
+func (s *sequenceState) opLockT(args *nfsv4.Lockt4args, res nfsv4.Lockt4resWriter) nfsv4.Nfsstat4 {
 	_, st := s.currentFileHandle.getLeaf()
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Lockt4res_default{Status: st}
+		return st
 	}
 
 	cis := s.session.clientIncarnation
@@ -2153,27 +1913,34 @@ func (s *sequenceState) opLockT(args *nfsv4.Lockt4args) nfsv4.Lockt4res {
 	if los, ok := cis.lockOwnersByOwner[string(args.Owner.Owner)]; ok {
 		owner = &los.owner
 	}
-	return s.program.openedFilesPool.TestLock(
+	lockDenied, st := s.program.openedFilesPool.TestLock(
 		s.currentFileHandle.handle,
 		owner,
 		args.Offset,
 		args.Length,
 		args.Locktype,
 	)
+	switch st {
+	case nfsv4.NFS4_OK:
+		res.NFS4_OK()
+	case nfsv4.NFS4ERR_DENIED:
+		res.NFS4ERR_DENIED().WriteValue(lockDenied)
+	}
+	return st
 }
 
-func (s *sequenceState) opLockU(args *nfsv4.Locku4args) nfsv4.Locku4res {
+func (s *sequenceState) opLockU(args *nfsv4.Locku4args, res nfsv4.Locku4resWriter) nfsv4.Nfsstat4 {
 	cis := s.session.clientIncarnation
 	cis.lock.Lock()
 	defer cis.lock.Unlock()
 
 	lofs, st := s.getLockOwnerFileByStateID(&args.LockStateid)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Locku4res_default{Status: st}
+		return st
 	}
 	lockCountDelta, st := lofs.openOwnerFile.openedFile.Unlock(&lofs.lockOwner.owner, args.Offset, args.Length)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Locku4res_default{Status: st}
+		return st
 	}
 	lofs.lockCount += lockCountDelta
 	if lofs.lockCount < 0 {
@@ -2182,44 +1949,43 @@ func (s *sequenceState) opLockU(args *nfsv4.Locku4args) nfsv4.Locku4res {
 	lofs.stateID.incrementSeqID()
 
 	s.currentFileHandle.stateID = lofs.stateID
-	return &nfsv4.Locku4res_NFS4_OK{
-		LockStateid: lofs.stateID.externalize(),
-	}
+	res.NFS4_OK(lofs.stateID.externalize())
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opLookup(ctx context.Context, args *nfsv4.Lookup4args) nfsv4.Lookup4res {
+func (s *sequenceState) opLookup(ctx context.Context, args *nfsv4.Lookup4args) nfsv4.Nfsstat4 {
 	currentDirectory, st := s.currentFileHandle.getDirectoryOrSymlink(ctx)
 	if st != nfsv4.NFS4_OK {
-		return nfsv4.Lookup4res{Status: st}
+		return st
 	}
 	name, st := nfsv4NewComponent(args.Objname)
 	if st != nfsv4.NFS4_OK {
-		return nfsv4.Lookup4res{Status: st}
+		return st
 	}
 	var attributes virtual.Attributes
 	child, vs := currentDirectory.VirtualLookup(ctx, name, virtual.AttributesMaskFileHandle, &attributes)
 	if vs != virtual.StatusOK {
-		return nfsv4.Lookup4res{Status: toNFSv4Status(vs)}
+		return toNFSv4Status(vs)
 	}
 	s.currentFileHandle = nfs41FileHandle{
 		handle: attributes.GetFileHandle(),
 		node:   child,
 	}
-	return nfsv4.Lookup4res{Status: nfsv4.NFS4_OK}
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opLookupP(ctx context.Context) nfsv4.Lookupp4res {
+func (s *sequenceState) opLookupP(ctx context.Context) nfsv4.Nfsstat4 {
 	currentDirectory, st := s.currentFileHandle.getDirectoryOrSymlink(ctx)
 	if st != nfsv4.NFS4_OK {
-		return nfsv4.Lookupp4res{Status: st}
+		return st
 	}
 	parentDirectory, _, vs := currentDirectory.VirtualLookupParent()
 	if vs != virtual.StatusOK {
-		return nfsv4.Lookupp4res{Status: toNFSv4Status(vs)}
+		return toNFSv4Status(vs)
 	}
 	if parentDirectory == nil {
 		// Already at the root directory.
-		return nfsv4.Lookupp4res{Status: nfsv4.NFS4ERR_NOENT}
+		return nfsv4.NFS4ERR_NOENT
 	}
 	var attributes virtual.Attributes
 	parentDirectory.VirtualGetAttributes(ctx, virtual.AttributesMaskFileHandle, &attributes)
@@ -2227,21 +1993,21 @@ func (s *sequenceState) opLookupP(ctx context.Context) nfsv4.Lookupp4res {
 		handle: attributes.GetFileHandle(),
 		node:   virtual.DirectoryChild{}.FromDirectory(parentDirectory),
 	}
-	return nfsv4.Lookupp4res{Status: nfsv4.NFS4_OK}
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opNVerify(ctx context.Context, args *nfsv4.Nverify4args) nfsv4.Nverify4res {
+func (s *sequenceState) opNVerify(ctx context.Context, args *nfsv4.Nverify4args) nfsv4.Nfsstat4 {
 	if st := s.verifyAttributes(ctx, &args.ObjAttributes); st != nfsv4.NFS4ERR_NOT_SAME {
-		return nfsv4.Nverify4res{Status: st}
+		return st
 	}
-	return nfsv4.Nverify4res{Status: nfsv4.NFS4_OK}
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opOpen(ctx context.Context, args *nfsv4.Open4args) nfsv4.Open4res {
+func (s *sequenceState) opOpen(ctx context.Context, args *nfsv4.Open4args, res nfsv4.Open4resWriter) nfsv4.Nfsstat4 {
 	// Convert share_* fields.
 	shareAccess, st := nfs41ShareAccessToShareMask(args.ShareAccess)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Open4res_default{Status: st}
+		return st
 	}
 
 	// As with most UNIX-like systems, we don't support share_deny.
@@ -2253,9 +2019,9 @@ func (s *sequenceState) opOpen(ctx context.Context, args *nfsv4.Open4args) nfsv4
 	switch args.ShareDeny {
 	case nfsv4.OPEN4_SHARE_DENY_NONE:
 	case nfsv4.OPEN4_SHARE_DENY_READ, nfsv4.OPEN4_SHARE_DENY_WRITE, nfsv4.OPEN4_SHARE_DENY_BOTH:
-		return &nfsv4.Open4res_default{Status: nfsv4.NFS4ERR_SHARE_DENIED}
+		return nfsv4.NFS4ERR_SHARE_DENIED
 	default:
-		return &nfsv4.Open4res_default{Status: nfsv4.NFS4ERR_INVAL}
+		return nfsv4.NFS4ERR_INVAL
 	}
 
 	// Convert openhow. Don't bother implementing EXCLUSIVE4 and
@@ -2265,25 +2031,27 @@ func (s *sequenceState) opOpen(ctx context.Context, args *nfsv4.Open4args) nfsv4
 	// More details: RFC 8881, table 18.
 	var createAttributes *virtual.Attributes
 	var existingOptions *virtual.OpenExistingOptions
-	if openHow, ok := args.Openhow.(*nfsv4.Openflag4_OPEN4_CREATE); ok {
+	if how, ok := args.Openhow.AsOPEN4_CREATE(); ok {
 		createAttributes = &virtual.Attributes{}
-		switch how := openHow.How.(type) {
-		case *nfsv4.Createhow4_UNCHECKED4:
+		switch how.GetMode() {
+		case nfsv4.UNCHECKED4:
 			// Create a file, allowing the file to already exist.
-			if st := fattr4ToAttributes(&how.Createattrs, createAttributes); st != nfsv4.NFS4_OK {
-				return &nfsv4.Open4res_default{Status: st}
+			createattrs, _ := how.AsUNCHECKED4()
+			if st := fattr4ToAttributes(&createattrs, createAttributes); st != nfsv4.NFS4_OK {
+				return st
 			}
 			existingOptions = &virtual.OpenExistingOptions{}
 			if sizeBytes, ok := createAttributes.GetSizeBytes(); ok && sizeBytes == 0 {
 				existingOptions.Truncate = true
 			}
-		case *nfsv4.Createhow4_GUARDED4:
+		case nfsv4.GUARDED4:
 			// Create a file, disallowing the file to already exist.
-			if st := fattr4ToAttributes(&how.Createattrs, createAttributes); st != nfsv4.NFS4_OK {
-				return &nfsv4.Open4res_default{Status: st}
+			createattrs, _ := how.AsGUARDED4()
+			if st := fattr4ToAttributes(&createattrs, createAttributes); st != nfsv4.NFS4_OK {
+				return st
 			}
 		default:
-			return &nfsv4.Open4res_default{Status: nfsv4.NFS4ERR_INVAL}
+			return nfsv4.NFS4ERR_INVAL
 		}
 	} else {
 		// Don't create a new file. Only open an existing file.
@@ -2296,16 +2064,17 @@ func (s *sequenceState) opOpen(ctx context.Context, args *nfsv4.Open4args) nfsv4
 	var respected virtual.AttributesMask
 	var changeInfo virtual.ChangeInfo
 	var handle []byte
-	switch claim := args.Claim.(type) {
-	case *nfsv4.OpenClaim4_CLAIM_NULL:
+	switch args.Claim.GetClaim() {
+	case nfsv4.CLAIM_NULL:
 		// Open the file, providing a directory and filename.
 		currentDirectory, st := s.currentFileHandle.getDirectory()
 		if st != nfsv4.NFS4_OK {
-			return &nfsv4.Open4res_default{Status: st}
+			return st
 		}
-		name, st := nfsv4NewComponent(claim.File)
+		file, _ := args.Claim.AsCLAIM_NULL()
+		name, st := nfsv4NewComponent(file)
 		if st != nfsv4.NFS4_OK {
-			return &nfsv4.Open4res_default{Status: st}
+			return st
 		}
 
 		var attributes virtual.Attributes
@@ -2320,17 +2089,17 @@ func (s *sequenceState) opOpen(ctx context.Context, args *nfsv4.Open4args) nfsv4
 			&attributes,
 		)
 		if vs != virtual.StatusOK {
-			return &nfsv4.Open4res_default{Status: toNFSv4Status(vs)}
+			return toNFSv4Status(vs)
 		}
 		handle = attributes.GetFileHandle()
-	case *nfsv4.OpenClaim4_CLAIM_FH, *nfsv4.OpenClaim4_CLAIM_PREVIOUS:
+	case nfsv4.CLAIM_FH, nfsv4.CLAIM_PREVIOUS:
 		// Open the file, providing a filehandle.
 		leaf, st = s.currentFileHandle.getLeaf()
 		if st != nfsv4.NFS4_OK {
-			return &nfsv4.Open4res_default{Status: st}
+			return st
 		}
 		if existingOptions == nil {
-			return &nfsv4.Open4res_default{Status: nfsv4.NFS4ERR_EXIST}
+			return nfsv4.NFS4ERR_EXIST
 		}
 
 		if vs := leaf.VirtualOpenSelf(
@@ -2340,15 +2109,15 @@ func (s *sequenceState) opOpen(ctx context.Context, args *nfsv4.Open4args) nfsv4
 			0,
 			&virtual.Attributes{},
 		); vs != virtual.StatusOK {
-			return &nfsv4.Open4res_default{Status: toNFSv4Status(vs)}
+			return toNFSv4Status(vs)
 		}
 		handle = s.currentFileHandle.handle
-	case *nfsv4.OpenClaim4_CLAIM_DELEGATE_CUR, *nfsv4.OpenClaim4_CLAIM_DELEG_CUR_FH:
-		return &nfsv4.Open4res_default{Status: nfsv4.NFS4ERR_RECLAIM_BAD}
-	case *nfsv4.OpenClaim4_CLAIM_DELEGATE_PREV, *nfsv4.OpenClaim4_CLAIM_DELEG_PREV_FH:
-		return &nfsv4.Open4res_default{Status: nfsv4.NFS4ERR_NOTSUPP}
+	case nfsv4.CLAIM_DELEGATE_CUR, nfsv4.CLAIM_DELEG_CUR_FH:
+		return nfsv4.NFS4ERR_RECLAIM_BAD
+	case nfsv4.CLAIM_DELEGATE_PREV, nfsv4.CLAIM_DELEG_PREV_FH:
+		return nfsv4.NFS4ERR_NOTSUPP
 	default:
-		return &nfsv4.Open4res_default{Status: nfsv4.NFS4ERR_INVAL}
+		return nfsv4.NFS4ERR_INVAL
 	}
 
 	var ll leavesToClose
@@ -2361,8 +2130,8 @@ func (s *sequenceState) opOpen(ctx context.Context, args *nfsv4.Open4args) nfsv4
 	openOwnerKey := string(args.Owner.Owner)
 	handleKey := string(handle)
 	var oofs *nfs41OpenOwnerFileState
-	switch claim := args.Claim.(type) {
-	case *nfsv4.OpenClaim4_CLAIM_NULL, *nfsv4.OpenClaim4_CLAIM_FH:
+	switch args.Claim.GetClaim() {
+	case nfsv4.CLAIM_NULL, nfsv4.CLAIM_FH:
 		// If needed, create a new open-owner and/or open-owner
 		// file state if this file isn't opened yet.
 		oos, ok := cis.openOwnersByOwner[openOwnerKey]
@@ -2377,26 +2146,26 @@ func (s *sequenceState) opOpen(ctx context.Context, args *nfsv4.Open4args) nfsv4
 		if !ok {
 			oofs = &nfs41OpenOwnerFileState{
 				openOwner:      oos,
-				openedFile:     s.program.openedFilesPool.Open(handle, leaf),
+				openedFile:     s.program.openedFilesPool.Open(bytes.Clone(handle), leaf),
 				stateID:        cis.newRegularStateID(),
 				lockOwnerFiles: map[*nfs41LockOwnerState]*nfs41LockOwnerFileState{},
 			}
 			oos.filesByHandle[handleKey] = oofs
 			cis.openOwnerFilesByOther[oofs.stateID.other] = oofs
 		}
-	case *nfsv4.OpenClaim4_CLAIM_PREVIOUS:
+	case nfsv4.CLAIM_PREVIOUS:
 		// Only permit reusing an existing open-owner file,
 		// using the same delegation type.
 		oos, ok := cis.openOwnersByOwner[openOwnerKey]
 		if ok {
 			oofs, ok = oos.filesByHandle[handleKey]
 		}
-		if !ok || claim.DelegateType != nfsv4.OPEN_DELEGATE_NONE {
+		if delegateType, _ := args.Claim.AsCLAIM_PREVIOUS(); !ok || delegateType != nfsv4.OPEN_DELEGATE_NONE {
 			ll.leaves = append(ll.leaves, leafToClose{
 				leaf:        leaf,
 				shareAccess: shareAccess,
 			})
-			return &nfsv4.Open4res_default{Status: nfsv4.NFS4ERR_RECLAIM_BAD}
+			return nfsv4.NFS4ERR_RECLAIM_BAD
 		}
 	default:
 		panic("Reclaim type should have been handled above")
@@ -2408,38 +2177,36 @@ func (s *sequenceState) opOpen(ctx context.Context, args *nfsv4.Open4args) nfsv4
 		node:    virtual.DirectoryChild{}.FromLeaf(leaf),
 		stateID: oofs.stateID,
 	}
-	return &nfsv4.Open4res_NFS4_OK{
-		Resok4: nfsv4.Open4resok{
-			Stateid:    oofs.stateID.externalize(),
-			Cinfo:      toNFSv4ChangeInfo(&changeInfo),
-			Rflags:     nfsv4.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4.OPEN4_RESULT_PRESERVE_UNLINKED,
-			Attrset:    attributesMaskToBitmap4(respected),
-			Delegation: &nfsv4.OpenDelegation4_OPEN_DELEGATE_NONE{},
-		},
-	}
+	resok := res.NFS4_OK()
+	resok.SetStateid(oofs.stateID.externalize())
+	resok.SetCinfo(toNFSv4ChangeInfo(&changeInfo))
+	resok.SetRflags(nfsv4.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4.OPEN4_RESULT_PRESERVE_UNLINKED)
+	resok.Attrset().Add(attributesMaskToBitmap4(respected)...)
+	resok.AfterAttrset().Delegation().OPEN_DELEGATE_NONE()
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opOpenAttr(ctx context.Context, args *nfsv4.Openattr4args) nfsv4.Openattr4res {
+func (s *sequenceState) opOpenAttr(ctx context.Context, args *nfsv4.Openattr4args) nfsv4.Nfsstat4 {
 	currentNode, _, st := s.currentFileHandle.getNode()
 	if st != nfsv4.NFS4_OK {
-		return nfsv4.Openattr4res{Status: st}
+		return st
 	}
 	var attributes virtual.Attributes
 	child, vs := currentNode.VirtualOpenNamedAttributes(ctx, args.Createdir, virtual.AttributesMaskFileHandle, &attributes)
 	if vs != virtual.StatusOK {
-		return nfsv4.Openattr4res{Status: toNFSv4Status(vs)}
+		return toNFSv4Status(vs)
 	}
 	s.currentFileHandle = nfs41FileHandle{
 		handle: attributes.GetFileHandle(),
 		node:   virtual.DirectoryChild{}.FromDirectory(child),
 	}
-	return nfsv4.Openattr4res{Status: nfsv4.NFS4_OK}
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opOpenDowngrade(args *nfsv4.OpenDowngrade4args) nfsv4.OpenDowngrade4res {
+func (s *sequenceState) opOpenDowngrade(args *nfsv4.OpenDowngrade4args, res nfsv4.OpenDowngrade4resWriter) nfsv4.Nfsstat4 {
 	shareAccess, st := nfs40ShareAccessToShareMask(args.ShareAccess)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.OpenDowngrade4res_default{Status: st}
+		return st
 	}
 
 	var ll leavesToClose
@@ -2450,79 +2217,76 @@ func (s *sequenceState) opOpenDowngrade(args *nfsv4.OpenDowngrade4args) nfsv4.Op
 
 	oofs, st := s.getOpenOwnerFileByStateID(&args.OpenStateid, true)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.OpenDowngrade4res_default{Status: st}
+		return st
 	}
 	if shareAccess&^oofs.shareAccess != 0 || args.ShareDeny != nfsv4.OPEN4_SHARE_DENY_NONE {
 		// Attempted to upgrade. The client should have called OPEN.
 		//
 		// More details: RFC 8881, section 18.18.3, paragraph 4.
-		return &nfsv4.OpenDowngrade4res_default{Status: nfsv4.NFS4ERR_INVAL}
+		return nfsv4.NFS4ERR_INVAL
 	}
 	oofs.downgradeShareAccess(&oofs.shareAccess, shareAccess, &ll)
 	oofs.stateID.incrementSeqID()
 
 	s.currentFileHandle.stateID = oofs.stateID
-	return &nfsv4.OpenDowngrade4res_NFS4_OK{
-		Resok4: nfsv4.OpenDowngrade4resok{
-			OpenStateid: oofs.stateID.externalize(),
-		},
-	}
+	res.NFS4_OK(nfsv4.OpenDowngrade4resok{
+		OpenStateid: oofs.stateID.externalize(),
+	})
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opPutFH(args *nfsv4.Putfh4args) nfsv4.Putfh4res {
+func (s *sequenceState) opPutFH(args *nfsv4.Putfh4args) nfsv4.Nfsstat4 {
 	child, st := s.program.openedFilesPool.Resolve(args.Object)
 	if st != nfsv4.NFS4_OK {
-		return nfsv4.Putfh4res{Status: st}
+		return st
 	}
 	s.currentFileHandle = nfs41FileHandle{
 		handle: args.Object,
 		node:   child,
 	}
-	return nfsv4.Putfh4res{Status: nfsv4.NFS4_OK}
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opPutPubFH() nfsv4.Putpubfh4res {
+func (s *sequenceState) opPutPubFH() nfsv4.Nfsstat4 {
 	p := s.program
 	s.currentFileHandle = p.rootFileHandle
-	return nfsv4.Putpubfh4res{Status: nfsv4.NFS4_OK}
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opPutRootFH() nfsv4.Putrootfh4res {
+func (s *sequenceState) opPutRootFH() nfsv4.Nfsstat4 {
 	p := s.program
 	s.currentFileHandle = p.rootFileHandle
-	return nfsv4.Putrootfh4res{Status: nfsv4.NFS4_OK}
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opRead(ctx context.Context, args *nfsv4.Read4args) nfsv4.Read4res {
-	currentLeaf, cleanup, st := s.getOpenedLeaf(ctx, &args.Stateid, virtual.ShareMaskRead)
+func (s *sequenceState) opRead(ctx context.Context, args *nfsv4.Read4args, res nfsv4.Read4resWriter) nfsv4.Nfsstat4 {
+	currentLeaf, st := s.getOpenedLeaf(ctx, &args.Stateid, virtual.ShareMaskRead)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Read4res_default{Status: st}
+		return st
 	}
-	defer cleanup()
+	defer currentLeaf.close()
 
-	buf := make([]byte, args.Count)
-	n, eof, vs := currentLeaf.VirtualRead(ctx, buf, args.Offset)
+	// Let the file system store data in the response directly.
+	resok := res.NFS4_OK()
+	n, eof, vs := currentLeaf.VirtualRead(ctx, resok.DataBuffer(int(args.Count)), args.Offset)
 	if vs != virtual.StatusOK {
-		return &nfsv4.Read4res_default{Status: toNFSv4Status(vs)}
+		return toNFSv4Status(vs)
 	}
-	return &nfsv4.Read4res_NFS4_OK{
-		Resok4: nfsv4.Read4resok{
-			Eof:  eof,
-			Data: buf[:n],
-		},
-	}
+	resok.SetEof(eof)
+	resok.CommitData(n)
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opReadDir(ctx context.Context, args *nfsv4.Readdir4args) nfsv4.Readdir4res {
+func (s *sequenceState) opReadDir(ctx context.Context, args *nfsv4.Readdir4args, res nfsv4.Readdir4resWriter) nfsv4.Nfsstat4 {
 	currentDirectory, st := s.currentFileHandle.getDirectory()
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Readdir4res_default{Status: st}
+		return st
 	}
 
 	// Validate the cookie verifier.
 	p := s.program
 	if args.Cookie != 0 && args.Cookieverf != p.rebootVerifier && (args.Cookieverf != nfsv4.Verifier4{}) {
-		return &nfsv4.Readdir4res_default{Status: nfsv4.NFS4ERR_NOT_SAME}
+		return nfsv4.NFS4ERR_NOT_SAME
 	}
 
 	// Restore read offset.
@@ -2531,139 +2295,130 @@ func (s *sequenceState) opReadDir(ctx context.Context, args *nfsv4.Readdir4args)
 		firstCookie = args.Cookie - lastReservedCookie
 	}
 
-	// Empty response.
-	res := nfsv4.Readdir4res_NFS4_OK{
-		Resok4: nfsv4.Readdir4resok{
-			Cookieverf: p.rebootVerifier,
-			Reply: nfsv4.Dirlist4{
-				Eof: true,
-			},
-		},
-	}
-
-	// Attach entries.
+	// Write entries.
+	resok := res.NFS4_OK()
+	resok.SetCookieverf(p.rebootVerifier)
+	reply := resok.Reply()
 	reporter := readdirReporter{
-		program:     p,
-		attrRequest: args.AttrRequest,
-		maxCount:    args.Maxcount,
-		dirCount:    args.Dircount,
+		attributesEncoder: &p.attributesEncoder,
+		attrRequest:       args.AttrRequest,
+		maxCount:          args.Maxcount,
+		dirCount:          args.Dircount,
 
-		currentMaxCount: nfsv4.Count4(res.Resok4.GetEncodedSizeBytes()),
-		nextEntry:       &res.Resok4.Reply.Entries,
-		endOfFile:       &res.Resok4.Reply.Eof,
+		currentMaxCount: emptyReaddir4resokSizeBytes,
+		entries:         reply.Entries(),
+		endOfFile:       true,
 	}
+	attrRequest := newAttributeBitmap(args.AttrRequest)
 	if vs := currentDirectory.VirtualReadDir(
 		ctx,
 		firstCookie,
-		attrRequestToAttributesMask(args.AttrRequest),
+		attrRequestToAttributesMask(&attrRequest),
 		&reporter,
 	); vs != virtual.StatusOK {
-		return &nfsv4.Readdir4res_default{Status: toNFSv4Status(vs)}
+		return toNFSv4Status(vs)
 	}
-	if res.Resok4.Reply.Entries == nil && !res.Resok4.Reply.Eof {
+	if !reporter.hasEntries && !reporter.endOfFile {
 		// Not enough space to store a single entry.
-		return &nfsv4.Readdir4res_default{Status: nfsv4.NFS4ERR_TOOSMALL}
+		return nfsv4.NFS4ERR_TOOSMALL
 	}
-	return &res
+	reporter.entries.End()
+	reply.AfterEntries().SetEof(reporter.endOfFile)
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opReadLink(ctx context.Context) nfsv4.Readlink4res {
+func (s *sequenceState) opReadLink(ctx context.Context, res nfsv4.Readlink4resWriter) nfsv4.Nfsstat4 {
 	currentLeaf, st := s.currentFileHandle.getLeaf()
 	if st != nfsv4.NFS4_OK {
 		if st == nfsv4.NFS4ERR_ISDIR {
-			return &nfsv4.Readlink4res_default{Status: nfsv4.NFS4ERR_INVAL}
+			return nfsv4.NFS4ERR_INVAL
 		}
-		return &nfsv4.Readlink4res_default{Status: st}
+		return st
 	}
 	var attributes virtual.Attributes
 	currentLeaf.VirtualGetAttributes(ctx, virtual.AttributesMaskSymlinkTarget, &attributes)
 	targetParser, ok := attributes.GetSymlinkTarget()
 	if !ok {
-		return &nfsv4.Readlink4res_default{Status: nfsv4.NFS4ERR_INVAL}
+		return nfsv4.NFS4ERR_INVAL
 	}
 	link, ok := pathParserToLinktext4(targetParser, s.program.pathFormat)
 	if !ok {
-		return &nfsv4.Readlink4res_default{Status: nfsv4.NFS4ERR_IO}
+		return nfsv4.NFS4ERR_IO
 	}
-	return &nfsv4.Readlink4res_NFS4_OK{
-		Resok4: nfsv4.Readlink4resok{
-			Link: link,
-		},
-	}
+	res.NFS4_OK().Link(link)
+	return nfsv4.NFS4_OK
 }
 
-func (sequenceState) opReclaimComplete(args *nfsv4.ReclaimComplete4args) nfsv4.ReclaimComplete4res {
-	return nfsv4.ReclaimComplete4res{RcrStatus: nfsv4.NFS4_OK}
+func (sequenceState) opReclaimComplete() nfsv4.Nfsstat4 {
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opRename(ctx context.Context, args *nfsv4.Rename4args) nfsv4.Rename4res {
+func (s *sequenceState) opRename(ctx context.Context, args *nfsv4.Rename4args, res nfsv4.Rename4resWriter) nfsv4.Nfsstat4 {
 	oldDirectory, st := s.savedFileHandle.getDirectory()
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Rename4res_default{Status: st}
+		return st
 	}
 	oldName, st := nfsv4NewComponent(args.Oldname)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Rename4res_default{Status: st}
+		return st
 	}
 	newDirectory, st := s.currentFileHandle.getDirectory()
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Rename4res_default{Status: st}
+		return st
 	}
 	newName, st := nfsv4NewComponent(args.Newname)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Rename4res_default{Status: nfsv4.NFS4ERR_BADNAME}
+		return nfsv4.NFS4ERR_BADNAME
 	}
 
 	oldChangeInfo, newChangeInfo, vs := oldDirectory.VirtualRename(ctx, oldName, newDirectory, newName)
 	if vs != virtual.StatusOK {
-		return &nfsv4.Rename4res_default{Status: toNFSv4Status(vs)}
+		return toNFSv4Status(vs)
 	}
-	return &nfsv4.Rename4res_NFS4_OK{
-		Resok4: nfsv4.Rename4resok{
-			SourceCinfo: toNFSv4ChangeInfo(&oldChangeInfo),
-			TargetCinfo: toNFSv4ChangeInfo(&newChangeInfo),
-		},
-	}
+	res.NFS4_OK(nfsv4.Rename4resok{
+		SourceCinfo: toNFSv4ChangeInfo(&oldChangeInfo),
+		TargetCinfo: toNFSv4ChangeInfo(&newChangeInfo),
+	})
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opRemove(ctx context.Context, args *nfsv4.Remove4args) nfsv4.Remove4res {
+func (s *sequenceState) opRemove(ctx context.Context, args *nfsv4.Remove4args, res nfsv4.Remove4resWriter) nfsv4.Nfsstat4 {
 	currentDirectory, st := s.currentFileHandle.getDirectory()
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Remove4res_default{Status: st}
+		return st
 	}
 	name, st := nfsv4NewComponent(args.Target)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Remove4res_default{Status: st}
+		return st
 	}
 
 	changeInfo, vs := currentDirectory.VirtualRemove(ctx, name, true, true)
 	if vs != virtual.StatusOK {
-		return &nfsv4.Remove4res_default{Status: toNFSv4Status(vs)}
+		return toNFSv4Status(vs)
 	}
-	return &nfsv4.Remove4res_NFS4_OK{
-		Resok4: nfsv4.Remove4resok{
-			Cinfo: toNFSv4ChangeInfo(&changeInfo),
-		},
-	}
+	res.NFS4_OK(nfsv4.Remove4resok{
+		Cinfo: toNFSv4ChangeInfo(&changeInfo),
+	})
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opRestoreFH() nfsv4.Restorefh4res {
+func (s *sequenceState) opRestoreFH() nfsv4.Nfsstat4 {
 	if !s.savedFileHandle.node.IsSet() {
-		return nfsv4.Restorefh4res{Status: nfsv4.NFS4ERR_RESTOREFH}
+		return nfsv4.NFS4ERR_RESTOREFH
 	}
 	s.currentFileHandle = s.savedFileHandle
-	return nfsv4.Restorefh4res{Status: nfsv4.NFS4_OK}
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opSaveFH() nfsv4.Savefh4res {
+func (s *sequenceState) opSaveFH() nfsv4.Nfsstat4 {
 	_, _, st := s.currentFileHandle.getNode()
 	if st == nfsv4.NFS4_OK {
 		s.savedFileHandle = s.currentFileHandle
 	}
-	return nfsv4.Savefh4res{Status: st}
+	return st
 }
 
-func (s *sequenceState) opSecInfo(ctx context.Context, args *nfsv4.Secinfo4args) nfsv4.Secinfo4res {
+func (s *sequenceState) opSecInfo(ctx context.Context, args *nfsv4.Secinfo4args, res nfsv4.Secinfo4resWriter) nfsv4.Nfsstat4 {
 	// The standard states that the SECINFO operation is expected to
 	// be used by the NFS client when the error value of
 	// NFS4ERR_WRONGSEC is returned from another NFS operation. In
@@ -2671,14 +2426,14 @@ func (s *sequenceState) opSecInfo(ctx context.Context, args *nfsv4.Secinfo4args)
 	// returned.
 	currentDirectory, st := s.currentFileHandle.getDirectory()
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Secinfo4res_default{Status: st}
+		return st
 	}
 	name, st := nfsv4NewComponent(args.Name)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Secinfo4res_default{Status: st}
+		return st
 	}
 	if _, vs := currentDirectory.VirtualLookup(ctx, name, 0, &virtual.Attributes{}); vs != virtual.StatusOK {
-		return &nfsv4.Secinfo4res_default{Status: toNFSv4Status(vs)}
+		return toNFSv4Status(vs)
 	}
 
 	// PUTFH cannot return NFS4ERR_WRONGSEC when followed by
@@ -2691,103 +2446,105 @@ func (s *sequenceState) opSecInfo(ctx context.Context, args *nfsv4.Secinfo4args)
 	//
 	// More details: RFC 8881, section 2.6.3.1.1.8.
 	s.currentFileHandle = nfs41FileHandle{}
-	return &nfsv4.Secinfo4res_NFS4_OK{Resok4: s.program.securityFlavors}
+	s.writeSecurityFlavors(res)
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opSecInfoNoName(args *nfsv4.SecinfoNoName4args) nfsv4.SecinfoNoName4res {
+func (s *sequenceState) opSecInfoNoName(res nfsv4.Secinfo4resWriter) nfsv4.Nfsstat4 {
 	if _, _, st := s.currentFileHandle.getNode(); st != nfsv4.NFS4_OK {
-		return &nfsv4.Secinfo4res_default{Status: st}
+		return st
 	}
 
 	s.currentFileHandle = nfs41FileHandle{}
-	return &nfsv4.Secinfo4res_NFS4_OK{Resok4: s.program.securityFlavors}
+	s.writeSecurityFlavors(res)
+	return nfsv4.NFS4_OK
 }
 
-func (sequenceState) opSequence(args *nfsv4.Sequence4args) nfsv4.Sequence4res {
-	return &nfsv4.Sequence4res_default{SrStatus: nfsv4.NFS4ERR_SEQUENCE_POS}
+func (s *sequenceState) writeSecurityFlavors(res nfsv4.Secinfo4resWriter) {
+	resok := res.NFS4_OK()
+	for _, flavor := range s.program.securityFlavors {
+		resok.Add().Default(flavor)
+	}
 }
 
-func (s *sequenceState) opSetAttr(ctx context.Context, args *nfsv4.Setattr4args) nfsv4.Setattr4res {
+func (sequenceState) opSequence() nfsv4.Nfsstat4 {
+	return nfsv4.NFS4ERR_SEQUENCE_POS
+}
+
+func (s *sequenceState) opSetAttr(ctx context.Context, args *nfsv4.Setattr4args) nfsv4.Nfsstat4 {
 	var currentNode virtual.Node
 	if args.Stateid == anonymousStateID || args.Stateid == readBypassStateID {
 		var st nfsv4.Nfsstat4
 		currentNode, _, st = s.currentFileHandle.getNode()
 		if st != nfsv4.NFS4_OK {
-			return nfsv4.Setattr4res{Status: st}
+			return st
 		}
 	} else {
-		currentLeaf, cleanup, st := s.getOpenedLeafWithRegularStateID(&args.Stateid, virtual.ShareMaskWrite)
+		currentLeaf, st := s.getOpenedLeafWithRegularStateID(&args.Stateid, virtual.ShareMaskWrite)
 		if st != nfsv4.NFS4_OK {
-			return nfsv4.Setattr4res{Status: st}
+			return st
 		}
-		defer cleanup()
-		currentNode = currentLeaf
+		defer currentLeaf.close()
+		currentNode = currentLeaf.Leaf
 	}
 
 	var attributes virtual.Attributes
 	if st := fattr4ToAttributes(&args.ObjAttributes, &attributes); st != nfsv4.NFS4_OK {
-		return nfsv4.Setattr4res{Status: st}
+		return st
 	}
 	if vs := currentNode.VirtualSetAttributes(ctx, &attributes, 0, &virtual.Attributes{}); vs != virtual.StatusOK {
-		return nfsv4.Setattr4res{Status: toNFSv4Status(vs)}
+		return toNFSv4Status(vs)
 	}
-	return nfsv4.Setattr4res{
-		Status:   nfsv4.NFS4_OK,
-		Attrsset: args.ObjAttributes.Attrmask,
-	}
+	return nfsv4.NFS4_OK
 }
 
-func (sequenceState) opSetSSV(args *nfsv4.SetSsv4args) nfsv4.SetSsv4res {
+func (sequenceState) opSetSSV() nfsv4.Nfsstat4 {
 	// EXCHANGE_ID always negotiates SP4_NONE, so there should be no
 	// need for clients to call SET_SSV.
-	return &nfsv4.SetSsv4res_default{SsrStatus: nfsv4.NFS4ERR_INVAL}
+	return nfsv4.NFS4ERR_INVAL
 }
 
-func (s *sequenceState) opTestStateID(args *nfsv4.TestStateid4args) nfsv4.TestStateid4res {
+func (s *sequenceState) opTestStateID(args *nfsv4.TestStateid4args, res nfsv4.TestStateid4resWriter) nfsv4.Nfsstat4 {
 	cis := s.session.clientIncarnation
 	cis.lock.RLock()
 	defer cis.lock.RUnlock()
 
-	statusCodes := make([]nfsv4.Nfsstat4, 0, len(args.TsStateids))
-	for _, rawStateID := range args.TsStateids {
-		statusCodes = append(statusCodes, cis.testStateID(&rawStateID))
+	statusCodes := res.NFS4_OK().TsrStatusCodes()
+	stateIDs := args.TsStateids
+	for rawStateID, ok := stateIDs.Next(); ok; rawStateID, ok = stateIDs.Next() {
+		statusCodes.Add(cis.testStateID(&rawStateID))
 	}
-	return &nfsv4.TestStateid4res_NFS4_OK{
-		TsrResok4: nfsv4.TestStateid4resok{
-			TsrStatusCodes: statusCodes,
-		},
-	}
+	return nfsv4.NFS4_OK
 }
 
-func (s *sequenceState) opVerify(ctx context.Context, args *nfsv4.Verify4args) nfsv4.Verify4res {
+func (s *sequenceState) opVerify(ctx context.Context, args *nfsv4.Verify4args) nfsv4.Nfsstat4 {
 	if st := s.verifyAttributes(ctx, &args.ObjAttributes); st != nfsv4.NFS4ERR_SAME {
-		return nfsv4.Verify4res{Status: st}
+		return st
 	}
-	return nfsv4.Verify4res{Status: nfsv4.NFS4_OK}
+	return nfsv4.NFS4_OK
 }
 
-func (sequenceState) opWantDelegation(args *nfsv4.WantDelegation4args) nfsv4.WantDelegation4res {
-	return &nfsv4.WantDelegation4res_default{WdrStatus: nfsv4.NFS4ERR_NOTSUPP}
+func (sequenceState) opWantDelegation() nfsv4.Nfsstat4 {
+	return nfsv4.NFS4ERR_NOTSUPP
 }
 
-func (s *sequenceState) opWrite(ctx context.Context, args *nfsv4.Write4args) nfsv4.Write4res {
-	currentLeaf, cleanup, st := s.getOpenedLeaf(ctx, &args.Stateid, virtual.ShareMaskWrite)
+func (s *sequenceState) opWrite(ctx context.Context, args *nfsv4.Write4args, res nfsv4.Write4resWriter) nfsv4.Nfsstat4 {
+	currentLeaf, st := s.getOpenedLeaf(ctx, &args.Stateid, virtual.ShareMaskWrite)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Write4res_default{Status: st}
+		return st
 	}
-	defer cleanup()
+	defer currentLeaf.close()
 
 	n, vs := currentLeaf.VirtualWrite(ctx, args.Data, args.Offset)
 	if vs != virtual.StatusOK {
-		return &nfsv4.Write4res_default{Status: toNFSv4Status(vs)}
+		return toNFSv4Status(vs)
 	}
-	return &nfsv4.Write4res_NFS4_OK{
-		Resok4: nfsv4.Write4resok{
-			Count:     nfsv4.Count4(n),
-			Committed: nfsv4.FILE_SYNC4,
-			Writeverf: s.program.rebootVerifier,
-		},
-	}
+	res.NFS4_OK(nfsv4.Write4resok{
+		Count:     nfsv4.Count4(n),
+		Committed: nfsv4.FILE_SYNC4,
+		Writeverf: s.program.rebootVerifier,
+	})
+	return nfsv4.NFS4_OK
 }
 
 // nfs41ShareAccessToShareMask converts NFSv4 share_access values that
