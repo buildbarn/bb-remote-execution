@@ -111,14 +111,8 @@ func TestInMemoryFilePool(t *testing.T) {
 		holeSource := mock.NewMockHoleSource(ctrl)
 		holeSource.EXPECT().ReadAt(gomock.Len(5), int64(0)).
 			Return(0, status.Error(codes.Internal, "Disk on fire"))
+		holeSource.EXPECT().Close()
 		_, err := fp.NewFile(holeSource, 5)
-		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Disk on fire"), err)
-	})
-
-	t.Run("HoleSourceCloseFailure", func(t *testing.T) {
-		holeSource := mock.NewMockHoleSource(ctrl)
-		holeSource.EXPECT().Close().Return(status.Error(codes.Internal, "Disk on fire"))
-		_, err := fp.NewFile(holeSource, 0)
 		testutil.RequireEqualStatus(t, status.Error(codes.Internal, "Disk on fire"), err)
 	})
 }

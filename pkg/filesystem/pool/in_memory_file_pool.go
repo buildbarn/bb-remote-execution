@@ -11,15 +11,14 @@ type inMemoryFilePool struct{}
 func (inMemoryFilePool) NewFile(holeSource HoleSource, size uint64) (filesystem.FileReadWriter, error) {
 	// Files are stored contiguously, so copy the contents of the
 	// hole source up front. It is not needed afterwards.
+	defer holeSource.Close()
+
 	var data []byte
 	if size > 0 {
 		data = make([]byte, size)
 		if _, err := holeSource.ReadAt(data, 0); err != nil {
 			return nil, err
 		}
-	}
-	if err := holeSource.Close(); err != nil {
-		return nil, err
 	}
 	return &inMemoryFile{data: data}, nil
 }

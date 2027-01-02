@@ -30,7 +30,9 @@ func testRemainingQuota(t *testing.T, ctrl *gomock.Controller, underlyingPool *m
 		files[i], err = filePool.NewFile(pool.ZeroHoleSource, 0)
 		require.NoError(t, err)
 	}
-	_, err := filePool.NewFile(pool.ZeroHoleSource, 0)
+	holeSource := mock.NewMockHoleSource(ctrl)
+	holeSource.EXPECT().Close()
+	_, err := filePool.NewFile(holeSource, 0)
 	require.Equal(t, err, status.Error(codes.InvalidArgument, "File count quota reached"))
 	for i := 0; i < filesRemaining; i++ {
 		underlyingFiles[i].EXPECT().Close()
@@ -156,7 +158,9 @@ func TestQuotaEnforcingFilePoolExample(t *testing.T) {
 
 	// It shouldn't be possible to create a file whose size exceeds
 	// the remaining file size quota.
-	_, err = filePool.NewFile(pool.ZeroHoleSource, 1001)
+	holeSource := mock.NewMockHoleSource(ctrl)
+	holeSource.EXPECT().Close()
+	_, err = filePool.NewFile(holeSource, 1001)
 	require.Equal(t, err, status.Error(codes.InvalidArgument, "File size quota reached"))
 	testRemainingQuota(t, ctrl, underlyingPool, filePool, 10, 1000)
 }
