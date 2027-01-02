@@ -224,6 +224,14 @@ func (p *nfs41Program) NfsV4Nfsproc4Compound(ctx context.Context, arguments *nfs
 			status = res.Status
 		}
 	}
+	if arena := compoundArenaFromContext(ctx); arena != nil {
+		arena.compoundRes = nfsv4.Compound4res{
+			Status:   status,
+			Tag:      arguments.Tag,
+			Resarray: resArray,
+		}
+		return &arena.compoundRes, nil
+	}
 	return &nfsv4.Compound4res{
 		Status:   status,
 		Tag:      arguments.Tag,
@@ -392,7 +400,16 @@ func (p *nfs41Program) opDestroySession(args *nfsv4.DestroySession4args) nfsv4.D
 // system into the NFSv4 wire format. It also returns a bitmask
 // indicating which attributes were actually emitted.
 func (p *nfs41Program) writeAttributes(attributes *virtual.Attributes, attrRequest nfsv4.Bitmap4, w io.Writer) nfsv4.Bitmap4 {
-	attrMask := make(nfsv4.Bitmap4, len(attrRequest))
+	return p.writeAttributesWithArena(attributes, attrRequest, w, nil)
+}
+
+func (p *nfs41Program) writeAttributesWithArena(attributes *virtual.Attributes, attrRequest nfsv4.Bitmap4, w io.Writer, arena *compoundArena) nfsv4.Bitmap4 {
+	var attrMask nfsv4.Bitmap4
+	if arena != nil {
+		attrMask = arena.allocBitmap(len(attrRequest))
+	} else {
+		attrMask = make(nfsv4.Bitmap4, len(attrRequest))
+	}
 	if len(attrRequest) > 0 {
 		// Attributes 0 to 31.
 		f := attrRequest[0]
@@ -413,7 +430,9 @@ func (p *nfs41Program) writeAttributes(attributes *virtual.Attributes, attrReque
 					(1 << nfsv4.FATTR4_LEASE_TIME) |
 					(1 << nfsv4.FATTR4_RDATTR_ERROR) |
 					(1 << nfsv4.FATTR4_FILEHANDLE) |
-					(1 << nfsv4.FATTR4_FILEID),
+					(1 << nfsv4.FATTR4_FILEID) |
+					(1 << nfsv4.FATTR4_MAXREAD) |
+					(1 << nfsv4.FATTR4_MAXWRITE),
 				(1 << (nfsv4.FATTR4_MODE - 32)) |
 					(1 << (nfsv4.FATTR4_NUMLINKS - 32)) |
 					(1 << (nfsv4.FATTR4_OWNER - 32)) |
@@ -492,6 +511,22 @@ func (p *nfs41Program) writeAttributes(attributes *virtual.Attributes, attrReque
 			s |= b
 			nfsv4.WriteUint64T(w, attributes.GetInodeNumber())
 		}
+		if b := uint32(1 << nfsv4.FATTR4_MAXREAD); f&b != 0 {
+			s |= b
+			maxRead := uint64(p.maxForeChanAttrs.CaMaxresponsesize)
+			if maxRead > 4096 {
+				maxRead -= 4096
+			}
+			nfsv4.WriteUint64T(w, min(uint64(1<<20), maxRead))
+		}
+		if b := uint32(1 << nfsv4.FATTR4_MAXWRITE); f&b != 0 {
+			s |= b
+			maxWrite := uint64(p.maxForeChanAttrs.CaMaxrequestsize)
+			if maxWrite > 4096 {
+				maxWrite -= 4096
+			}
+			nfsv4.WriteUint64T(w, min(uint64(1<<20), maxWrite))
+		}
 		attrMask[0] = s
 	}
 	if len(attrRequest) > 1 {
@@ -513,19 +548,21 @@ func (p *nfs41Program) writeAttributes(attributes *virtual.Attributes, attrReque
 			// FATTR4_OWNER is a supported attribute, all
 			// files in the file system report it.
 			s |= b
-			v := ""
+			var numBuf [20]byte
+			var bVal []byte
 			if ownerUserID, ok := attributes.GetOwnerUserID(); ok {
-				v = strconv.FormatUint(uint64(ownerUserID), 10)
+				bVal = strconv.AppendUint(numBuf[:0], uint64(ownerUserID), 10)
 			}
-			nfsv4.WriteUtf8strMixed(w, v)
+			runtime.WriteVariableLengthOpaque(w, 0xffffffff, bVal)
 		}
 		if b := uint32(1 << (nfsv4.FATTR4_OWNER_GROUP - 32)); f&b != 0 {
 			s |= b
-			v := ""
+			var numBuf [20]byte
+			var bVal []byte
 			if ownerGroupID, ok := attributes.GetOwnerGroupID(); ok {
-				v = strconv.FormatUint(uint64(ownerGroupID), 10)
+				bVal = strconv.AppendUint(numBuf[:0], uint64(ownerGroupID), 10)
 			}
-			nfsv4.WriteUtf8strMixed(w, v)
+			runtime.WriteVariableLengthOpaque(w, 0xffffffff, bVal)
 		}
 		if b := uint32(1 << (nfsv4.FATTR4_RAWDEV - 32)); f&b != 0 {
 			s |= b
@@ -584,8 +621,22 @@ func (p *nfs41Program) writeAttributes(attributes *virtual.Attributes, attrReque
 // protocol, attributes are stored in the order of the FATTR4_*
 // constants.
 func (p *nfs41Program) attributesToFattr4(attributes *virtual.Attributes, attrRequest nfsv4.Bitmap4) nfsv4.Fattr4 {
-	w := bytes.NewBuffer(nil)
-	attrMask := p.writeAttributes(attributes, attrRequest, w)
+	return p.attributesToFattr4WithArena(attributes, attrRequest, nil)
+}
+
+func (p *nfs41Program) attributesToFattr4WithArena(attributes *virtual.Attributes, attrRequest nfsv4.Bitmap4, arena *compoundArena) nfsv4.Fattr4 {
+	if arena != nil && arena.attrBuf.Cap()-arena.attrBuf.Len() >= 512 {
+		start := arena.attrBuf.Len()
+		attrMask := p.writeAttributesWithArena(attributes, attrRequest, arena.attrBuf, arena)
+		end := arena.attrBuf.Len()
+		b := arena.attrBuf.Bytes()
+		return nfsv4.Fattr4{
+			Attrmask: attrMask,
+			AttrVals: b[start:end:end],
+		}
+	}
+	w := bytes.NewBuffer(make([]byte, 0, 128))
+	attrMask := p.writeAttributesWithArena(attributes, attrRequest, w, arena)
 	return nfsv4.Fattr4{
 		Attrmask: attrMask,
 		AttrVals: w.Bytes(),
@@ -665,7 +716,29 @@ func (p *nfs41Program) opExchangeID(args *nfsv4.ExchangeId4args) nfsv4.ExchangeI
 //
 // Because each operation type has its own error message, we must resort
 // to marshaling/unmarshaling the message to get the right type.
+var retryUncachedRepResops = func() map[nfsv4.NfsOpnum4]nfsv4.NfsResop4 {
+	m := make(map[nfsv4.NfsOpnum4]nfsv4.NfsResop4, 64)
+	for op := nfsv4.OP_ACCESS; op <= nfsv4.OP_RECLAIM_COMPLETE; op++ {
+		b := bytes.NewBuffer(make([]byte, 0, nfsv4.NfsOpnum4EncodedSizeBytes+nfsv4.Nfsstat4EncodedSizeBytes))
+		if _, err := op.WriteTo(b); err != nil {
+			continue
+		}
+		if _, err := nfsv4.NFS4ERR_RETRY_UNCACHED_REP.WriteTo(b); err != nil {
+			continue
+		}
+		if res, _, err := nfsv4.ReadNfsResop4(b); err == nil {
+			m[op] = res
+		}
+	}
+	return m
+}()
+
 func getNfsResop4WithError(original nfsv4.NfsResop4, status nfsv4.Nfsstat4) nfsv4.NfsResop4 {
+	if status == nfsv4.NFS4ERR_RETRY_UNCACHED_REP {
+		if cached, ok := retryUncachedRepResops[original.GetResop()]; ok {
+			return cached
+		}
+	}
 	// Manually construct a marshaled nfs_resop4.
 	b := bytes.NewBuffer(make([]byte, 0, nfsv4.NfsOpnum4EncodedSizeBytes+nfsv4.Nfsstat4EncodedSizeBytes))
 	if _, err := original.GetResop().WriteTo(b); err != nil {
@@ -742,9 +815,19 @@ func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args
 		session.clientIncarnation.hold()
 		p.leave()
 
+		var arena *compoundArena
+		if !args.SaCachethis && len(argArray) >= 1 {
+			arena = compoundArenaFromContext(ctx)
+		}
+		var resSlice []nfsv4.NfsResop4
+		if arena != nil && 1+len(argArray) <= len(arena.resArray) {
+			resSlice = arena.resArray[:0]
+		} else {
+			resSlice = make([]nfsv4.NfsResop4, 0, 1+len(argArray))
+		}
 		result := compoundResult{
 			resArray: append(
-				make([]nfsv4.NfsResop4, 0, 1+len(argArray)),
+				resSlice,
 				&nfsv4.NfsResop4_OP_SEQUENCE{
 					Opsequence: &nfsv4.Sequence4res_NFS4_OK{
 						SrResok4: nfsv4.Sequence4resok{
@@ -764,6 +847,7 @@ func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args
 		state := sequenceState{
 			program: p,
 			session: session,
+			arena:   arena,
 		}
 		for _, operation := range argArray {
 			switch op := operation.(type) {
@@ -846,11 +930,9 @@ func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args
 				})
 				result.status = res.FsrStatus
 			case *nfsv4.NfsArgop4_OP_GETATTR:
-				res := state.opGetAttr(ctx, &op.Opgetattr)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_GETATTR{
-					Opgetattr: res,
-				})
-				result.status = res.GetStatus()
+				resOp, st := state.opGetAttrResop(ctx, &op.Opgetattr)
+				result.resArray = append(result.resArray, resOp)
+				result.status = st
 			case *nfsv4.NfsArgop4_OP_GETDEVICEINFO:
 				res := state.opGetDeviceInfo(&op.Opgetdeviceinfo)
 				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_GETDEVICEINFO{
@@ -864,11 +946,9 @@ func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args
 				})
 				result.status = res.GetGdlrStatus()
 			case *nfsv4.NfsArgop4_OP_GETFH:
-				res := state.opGetFH()
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_GETFH{
-					Opgetfh: res,
-				})
-				result.status = res.GetStatus()
+				resOp, st := state.opGetFHResop()
+				result.resArray = append(result.resArray, resOp)
+				result.status = st
 			case *nfsv4.NfsArgop4_OP_GET_DIR_DELEGATION:
 				res := state.opGetDirDelegation(&op.OpgetDirDelegation)
 				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_GET_DIR_DELEGATION{
@@ -919,9 +999,14 @@ func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args
 				result.status = res.GetStatus()
 			case *nfsv4.NfsArgop4_OP_LOOKUP:
 				res := state.opLookup(ctx, &op.Oplookup)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_LOOKUP{
-					Oplookup: res,
-				})
+				switch res.Status {
+				case nfsv4.NFS4_OK:
+					result.resArray = append(result.resArray, resLookupOK)
+				case nfsv4.NFS4ERR_NOENT:
+					result.resArray = append(result.resArray, resLookupNoEnt)
+				default:
+					result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_LOOKUP{Oplookup: res})
+				}
 				result.status = res.Status
 			case *nfsv4.NfsArgop4_OP_LOOKUPP:
 				res := state.opLookupP(ctx)
@@ -931,9 +1016,11 @@ func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args
 				result.status = res.Status
 			case *nfsv4.NfsArgop4_OP_NVERIFY:
 				res := state.opNVerify(ctx, &op.Opnverify)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_NVERIFY{
-					Opnverify: res,
-				})
+				if res.Status == nfsv4.NFS4_OK {
+					result.resArray = append(result.resArray, resNverifyOK)
+				} else {
+					result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_NVERIFY{Opnverify: res})
+				}
 				result.status = res.Status
 			case *nfsv4.NfsArgop4_OP_OPEN:
 				res := state.opOpen(ctx, &op.Opopen)
@@ -955,9 +1042,11 @@ func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args
 				result.status = res.GetStatus()
 			case *nfsv4.NfsArgop4_OP_PUTFH:
 				res := state.opPutFH(&op.Opputfh)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_PUTFH{
-					Opputfh: res,
-				})
+				if res.Status == nfsv4.NFS4_OK {
+					result.resArray = append(result.resArray, resPutFHOK)
+				} else {
+					result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_PUTFH{Opputfh: res})
+				}
 				result.status = res.Status
 			case *nfsv4.NfsArgop4_OP_PUTPUBFH:
 				res := state.opPutPubFH()
@@ -967,16 +1056,16 @@ func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args
 				result.status = res.Status
 			case *nfsv4.NfsArgop4_OP_PUTROOTFH:
 				res := state.opPutRootFH()
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_PUTROOTFH{
-					Opputrootfh: res,
-				})
+				if res.Status == nfsv4.NFS4_OK {
+					result.resArray = append(result.resArray, resPutRootFHOK)
+				} else {
+					result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_PUTROOTFH{Opputrootfh: res})
+				}
 				result.status = res.Status
 			case *nfsv4.NfsArgop4_OP_READ:
-				res := state.opRead(ctx, &op.Opread)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_READ{
-					Opread: res,
-				})
-				result.status = res.GetStatus()
+				resOp, st := state.opReadResop(ctx, &op.Opread)
+				result.resArray = append(result.resArray, resOp)
+				result.status = st
 			case *nfsv4.NfsArgop4_OP_READDIR:
 				res := state.opReadDir(ctx, &op.Opreaddir)
 				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_READDIR{
@@ -1009,15 +1098,19 @@ func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args
 				result.status = res.GetStatus()
 			case *nfsv4.NfsArgop4_OP_RESTOREFH:
 				res := state.opRestoreFH()
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_RESTOREFH{
-					Oprestorefh: res,
-				})
+				if res.Status == nfsv4.NFS4_OK {
+					result.resArray = append(result.resArray, resRestoreFHOK)
+				} else {
+					result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_RESTOREFH{Oprestorefh: res})
+				}
 				result.status = res.Status
 			case *nfsv4.NfsArgop4_OP_SAVEFH:
 				res := state.opSaveFH()
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_SAVEFH{
-					Opsavefh: res,
-				})
+				if res.Status == nfsv4.NFS4_OK {
+					result.resArray = append(result.resArray, resSaveFHOK)
+				} else {
+					result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_SAVEFH{Opsavefh: res})
+				}
 				result.status = res.Status
 			case *nfsv4.NfsArgop4_OP_SECINFO:
 				res := state.opSecInfo(ctx, &op.Opsecinfo)
@@ -1057,9 +1150,11 @@ func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args
 				result.status = res.GetTsrStatus()
 			case *nfsv4.NfsArgop4_OP_VERIFY:
 				res := state.opVerify(ctx, &op.Opverify)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_VERIFY{
-					Opverify: res,
-				})
+				if res.Status == nfsv4.NFS4_OK {
+					result.resArray = append(result.resArray, resVerifyOK)
+				} else {
+					result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_VERIFY{Opverify: res})
+				}
 				result.status = res.Status
 			case *nfsv4.NfsArgop4_OP_WANT_DELEGATION:
 				res := state.opWantDelegation(&op.OpwantDelegation)
@@ -1068,11 +1163,9 @@ func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args
 				})
 				result.status = res.GetWdrStatus()
 			case *nfsv4.NfsArgop4_OP_WRITE:
-				res := state.opWrite(ctx, &op.Opwrite)
-				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_WRITE{
-					Opwrite: res,
-				})
-				result.status = res.GetStatus()
+				resOp, st := state.opWriteResop(ctx, &op.Opwrite)
+				result.resArray = append(result.resArray, resOp)
+				result.status = st
 			default:
 				res := nfsv4.Illegal4res{Status: nfsv4.NFS4ERR_OP_ILLEGAL}
 				result.resArray = append(result.resArray, &nfsv4.NfsResop4_OP_ILLEGAL{
@@ -1095,8 +1188,16 @@ func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args
 		//
 		// More details: RFC 8881, section 2.10.6.1.3, paragraph 2.
 		var cachedResult compoundResult
-		if args.SaCachethis || len(result.resArray) < 2 || (len(result.resArray) == 2 && result.status != nfsv4.NFS4_OK) {
+		if args.SaCachethis || len(result.resArray) < 2 {
 			cachedResult = result
+		} else if len(result.resArray) == 2 && result.status != nfsv4.NFS4_OK {
+			if arena != nil {
+				arena.detach()
+			}
+			cachedResult = compoundResult{
+				resArray: []nfsv4.NfsResop4{result.resArray[0], result.resArray[1]},
+				status:   result.status,
+			}
 		} else {
 			cachedResult = compoundResult{
 				resArray: []nfsv4.NfsResop4{
@@ -1116,7 +1217,9 @@ func (p *nfs41Program) opSequence(ctx context.Context, args *nfsv4.Sequence4args
 		slot.currentSequenceWaiters = nil
 		p.leave()
 
-		// Broadcast result to parallel calls with the same sequence ID.
+		if len(sequenceWaiters) > 0 && arena != nil {
+			arena.detach()
+		}
 		for _, waiter := range sequenceWaiters {
 			waiter <- result
 		}
@@ -1595,6 +1698,7 @@ func (lofs *nfs41LockOwnerFileState) remove(cis *clientIncarnationState, ll *lea
 type sequenceState struct {
 	program *nfs41Program
 	session *sessionState
+	arena   *compoundArena
 
 	currentFileHandle nfs41FileHandle
 	savedFileHandle   nfs41FileHandle
@@ -1983,19 +2087,26 @@ func (s *sequenceState) opFreeStateID(args *nfsv4.FreeStateid4args) nfsv4.FreeSt
 	return nfsv4.FreeStateid4res{FsrStatus: nfsv4.NFS4_OK}
 }
 
-func (s *sequenceState) opGetAttr(ctx context.Context, args *nfsv4.Getattr4args) nfsv4.Getattr4res {
+func (s *sequenceState) opGetAttrResop(ctx context.Context, args *nfsv4.Getattr4args) (nfsv4.NfsResop4, nfsv4.Nfsstat4) {
 	currentNode, _, st := s.currentFileHandle.getNode()
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Getattr4res_default{Status: st}
+		return &nfsv4.NfsResop4_OP_GETATTR{Opgetattr: &nfsv4.Getattr4res_default{Status: st}}, st
 	}
 	var attributes virtual.Attributes
 	currentNode.VirtualGetAttributes(ctx, attrRequestToAttributesMask(args.AttrRequest), &attributes)
-	p := s.program
-	return &nfsv4.Getattr4res_NFS4_OK{
-		Resok4: nfsv4.Getattr4resok{
-			ObjAttributes: p.attributesToFattr4(&attributes, args.AttrRequest),
-		},
+	fattr := s.program.attributesToFattr4WithArena(&attributes, args.AttrRequest, s.arena)
+	if s.arena != nil && s.arena.getattrUsed < len(s.arena.getattrOps) {
+		i := s.arena.getattrUsed
+		s.arena.getattrUsed++
+		s.arena.getattrRes[i].Resok4.ObjAttributes = fattr
+		s.arena.getattrOps[i].Opgetattr = &s.arena.getattrRes[i]
+		return &s.arena.getattrOps[i], nfsv4.NFS4_OK
 	}
+	return &nfsv4.NfsResop4_OP_GETATTR{
+		Opgetattr: &nfsv4.Getattr4res_NFS4_OK{
+			Resok4: nfsv4.Getattr4resok{ObjAttributes: fattr},
+		},
+	}, nfsv4.NFS4_OK
 }
 
 func (sequenceState) opGetDeviceInfo(args *nfsv4.Getdeviceinfo4args) nfsv4.Getdeviceinfo4res {
@@ -2006,16 +2117,23 @@ func (sequenceState) opGetDeviceList(args *nfsv4.Getdevicelist4args) nfsv4.Getde
 	return &nfsv4.Getdevicelist4res_default{GdlrStatus: nfsv4.NFS4ERR_NOTSUPP}
 }
 
-func (s *sequenceState) opGetFH() nfsv4.Getfh4res {
+func (s *sequenceState) opGetFHResop() (nfsv4.NfsResop4, nfsv4.Nfsstat4) {
 	_, _, st := s.currentFileHandle.getNode()
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Getfh4res_default{Status: st}
+		return &nfsv4.NfsResop4_OP_GETFH{Opgetfh: &nfsv4.Getfh4res_default{Status: st}}, st
 	}
-	return &nfsv4.Getfh4res_NFS4_OK{
-		Resok4: nfsv4.Getfh4resok{
-			Object: s.currentFileHandle.handle,
+	if s.arena != nil && s.arena.getfhUsed < len(s.arena.getfhOps) {
+		i := s.arena.getfhUsed
+		s.arena.getfhUsed++
+		s.arena.getfhRes[i].Resok4.Object = s.currentFileHandle.handle
+		s.arena.getfhOps[i].Opgetfh = &s.arena.getfhRes[i]
+		return &s.arena.getfhOps[i], nfsv4.NFS4_OK
+	}
+	return &nfsv4.NfsResop4_OP_GETFH{
+		Opgetfh: &nfsv4.Getfh4res_NFS4_OK{
+			Resok4: nfsv4.Getfh4resok{Object: s.currentFileHandle.handle},
 		},
-	}
+	}, nfsv4.NFS4_OK
 }
 
 func (sequenceState) opGetDirDelegation(args *nfsv4.GetDirDelegation4args) nfsv4.GetDirDelegation4res {
@@ -2483,24 +2601,61 @@ func (s *sequenceState) opPutRootFH() nfsv4.Putrootfh4res {
 	return nfsv4.Putrootfh4res{Status: nfsv4.NFS4_OK}
 }
 
-func (s *sequenceState) opRead(ctx context.Context, args *nfsv4.Read4args) nfsv4.Read4res {
+// boundReadBufferSize caps large READ allocations to the remaining file
+// size because clients such as macOS request a full rsize even for small
+// files.
+func boundReadBufferSize(ctx context.Context, leaf virtual.Leaf, offset uint64, count nfsv4.Count4) nfsv4.Count4 {
+	if count <= 4096 {
+		return count
+	}
+	var attrs virtual.Attributes
+	leaf.VirtualGetAttributes(ctx, virtual.AttributesMaskSizeBytes, &attrs)
+	if sizeBytes, ok := attrs.GetSizeBytes(); ok {
+		if offset >= sizeBytes {
+			// Keep a 1-byte buffer so a concurrent append between
+			// VirtualGetAttributes and VirtualRead cannot return
+			// (0, eof=false, StatusOK).
+			return 1
+		}
+		if rem := sizeBytes - offset; rem < uint64(count) {
+			return nfsv4.Count4(rem)
+		}
+	}
+	return count
+}
+
+func (s *sequenceState) opReadResop(ctx context.Context, args *nfsv4.Read4args) (nfsv4.NfsResop4, nfsv4.Nfsstat4) {
 	currentLeaf, cleanup, st := s.getOpenedLeaf(ctx, &args.Stateid, virtual.ShareMaskRead)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Read4res_default{Status: st}
+		return &nfsv4.NfsResop4_OP_READ{Opread: &nfsv4.Read4res_default{Status: st}}, st
 	}
 	defer cleanup()
 
-	buf := make([]byte, args.Count)
+	var buf []byte
+	if readCount := boundReadBufferSize(ctx, currentLeaf, args.Offset, args.Count); readCount > 0 {
+		if s.arena != nil {
+			buf = s.arena.allocReadBuf(int(readCount))
+		} else {
+			buf = make([]byte, readCount)
+		}
+	}
 	n, eof, vs := currentLeaf.VirtualRead(ctx, buf, args.Offset)
 	if vs != virtual.StatusOK {
-		return &nfsv4.Read4res_default{Status: toNFSv4Status(vs)}
+		st := toNFSv4Status(vs)
+		return &nfsv4.NfsResop4_OP_READ{Opread: &nfsv4.Read4res_default{Status: st}}, st
 	}
-	return &nfsv4.Read4res_NFS4_OK{
-		Resok4: nfsv4.Read4resok{
-			Eof:  eof,
-			Data: buf[:n],
+	if s.arena != nil && s.arena.readUsed < len(s.arena.readOps) {
+		i := s.arena.readUsed
+		s.arena.readUsed++
+		s.arena.readRes[i].Resok4 = nfsv4.Read4resok{Eof: eof, Data: buf[:n]}
+		s.arena.readOps[i].Opread = &s.arena.readRes[i]
+		return &s.arena.readOps[i], nfsv4.NFS4_OK
+	}
+	return &nfsv4.NfsResop4_OP_READ{
+		Opread: &nfsv4.Read4res_NFS4_OK{
+			Resok4: nfsv4.Read4resok{Eof: eof, Data: buf[:n]},
 		},
-	}
+	}, nfsv4.NFS4_OK
 }
 
 func (s *sequenceState) opReadDir(ctx context.Context, args *nfsv4.Readdir4args) nfsv4.Readdir4res {
@@ -2760,24 +2915,38 @@ func (sequenceState) opWantDelegation(args *nfsv4.WantDelegation4args) nfsv4.Wan
 	return &nfsv4.WantDelegation4res_default{WdrStatus: nfsv4.NFS4ERR_NOTSUPP}
 }
 
-func (s *sequenceState) opWrite(ctx context.Context, args *nfsv4.Write4args) nfsv4.Write4res {
+func (s *sequenceState) opWriteResop(ctx context.Context, args *nfsv4.Write4args) (nfsv4.NfsResop4, nfsv4.Nfsstat4) {
 	currentLeaf, cleanup, st := s.getOpenedLeaf(ctx, &args.Stateid, virtual.ShareMaskWrite)
 	if st != nfsv4.NFS4_OK {
-		return &nfsv4.Write4res_default{Status: st}
+		return &nfsv4.NfsResop4_OP_WRITE{Opwrite: &nfsv4.Write4res_default{Status: st}}, st
 	}
 	defer cleanup()
 
 	n, vs := currentLeaf.VirtualWrite(ctx, args.Data, args.Offset)
 	if vs != virtual.StatusOK {
-		return &nfsv4.Write4res_default{Status: toNFSv4Status(vs)}
+		st := toNFSv4Status(vs)
+		return &nfsv4.NfsResop4_OP_WRITE{Opwrite: &nfsv4.Write4res_default{Status: st}}, st
 	}
-	return &nfsv4.Write4res_NFS4_OK{
-		Resok4: nfsv4.Write4resok{
+	if s.arena != nil && s.arena.writeUsed < len(s.arena.writeOps) {
+		i := s.arena.writeUsed
+		s.arena.writeUsed++
+		s.arena.writeRes[i].Resok4 = nfsv4.Write4resok{
 			Count:     nfsv4.Count4(n),
 			Committed: nfsv4.FILE_SYNC4,
 			Writeverf: s.program.rebootVerifier,
-		},
+		}
+		s.arena.writeOps[i].Opwrite = &s.arena.writeRes[i]
+		return &s.arena.writeOps[i], nfsv4.NFS4_OK
 	}
+	return &nfsv4.NfsResop4_OP_WRITE{
+		Opwrite: &nfsv4.Write4res_NFS4_OK{
+			Resok4: nfsv4.Write4resok{
+				Count:     nfsv4.Count4(n),
+				Committed: nfsv4.FILE_SYNC4,
+				Writeverf: s.program.rebootVerifier,
+			},
+		},
+	}, nfsv4.NFS4_OK
 }
 
 // nfs41ShareAccessToShareMask converts NFSv4 share_access values that

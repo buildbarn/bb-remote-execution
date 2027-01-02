@@ -277,6 +277,15 @@ message NFSv4DarwinMountConfiguration {
   // When left unset, the latest protocol version is used that is
   // supported by the currently running version of macOS.
   google.protobuf.UInt32Value minor_version = 5;
+
+  // If set, bound how long the kernel waits for an unresponsive local
+  // NFSv4 server before force-unmounting the volume (returning ENXIO
+  // to blocked processes instead of hanging indefinitely).
+  //
+  // Please refer to the 'deadtimeout' option in the mount_nfs(8) manual
+  // page for more details. Set this higher than the slowest expected
+  // individual RPC (for example, remote CAS fetches).
+  google.protobuf.Duration dead_timeout = 6;
 }
 
 message NFSv4LinuxMountConfiguration {

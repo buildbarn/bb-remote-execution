@@ -1906,7 +1906,10 @@ func (s *compoundState) opRead(ctx context.Context, args *nfsv4.Read4args) nfsv4
 	}
 	defer cleanup()
 
-	buf := make([]byte, args.Count)
+	var buf []byte
+	if readCount := boundReadBufferSize(ctx, currentLeaf, args.Offset, args.Count); readCount > 0 {
+		buf = make([]byte, readCount)
+	}
 	n, eof, vs := currentLeaf.VirtualRead(ctx, buf, args.Offset)
 	if vs != virtual.StatusOK {
 		return &nfsv4.Read4res_default{Status: toNFSv4Status(vs)}
