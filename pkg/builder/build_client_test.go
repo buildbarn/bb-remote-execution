@@ -8,6 +8,8 @@ import (
 	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"github.com/buildbarn/bb-remote-execution/internal/mock"
 	"github.com/buildbarn/bb-remote-execution/pkg/builder"
+	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/access"
+	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/pool"
 	"github.com/buildbarn/bb-remote-execution/pkg/proto/remoteworker"
 	"github.com/buildbarn/bb-storage/pkg/digest"
 	"github.com/buildbarn/bb-storage/pkg/testutil"
@@ -15,12 +17,150 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"go.uber.org/mock/gomock"
 )
+
+func TestBuildClientRequestMetadata(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	scheduler := mock.NewMockOperationQueueClient(ctrl)
+	buildExecutor := mock.NewMockBuildExecutor(ctrl)
+	filePool := mock.NewMockFilePool(ctrl)
+	clock := mock.NewMockClock(ctrl)
+	clock.EXPECT().Now().Return(time.Unix(1000, 0)).AnyTimes()
+	timer := mock.NewMockTimer(ctrl)
+	clock.EXPECT().NewTimer(gomock.Any()).Return(timer, nil).AnyTimes()
+	timer.EXPECT().Stop().Return(true).AnyTimes()
+	buildExecutor.EXPECT().CheckReadiness(context.Background())
+	bc := builder.NewBuildClient(scheduler, buildExecutor, filePool, clock, nil, digest.EmptyInstanceName, nil, 1)
+
+	requestMetadata1 := &remoteexecution.RequestMetadata{
+		ActionId:         "first-action",
+		TargetId:         "//first:target",
+		ToolInvocationId: "first-invocation",
+	}
+	requestMetadata2 := &remoteexecution.RequestMetadata{
+		ActionId:         "second-action",
+		TargetId:         "//second:target",
+		ToolInvocationId: "second-invocation",
+	}
+	metadata1 := util.Must(anypb.New(requestMetadata1))
+	metadata2 := util.Must(anypb.New(requestMetadata2))
+	malformedMetadata := &anypb.Any{
+		TypeUrl: metadata1.TypeUrl,
+		Value:   []byte{0xff},
+	}
+	unrelatedMetadata := util.Must(anypb.New(&emptypb.Empty{}))
+	traceContext := map[string]string{
+		"traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+	}
+
+	var previousContext context.Context
+	var previousHeaders metadata.MD
+	for _, tc := range []struct {
+		name              string
+		auxiliaryMetadata []*anypb.Any
+		traceContext      map[string]string
+		expectedMetadata  *remoteexecution.RequestMetadata
+	}{
+		{
+			name:              "Present",
+			auxiliaryMetadata: []*anypb.Any{unrelatedMetadata, metadata1},
+			traceContext:      traceContext,
+			expectedMetadata:  requestMetadata1,
+		},
+		{name: "Absent"},
+		{
+			name:              "Malformed",
+			auxiliaryMetadata: []*anypb.Any{malformedMetadata},
+			traceContext:      traceContext,
+		},
+		{
+			name:              "Unrelated",
+			auxiliaryMetadata: []*anypb.Any{unrelatedMetadata},
+		},
+		{
+			name:              "DifferentAction",
+			auxiliaryMetadata: []*anypb.Any{metadata2},
+			expectedMetadata:  requestMetadata2,
+		},
+		{
+			name:              "MalformedThenValid",
+			auxiliaryMetadata: []*anypb.Any{malformedMetadata, metadata1},
+			expectedMetadata:  requestMetadata1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := &remoteworker.DesiredState_Executing{
+				ActionDigest:      &remoteexecution.Digest{Hash: "da39a3ee5e6b4b0d3255bfef95601890afd80709"},
+				DigestFunction:    remoteexecution.DigestFunction_SHA1,
+				AuxiliaryMetadata: tc.auxiliaryMetadata,
+				W3CTraceContext:   tc.traceContext,
+			}
+			scheduler.EXPECT().Synchronize(context.Background(), gomock.Any()).Return(&remoteworker.SynchronizeResponse{
+				NextSynchronizationAt: timestamppb.New(time.Unix(1010, 0)),
+				DesiredState: &remoteworker.DesiredState{
+					WorkerState: &remoteworker.DesiredState_Executing_{Executing: request},
+				},
+			}, nil)
+			contexts := make(chan context.Context, 1)
+			buildExecutor.EXPECT().Execute(gomock.Any(), filePool, nil, digest.MustNewFunction("", remoteexecution.DigestFunction_SHA1), request, gomock.Any()).DoAndReturn(
+				func(ctx context.Context, _ pool.FilePool, _ access.UnreadDirectoryMonitor, _ digest.Function, _ *remoteworker.DesiredState_Executing, _ chan<- *remoteworker.CurrentState_Executing) *remoteexecution.ExecuteResponse {
+					contexts <- ctx
+					return &remoteexecution.ExecuteResponse{}
+				},
+			)
+			mayTerminate, err := bc.Run(context.Background())
+			require.NoError(t, err)
+			require.False(t, mayTerminate)
+			executionContext := <-contexts
+			headers, _ := metadata.FromOutgoingContext(executionContext)
+			values := headers.Get("build.bazel.remote.execution.v2.requestmetadata-bin")
+			if tc.expectedMetadata == nil {
+				require.Empty(t, values)
+			} else {
+				require.Len(t, values, 1)
+				var actual remoteexecution.RequestMetadata
+				require.NoError(t, proto.Unmarshal([]byte(values[0]), &actual))
+				testutil.RequireEqualProto(t, tc.expectedMetadata, &actual)
+			}
+			spanContext := trace.SpanContextFromContext(executionContext)
+			if tc.traceContext == nil {
+				require.False(t, spanContext.IsValid())
+			} else {
+				require.Equal(t, "0123456789abcdef0123456789abcdef", spanContext.TraceID().String())
+				require.Equal(t, "0123456789abcdef", spanContext.SpanID().String())
+				require.True(t, spanContext.IsSampled())
+			}
+			if previousContext != nil {
+				actualPreviousHeaders, _ := metadata.FromOutgoingContext(previousContext)
+				require.Equal(t, previousHeaders, actualPreviousHeaders)
+			}
+			previousContext, previousHeaders = executionContext, nil
+			if headers != nil {
+				previousHeaders = headers.Copy()
+			}
+		})
+	}
+
+	scheduler.EXPECT().Synchronize(context.Background(), gomock.Any()).Return(&remoteworker.SynchronizeResponse{
+		NextSynchronizationAt: timestamppb.New(time.Unix(1010, 0)),
+		DesiredState: &remoteworker.DesiredState{
+			WorkerState: &remoteworker.DesiredState_Idle{Idle: &emptypb.Empty{}},
+		},
+	}, nil)
+	mayTerminate, err := bc.Run(context.Background())
+	require.NoError(t, err)
+	require.True(t, mayTerminate)
+}
 
 func TestBuildClient(t *testing.T) {
 	ctrl := gomock.NewController(t)
