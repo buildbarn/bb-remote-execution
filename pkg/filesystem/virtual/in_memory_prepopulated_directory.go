@@ -35,6 +35,11 @@ type inMemoryFilesystem struct {
 	clock                   clock.Clock
 	normalizer              ComponentNormalizer
 	lookupParent            ParentLookupFunc
+
+	// Held while moving a directory to another parent directory.
+	// This prevents concurrent moves from jointly creating a cycle.
+	// It must be acquired after any directory locks.
+	moveDirectoryLock sync.Mutex
 }
 
 // inMemorySubtree contains state that is shared across all
@@ -1099,6 +1104,25 @@ func (i *inMemoryPrepopulatedDirectory) VirtualReadDir(ctx context.Context, firs
 	return StatusOK
 }
 
+// isInsideDirectory returns whether the directory is equal to, or a
+// descendant of another directory. The caller must hold
+// moveDirectoryLock, so that the ancestors of the directory don't
+// change.
+func (i *inMemoryPrepopulatedDirectory) isInsideDirectory(other *inMemoryPrepopulatedDirectory) bool {
+	for directory := i; directory != nil; {
+		if directory == other {
+			return true
+		}
+		parent := directory.parent.Load()
+		if parent == directory {
+			// Reached the root directory.
+			return false
+		}
+		directory = parent
+	}
+	return false
+}
+
 func (i *inMemoryPrepopulatedDirectory) VirtualRename(ctx context.Context, oldName path.Component, newDirectory Directory, newName path.Component) (ChangeInfo, ChangeInfo, Status) {
 	iOld := i
 	iNew, ok := newDirectory.(*inMemoryPrepopulatedDirectory)
@@ -1150,10 +1174,15 @@ func (i *inMemoryPrepopulatedDirectory) VirtualRename(ctx context.Context, oldNa
 				if !newChildContents.isDeletable(i.subtree.filesystem.hiddenFilesMatcher) {
 					return ChangeInfo{}, ChangeInfo{}, StatusErrNotEmpty
 				}
+				if iOld != iNew {
+					filesystem := iOld.subtree.filesystem
+					filesystem.moveDirectoryLock.Lock()
+					defer filesystem.moveDirectoryLock.Unlock()
+					if iNew.isInsideDirectory(oldDirectory) {
+						return ChangeInfo{}, ChangeInfo{}, StatusErrInval
+					}
+				}
 				oldContents.detach(i.subtree, oldEntry)
-				// TODO: Pick up an interlock and check for
-				// potential creation of cyclic directory
-				// structures.
 				newContents.detach(i.subtree, newEntry)
 				newDirectory.markDeleted()
 				newContents.attach(iNew, newName, normalizedNewName, oldChild)
@@ -1188,6 +1217,14 @@ func (i *inMemoryPrepopulatedDirectory) VirtualRename(ctx context.Context, oldNa
 		if oldDirectory, _ := oldChild.GetPair(); oldDirectory != nil {
 			if iOld.subtree.filesystem != iNew.subtree.filesystem {
 				return ChangeInfo{}, ChangeInfo{}, StatusErrXDev
+			}
+			if iOld != iNew {
+				filesystem := iOld.subtree.filesystem
+				filesystem.moveDirectoryLock.Lock()
+				defer filesystem.moveDirectoryLock.Unlock()
+				if iNew.isInsideDirectory(oldDirectory) {
+					return ChangeInfo{}, ChangeInfo{}, StatusErrInval
+				}
 			}
 		}
 		oldContents.detach(i.subtree, oldEntry)
