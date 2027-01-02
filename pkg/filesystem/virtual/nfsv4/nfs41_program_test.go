@@ -1915,6 +1915,185 @@ func TestNFS41ProgramCompound_OP_EXCHANGE_ID(t *testing.T) {
 	})
 }
 
+func TestNFS41ProgramCompound_OP_LOOKUPP(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
+	rootDirectory.EXPECT().VirtualGetAttributes(gomock.Any(), virtual.AttributesMaskFileHandle, gomock.Any()).
+		Do(func(ctx context.Context, requested virtual.AttributesMask, attributes *virtual.Attributes) {
+			attributes.SetFileHandle([]byte{0xce, 0xb3, 0xe0, 0x45, 0xd1, 0xf4, 0x9d, 0x58})
+		})
+	handleResolver := mock.NewMockHandleResolver(ctrl)
+	serverOwner := nfsv4_xdr.ServerOwner4{
+		SoMinorId: 0x7ce2ca8e8dba70ef,
+		SoMajorId: []byte{0xb8, 0x6d, 0x25, 0x82, 0xb1, 0x77, 0xe1, 0xf0},
+	}
+	serverScope := []byte{0x4a, 0x92, 0xbc, 0x46, 0xf9, 0xde, 0x21, 0xc1}
+	randomNumberGenerator := mock.NewMockSingleThreadedGenerator(ctrl)
+	rebootVerifier := nfsv4_xdr.Verifier4{0xe7, 0x04, 0x52, 0x70, 0xc4, 0x8a, 0x5b, 0xc3}
+	clock := mock.NewMockClock(ctrl)
+	program := nfsv4.NewNFS41Program(
+		rootDirectory,
+		nfsv4.NewOpenedFilesPool(handleResolver.Call),
+		serverOwner,
+		serverScope,
+		&nfsv4_xdr.ChannelAttrs4{
+			CaHeaderpadsize:         0,
+			CaMaxrequestsize:        1 * 1024 * 1024,
+			CaMaxresponsesize:       2 * 1024 * 1024,
+			CaMaxresponsesizeCached: 64 * 1024,
+			CaMaxoperations:         100,
+			CaMaxrequests:           100,
+		},
+		randomNumberGenerator,
+		rebootVerifier,
+		clock,
+		/* enforcedLeaseTime = */ 2*time.Minute,
+		/* announcedLeaseTime = */ time.Minute,
+		path.UNIXFormat,
+		[]nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}},
+	)
+
+	sessionID := [...]byte{
+		0x32, 0xfe, 0xf3, 0x62, 0xa8, 0x17, 0x31, 0xdd,
+		0xe0, 0xd7, 0x10, 0x1e, 0xb2, 0x69, 0x1f, 0x8e,
+	}
+	clock.EXPECT().Now().Return(time.Unix(1000, 0)).Times(2)
+	exchangeIDAndCreateSessionForTesting(
+		ctx,
+		t,
+		serverOwner,
+		serverScope,
+		randomNumberGenerator,
+		program,
+		sessionID,
+	)
+
+	t.Run("Root", func(t *testing.T) {
+		// The root directory does not have a parent.
+		clock.EXPECT().Now().Return(time.Unix(1001, 0)).Times(2)
+
+		rootDirectory.EXPECT().VirtualLookupParent().Return(nil, path.Component{}, virtual.StatusOK)
+
+		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+			Tag:          "lookupp",
+			Minorversion: 1,
+			Argarray: []nfsv4_xdr.NfsArgop4{
+				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
+					Opsequence: nfsv4_xdr.Sequence4args{
+						SaSessionid:     sessionID,
+						SaSequenceid:    1,
+						SaSlotid:        0,
+						SaHighestSlotid: 0,
+					},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
+				&nfsv4_xdr.NfsArgop4_OP_LOOKUPP{},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, &nfsv4_xdr.Compound4res{
+			Tag: "lookupp",
+			Resarray: []nfsv4_xdr.NfsResop4{
+				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
+					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
+						SrResok4: nfsv4_xdr.Sequence4resok{
+							SrSessionid:           sessionID,
+							SrSequenceid:          1,
+							SrSlotid:              0,
+							SrHighestSlotid:       99,
+							SrTargetHighestSlotid: 99,
+							SrStatusFlags:         0,
+						},
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
+					Opputrootfh: nfsv4_xdr.Putrootfh4res{
+						Status: nfsv4_xdr.NFS4_OK,
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_LOOKUPP{
+					Oplookupp: nfsv4_xdr.Lookupp4res{
+						Status: nfsv4_xdr.NFS4ERR_NOENT,
+					},
+				},
+			},
+			Status: nfsv4_xdr.NFS4ERR_NOENT,
+		}, res)
+	})
+
+	t.Run("Success", func(t *testing.T) {
+		clock.EXPECT().Now().Return(time.Unix(1001, 0)).Times(2)
+
+		directory := mock.NewMockVirtualDirectory(ctrl)
+		handleResolverExpectCall(t, handleResolver, []byte{1, 2, 3}, virtual.DirectoryChild{}.FromDirectory(directory), virtual.StatusOK)
+		parentDirectory := mock.NewMockVirtualDirectory(ctrl)
+		directory.EXPECT().VirtualLookupParent().Return(parentDirectory, path.MustNewComponent("Hello"), virtual.StatusOK)
+		parentDirectory.EXPECT().VirtualGetAttributes(ctx, virtual.AttributesMaskFileHandle, gomock.Any()).
+			Do(func(ctx context.Context, requested virtual.AttributesMask, attributes *virtual.Attributes) {
+				attributes.SetFileHandle([]byte{4, 5, 6})
+			})
+
+		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+			Tag:          "lookupp",
+			Minorversion: 1,
+			Argarray: []nfsv4_xdr.NfsArgop4{
+				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
+					Opsequence: nfsv4_xdr.Sequence4args{
+						SaSessionid:     sessionID,
+						SaSequenceid:    2,
+						SaSlotid:        0,
+						SaHighestSlotid: 0,
+					},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4args{
+						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+					},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_LOOKUPP{},
+				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, &nfsv4_xdr.Compound4res{
+			Tag: "lookupp",
+			Resarray: []nfsv4_xdr.NfsResop4{
+				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
+					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
+						SrResok4: nfsv4_xdr.Sequence4resok{
+							SrSessionid:           sessionID,
+							SrSequenceid:          2,
+							SrSlotid:              0,
+							SrHighestSlotid:       99,
+							SrTargetHighestSlotid: 99,
+							SrStatusFlags:         0,
+						},
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4res{
+						Status: nfsv4_xdr.NFS4_OK,
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_LOOKUPP{
+					Oplookupp: nfsv4_xdr.Lookupp4res{
+						Status: nfsv4_xdr.NFS4_OK,
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_GETFH{
+					Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
+						Resok4: nfsv4_xdr.Getfh4resok{
+							Object: nfsv4_xdr.NfsFh4{4, 5, 6},
+						},
+					},
+				},
+			},
+			Status: nfsv4_xdr.NFS4_OK,
+		}, res)
+	})
+}
+
 func TestNFS41ProgramCompound_OP_OPEN(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(context.Background(), t)
 

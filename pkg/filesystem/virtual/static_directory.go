@@ -31,15 +31,16 @@ func (l staticDirectoryEntryList) Swap(i, j int) {
 type staticDirectory struct {
 	ReadOnlyDirectory
 
-	normalizer ComponentNormalizer
-	entries    []staticDirectoryEntry
-	linkCount  uint32
+	normalizer   ComponentNormalizer
+	lookupParent ParentLookupFunc
+	entries      []staticDirectoryEntry
+	linkCount    uint32
 }
 
 // NewStaticDirectory creates a Directory that contains a hardcoded list
 // of child files or directories. The contents of this directory are
 // immutable.
-func NewStaticDirectory(normalizer ComponentNormalizer, directories map[path.Component]DirectoryChild) Directory {
+func NewStaticDirectory(normalizer ComponentNormalizer, lookupParent ParentLookupFunc, directories map[path.Component]DirectoryChild) Directory {
 	// Place all directory entries in a sorted list. This allows us
 	// to do lookups by performing a binary search, while also
 	// making it possible to implement readdir() deterministically.
@@ -58,9 +59,10 @@ func NewStaticDirectory(normalizer ComponentNormalizer, directories map[path.Com
 	sort.Sort(entries)
 
 	return &staticDirectory{
-		normalizer: normalizer,
-		entries:    entries,
-		linkCount:  linkCount,
+		normalizer:   normalizer,
+		lookupParent: lookupParent,
+		entries:      entries,
+		linkCount:    linkCount,
 	}
 }
 
@@ -84,6 +86,10 @@ func (d *staticDirectory) VirtualLookup(ctx context.Context, name path.Component
 		return child, StatusOK
 	}
 	return DirectoryChild{}, StatusErrNoEnt
+}
+
+func (d *staticDirectory) VirtualLookupParent() (Directory, path.Component, Status) {
+	return d.lookupParent()
 }
 
 func (d *staticDirectory) VirtualOpenChild(ctx context.Context, name path.Component, shareAccess ShareMask, createAttributes *Attributes, existingOptions *OpenExistingOptions, requested AttributesMask, openedFileAttributes *Attributes) (Leaf, AttributesMask, ChangeInfo, Status) {

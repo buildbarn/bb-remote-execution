@@ -2743,7 +2743,192 @@ func TestNFS40ProgramCompound_OP_LOOKUP(t *testing.T) {
 	})
 }
 
-// TODO: LOOKUPP
+func TestNFS40ProgramCompound_OP_LOOKUPP(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	rootDirectory := mock.NewMockVirtualDirectory(ctrl)
+	rootDirectory.EXPECT().VirtualGetAttributes(gomock.Any(), virtual.AttributesMaskFileHandle, gomock.Any()).
+		Do(func(ctx context.Context, requested virtual.AttributesMask, attributes *virtual.Attributes) {
+			attributes.SetFileHandle([]byte{0x5a, 0x8a, 0xf7, 0x7b, 0x6f, 0x5e, 0xbc, 0xff})
+		})
+	handleResolver := mock.NewMockHandleResolver(ctrl)
+	randomNumberGenerator := mock.NewMockSingleThreadedGenerator(ctrl)
+	rebootVerifier := nfsv4_xdr.Verifier4{0xf5, 0x66, 0xea, 0xae, 0x76, 0x70, 0xd1, 0x5b}
+	stateIDOtherPrefix := [...]byte{0x2d, 0x48, 0xd3, 0x9b}
+	clock := mock.NewMockClock(ctrl)
+	program := nfsv4.NewNFS40Program(rootDirectory, nfsv4.NewOpenedFilesPool(handleResolver.Call), randomNumberGenerator, rebootVerifier, stateIDOtherPrefix, clock, 2*time.Minute, time.Minute, path.UNIXFormat, []nfsv4_xdr.Secinfo4{&nfsv4_xdr.Secinfo4_default{Flavor: rpcv2.AUTH_NONE}})
+
+	t.Run("NoFileHandle", func(t *testing.T) {
+		// Calling LOOKUPP without a file handle should fail.
+		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+			Tag: "lookupp",
+			Argarray: []nfsv4_xdr.NfsArgop4{
+				&nfsv4_xdr.NfsArgop4_OP_LOOKUPP{},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, &nfsv4_xdr.Compound4res{
+			Tag: "lookupp",
+			Resarray: []nfsv4_xdr.NfsResop4{
+				&nfsv4_xdr.NfsResop4_OP_LOOKUPP{
+					Oplookupp: nfsv4_xdr.Lookupp4res{
+						Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+					},
+				},
+			},
+			Status: nfsv4_xdr.NFS4ERR_NOFILEHANDLE,
+		}, res)
+	})
+
+	t.Run("NotDirectory", func(t *testing.T) {
+		// When called against files other than symbolic links,
+		// LOOKUPP should return NFS4ERR_NOTDIR.
+		leaf := mock.NewMockVirtualLeaf(ctrl)
+		handleResolverExpectCall(t, handleResolver, []byte{1, 2, 3}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
+		leaf.EXPECT().VirtualGetAttributes(ctx, virtual.AttributesMaskFileType, gomock.Any()).
+			Do(func(ctx context.Context, requested virtual.AttributesMask, attributes *virtual.Attributes) {
+				attributes.SetFileType(filesystem.FileTypeRegularFile)
+				attributes.SetIsInNamedAttributeDirectory(false)
+			})
+
+		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+			Tag: "lookupp",
+			Argarray: []nfsv4_xdr.NfsArgop4{
+				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4args{
+						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+					},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_LOOKUPP{},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, &nfsv4_xdr.Compound4res{
+			Tag: "lookupp",
+			Resarray: []nfsv4_xdr.NfsResop4{
+				&nfsv4_xdr.NfsResop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4res{
+						Status: nfsv4_xdr.NFS4_OK,
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_LOOKUPP{
+					Oplookupp: nfsv4_xdr.Lookupp4res{
+						Status: nfsv4_xdr.NFS4ERR_NOTDIR,
+					},
+				},
+			},
+			Status: nfsv4_xdr.NFS4ERR_NOTDIR,
+		}, res)
+	})
+
+	t.Run("Root", func(t *testing.T) {
+		// The root directory does not have a parent.
+		rootDirectory.EXPECT().VirtualLookupParent().Return(nil, path.Component{}, virtual.StatusOK)
+
+		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+			Tag: "lookupp",
+			Argarray: []nfsv4_xdr.NfsArgop4{
+				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
+				&nfsv4_xdr.NfsArgop4_OP_LOOKUPP{},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, &nfsv4_xdr.Compound4res{
+			Tag: "lookupp",
+			Resarray: []nfsv4_xdr.NfsResop4{
+				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
+					Opputrootfh: nfsv4_xdr.Putrootfh4res{
+						Status: nfsv4_xdr.NFS4_OK,
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_LOOKUPP{
+					Oplookupp: nfsv4_xdr.Lookupp4res{
+						Status: nfsv4_xdr.NFS4ERR_NOENT,
+					},
+				},
+			},
+			Status: nfsv4_xdr.NFS4ERR_NOENT,
+		}, res)
+	})
+
+	t.Run("UnknownParent", func(t *testing.T) {
+		// Not all directories know where they are placed.
+		rootDirectory.EXPECT().VirtualLookupParent().Return(nil, path.Component{}, virtual.StatusErrNoEnt)
+
+		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+			Tag: "lookupp",
+			Argarray: []nfsv4_xdr.NfsArgop4{
+				&nfsv4_xdr.NfsArgop4_OP_PUTROOTFH{},
+				&nfsv4_xdr.NfsArgop4_OP_LOOKUPP{},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, &nfsv4_xdr.Compound4res{
+			Tag: "lookupp",
+			Resarray: []nfsv4_xdr.NfsResop4{
+				&nfsv4_xdr.NfsResop4_OP_PUTROOTFH{
+					Opputrootfh: nfsv4_xdr.Putrootfh4res{
+						Status: nfsv4_xdr.NFS4_OK,
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_LOOKUPP{
+					Oplookupp: nfsv4_xdr.Lookupp4res{
+						Status: nfsv4_xdr.NFS4ERR_NOENT,
+					},
+				},
+			},
+			Status: nfsv4_xdr.NFS4ERR_NOENT,
+		}, res)
+	})
+
+	t.Run("Success", func(t *testing.T) {
+		directory := mock.NewMockVirtualDirectory(ctrl)
+		handleResolverExpectCall(t, handleResolver, []byte{1, 2, 3}, virtual.DirectoryChild{}.FromDirectory(directory), virtual.StatusOK)
+		parentDirectory := mock.NewMockVirtualDirectory(ctrl)
+		directory.EXPECT().VirtualLookupParent().Return(parentDirectory, path.MustNewComponent("Hello"), virtual.StatusOK)
+		parentDirectory.EXPECT().VirtualGetAttributes(ctx, virtual.AttributesMaskFileHandle, gomock.Any()).
+			Do(func(ctx context.Context, requested virtual.AttributesMask, attributes *virtual.Attributes) {
+				attributes.SetFileHandle([]byte{4, 5, 6})
+			})
+
+		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+			Tag: "lookupp",
+			Argarray: []nfsv4_xdr.NfsArgop4{
+				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4args{
+						Object: nfsv4_xdr.NfsFh4{1, 2, 3},
+					},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_LOOKUPP{},
+				&nfsv4_xdr.NfsArgop4_OP_GETFH{},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, &nfsv4_xdr.Compound4res{
+			Tag: "lookupp",
+			Resarray: []nfsv4_xdr.NfsResop4{
+				&nfsv4_xdr.NfsResop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4res{
+						Status: nfsv4_xdr.NFS4_OK,
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_LOOKUPP{
+					Oplookupp: nfsv4_xdr.Lookupp4res{
+						Status: nfsv4_xdr.NFS4_OK,
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_GETFH{
+					Opgetfh: &nfsv4_xdr.Getfh4res_NFS4_OK{
+						Resok4: nfsv4_xdr.Getfh4resok{
+							Object: nfsv4_xdr.NfsFh4{4, 5, 6},
+						},
+					},
+				},
+			},
+			Status: nfsv4_xdr.NFS4_OK,
+		}, res)
+	})
+}
 
 func TestNFS40ProgramCompound_OP_NVERIFY(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(context.Background(), t)

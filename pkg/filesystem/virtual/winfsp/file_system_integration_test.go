@@ -110,6 +110,7 @@ func createWinFSPWithAttributesForTest(t *testing.T, terminationGroup program.Gr
 		func(s string) bool { return false },
 		clock.SystemClock,
 		normalizer,
+		virtual.LookupRootDirectoryParent,
 		defaultAttributesSetter,
 		virtual.NoNamedAttributesFactory,
 	)

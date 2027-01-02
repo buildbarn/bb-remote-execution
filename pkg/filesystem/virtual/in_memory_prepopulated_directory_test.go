@@ -61,7 +61,7 @@ func TestInMemoryPrepopulatedDirectoryLookupChildNonExistent(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	_, err := d.LookupChild(path.MustNewComponent("nonexistent"))
 	require.True(t, os.IsNotExist(err))
@@ -76,7 +76,7 @@ func TestInMemoryPrepopulatedDirectoryLookupChildFile(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	leaf := mock.NewMockLinkableLeaf(ctrl)
 	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("file")})
@@ -98,7 +98,7 @@ func TestInMemoryPrepopulatedDirectoryLookupChildDirectory(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("subdir")})
@@ -123,7 +123,7 @@ func TestInMemoryPrepopulatedDirectoryLookupAllChildrenFailure(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	initialContentsFetcher := mock.NewMockInitialContentsFetcher(ctrl)
@@ -157,7 +157,7 @@ func TestInMemoryPrepopulatedDirectoryLookupAllChildrenSuccess(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Populate the directory with files and directories.
 	leaf1 := mock.NewMockLinkableLeaf(ctrl)
@@ -202,7 +202,7 @@ func TestInMemoryPrepopulatedDirectoryReadDir(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Prepare file system.
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
@@ -246,7 +246,7 @@ func TestInMemoryPrepopulatedDirectoryRemoveNonExistent(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	require.True(t, os.IsNotExist(d.Remove(path.MustNewComponent("nonexistent"))))
 }
@@ -260,7 +260,7 @@ func TestInMemoryPrepopulatedDirectoryRemoveDirectory(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	subdirHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("directory")})
@@ -284,7 +284,7 @@ func TestInMemoryPrepopulatedDirectoryRemoveDirectoryNotEmpty(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	initialContentsFetcher := mock.NewMockInitialContentsFetcher(ctrl)
@@ -309,7 +309,7 @@ func TestInMemoryPrepopulatedDirectoryRemoveFile(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	leaf := mock.NewMockLinkableLeaf(ctrl)
 	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("file")})
@@ -334,7 +334,7 @@ func TestInMemoryPrepopulatedDirectoryCreateChildrenSuccess(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Merge another directory and file into it.
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
@@ -399,7 +399,7 @@ func TestInMemoryPrepopulatedDirectoryCreateChildrenOverwrite(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseInsensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseInsensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	leaf1 := mock.NewMockLinkableLeaf(ctrl)
 	leaf2 := mock.NewMockLinkableLeaf(ctrl)
@@ -439,7 +439,7 @@ func TestInMemoryPrepopulatedDirectoryCreateChildrenInRemovedDirectory(t *testin
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Create a reference to a removed child directory.
 	childHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
@@ -464,7 +464,7 @@ func TestInMemoryPrepopulatedDirectoryInstallHooks(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter1 := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator1, symlinkFactory1, errorLogger1, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter1.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator1, symlinkFactory1, errorLogger1, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter1.Call, virtual.NoNamedAttributesFactory)
 	fileAllocator2 := mock.NewMockFileAllocator(ctrl)
 	symlinkFactory2 := mock.NewMockSymlinkFactory(ctrl)
 	errorLogger2 := mock.NewMockErrorLogger(ctrl)
@@ -547,7 +547,7 @@ func TestInMemoryPrepopulatedDirectoryCreateAndEnterPrepopulatedDirectoryDeleted
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 	dHandle.EXPECT().Release()
 	require.NoError(t, d.RemoveAllChildren(true))
 
@@ -568,7 +568,7 @@ func TestInMemoryPrepopulatedDirectoryFilterChildren(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// In the initial state, InMemoryPrepopulatedDirectory will have
 	// an EmptyInitialContentsFetcher associated with it.
@@ -641,7 +641,7 @@ func TestInMemoryPrepopulatedDirectoryCaseInsensitive(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseInsensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseInsensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	leaf := mock.NewMockLinkableLeaf(ctrl)
 	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("MyFile")})
@@ -716,7 +716,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualOpenChildFileExists(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Create a file at the desired target location.
 	leaf := mock.NewMockLinkableLeaf(ctrl)
@@ -748,7 +748,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualOpenChildDirectoryExists(t *testing
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Create a directory at the desired target location.
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
@@ -783,7 +783,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualOpenChildAllocationFailure(t *testi
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// File allocation errors should translate to EIO. The actual
 	// error should get forwarded to the error logger.
@@ -809,7 +809,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualOpenChildInRemovedDirectory(t *test
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Create a reference to a removed child directory.
 	childHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
@@ -861,7 +861,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualOpenChildSuccess(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Creation of the directory should fully succeed. The file
 	// should be present within the directory afterwards.
@@ -903,7 +903,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualGetAttributes(t *testing.T) {
 	clock := mock.NewMockClock(ctrl)
 	clock.EXPECT().Now().Return(time.Unix(1000, 0))
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	defaultAttributesSetter.EXPECT().Call(inMemoryPrepopulatedDirectoryAttributesMask, gomock.Any()).
 		Do(func(attributesMask virtual.AttributesMask, attributes *virtual.Attributes) {
@@ -942,7 +942,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualLinkExists(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Attempting to link to a file that already exists should fail.
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
@@ -965,7 +965,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualLinkInRemovedDirectory(t *testing.T
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Create a reference to a removed child directory.
 	childHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
@@ -991,7 +991,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualLinkNotLinkableLeaf(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Trying to link a file that does not implement LinkableLeaf is
 	// not possible. We can only store leaf nodes that implement
@@ -1011,7 +1011,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualLinkStale(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Attempting to link a file that has already been removed
 	// should fail.
@@ -1041,7 +1041,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualLinkSuccess(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// We should return the attributes of the existing leaf.
 	var attr virtual.Attributes
@@ -1065,7 +1065,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualLookup(t *testing.T) {
 	clock := mock.NewMockClock(ctrl)
 	clock.EXPECT().Now().Return(time.Unix(1000, 0))
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Create an example directory and file that we'll try to look up.
 	subdirHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
@@ -1137,6 +1137,98 @@ func TestInMemoryPrepopulatedDirectoryVirtualLookup(t *testing.T) {
 	})
 }
 
+func TestInMemoryPrepopulatedDirectoryVirtualLookupParent(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	fileAllocator := mock.NewMockFileAllocator(ctrl)
+	symlinkFactory := mock.NewMockSymlinkFactory(ctrl)
+	errorLogger := mock.NewMockErrorLogger(ctrl)
+	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
+	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
+
+	// The callback should be able to refer to a parent directory that
+	// is created later.
+	var root virtual.Directory
+	lookupParent := func() (virtual.Directory, path.Component, virtual.Status) {
+		return root, path.MustNewComponent("d"), virtual.StatusOK
+	}
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, lookupParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+
+	requireParent := func(directory, expectedParent virtual.Directory, expectedName string) {
+		parent, name, s := directory.VirtualLookupParent()
+		require.Equal(t, virtual.StatusOK, s)
+		require.Same(t, expectedParent, parent)
+		require.Equal(t, path.MustNewComponent(expectedName), name)
+	}
+	requireUnknownParent := func(directory virtual.Directory) {
+		_, _, s := directory.VirtualLookupParent()
+		require.Equal(t, virtual.StatusErrNoEnt, s)
+	}
+
+	// The topmost directory should call into the callback.
+	root = mock.NewMockVirtualDirectory(ctrl)
+	requireParent(d, root, "d")
+
+	// Directories created through CreateAndEnterPrepopulatedDirectory().
+	aHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("a")})
+	a, err := d.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("a"))
+	require.NoError(t, err)
+	requireParent(a, d, "a")
+
+	// Directories created through CreateChildren().
+	bHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	aHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("b")})
+	require.NoError(t, a.CreateChildren(map[path.Component]virtual.InitialChild{
+		path.MustNewComponent("b"): virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
+	}, false))
+	child, err := a.LookupChild(path.MustNewComponent("b"))
+	require.NoError(t, err)
+	b, _ := child.GetPair()
+	requireParent(b, a, "b")
+
+	// Directories created through VirtualMkdir().
+	cHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+	defaultAttributesSetter.EXPECT().Call(virtual.AttributesMask(0), gomock.Any())
+	cHandle.EXPECT().GetAttributes(virtual.AttributesMask(0), gomock.Any())
+	var attributes virtual.Attributes
+	c, _, s := d.VirtualMkdir(ctx, path.MustNewComponent("c"), &virtual.Attributes{}, 0, &attributes)
+	require.Equal(t, virtual.StatusOK, s)
+	requireParent(c, d, "c")
+
+	// Renaming a directory within the same parent should not affect
+	// its children.
+	_, _, s = d.VirtualRename(ctx, path.MustNewComponent("a"), d, path.MustNewComponent("e"))
+	require.Equal(t, virtual.StatusOK, s)
+	requireParent(a, d, "e")
+	requireParent(b, a, "b")
+
+	// Moving a directory to another parent, replacing the directory
+	// that was there previously.
+	cHandle.EXPECT().Release()
+	_, _, s = a.VirtualRename(ctx, path.MustNewComponent("b"), d, path.MustNewComponent("c"))
+	require.Equal(t, virtual.StatusOK, s)
+	requireParent(b, d, "c")
+	requireUnknownParent(c)
+
+	// Removed directories no longer have a parent.
+	bHandle.EXPECT().Release()
+	_, s = d.VirtualRemove(ctx, path.MustNewComponent("c"), true, false)
+	require.Equal(t, virtual.StatusOK, s)
+	requireUnknownParent(b)
+
+	aHandle.EXPECT().Release()
+	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("e")})
+	require.NoError(t, d.RemoveAll(path.MustNewComponent("e")))
+	requireUnknownParent(a)
+
+	// This also applies to the topmost directory.
+	dHandle.EXPECT().Release()
+	require.NoError(t, d.RemoveAllChildren(true))
+	requireUnknownParent(d)
+}
+
 func TestInMemoryPrepopulatedDirectoryVirtualMkdir(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(context.Background(), t)
 
@@ -1148,7 +1240,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualMkdir(t *testing.T) {
 	clock := mock.NewMockClock(ctrl)
 	clock.EXPECT().Now().Return(time.Unix(1000, 0))
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	t.Run("FailureInitialContentsFetcher", func(t *testing.T) {
 		// Create a subdirectory that has an initial contents fetcher.
@@ -1240,7 +1332,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualMknod(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	t.Run("FailureInitialContentsFetcher", func(t *testing.T) {
 		// Create a subdirectory that has an initial contents fetcher.
@@ -1363,7 +1455,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualMknod(t *testing.T) {
 
 	t.Run("SuccessFIFOAndSocket", func(t *testing.T) {
 		inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
-		d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+		d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 		// Create a FIFO and a UNIX domain socket.
 		fifoHandleAllocation := mock.NewMockStatefulHandleAllocation(ctrl)
@@ -1446,7 +1538,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualReadDir(t *testing.T) {
 	clock := mock.NewMockClock(ctrl)
 	clock.EXPECT().Now().Return(time.Unix(1000, 0))
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Populate the directory with subdirectory that is
 	// uninitialized and a file.
@@ -1516,6 +1608,98 @@ func TestInMemoryPrepopulatedDirectoryVirtualReadDir(t *testing.T) {
 	require.Equal(t, virtual.StatusOK, d.VirtualReadDir(ctx, 0, inMemoryPrepopulatedDirectoryAttributesMask, reporter))
 }
 
+func TestInMemoryPrepopulatedDirectoryVirtualReadDirInterruptedByRename(t *testing.T) {
+	// VirtualReadDir() may need to drop the lock on the directory
+	// to obtain attributes of a child directory. If that child
+	// directory is renamed in the meantime, we should continue
+	// returning the other children.
+	for name, moveToSubdirectory := range map[string]bool{
+		"SameParent":  false,
+		"OtherParent": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+			handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
+			expectMkdir := func() *mock.MockStatefulDirectoryHandle {
+				handle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+				handle.EXPECT().GetAttributes(gomock.Any(), gomock.Any()).AnyTimes()
+				handle.EXPECT().NotifyEntries(gomock.Any()).AnyTimes()
+				return handle
+			}
+			expectMkdir()
+			defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
+			defaultAttributesSetter.EXPECT().Call(gomock.Any(), gomock.Any()).AnyTimes()
+			d := virtual.NewInMemoryPrepopulatedDirectory(mock.NewMockFileAllocator(ctrl), mock.NewMockSymlinkFactory(ctrl), mock.NewMockErrorLogger(ctrl), handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+
+			file := mock.NewMockLinkableLeaf(ctrl)
+			fetcher := mock.NewMockInitialContentsFetcher(ctrl)
+			expectMkdir()
+			expectMkdir()
+			require.NoError(t, d.CreateChildren(map[path.Component]virtual.InitialChild{
+				path.MustNewComponent("a_file"):   virtual.InitialChild{}.FromLeaf(file),
+				path.MustNewComponent("b_moved"):  virtual.InitialChild{}.FromDirectory(fetcher),
+				path.MustNewComponent("c_subdir"): virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
+			}, false))
+			child, err := d.LookupChild(path.MustNewComponent("b_moved"))
+			require.NoError(t, err)
+			moved, _ := child.GetPair()
+			child, err = d.LookupChild(path.MustNewComponent("c_subdir"))
+			require.NoError(t, err)
+			subdir, _ := child.GetPair()
+
+			// Keep the lock on the child directory held by
+			// letting it fetch its initial contents.
+			fetching := make(chan struct{})
+			finishFetching := make(chan struct{})
+			fetcher.EXPECT().FetchContents(gomock.Any()).
+				DoAndReturn(func(virtual.FileReadMonitorFactory) (map[path.Component]virtual.InitialChild, error) {
+					close(fetching)
+					<-finishFetching
+					return nil, nil
+				})
+			fetched := make(chan struct{})
+			go func() {
+				moved.LookupAllChildren()
+				close(fetched)
+			}()
+			<-fetching
+
+			// Start reading the directory. The file is
+			// reported while holding the directory's lock,
+			// meaning that the rename is delayed until
+			// VirtualReadDir() waits for the child directory.
+			reading := make(chan struct{})
+			file.EXPECT().VirtualGetAttributes(ctx, virtual.AttributesMaskChangeID, gomock.Any()).
+				Do(func(context.Context, virtual.AttributesMask, *virtual.Attributes) { close(reading) })
+			var reported []string
+			reporter := mock.NewMockDirectoryEntryReporter(ctrl)
+			reporter.EXPECT().ReportEntry(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(nextCookie uint64, name path.Component, child virtual.DirectoryChild, attributes *virtual.Attributes) bool {
+					reported = append(reported, name.String())
+					return true
+				}).AnyTimes()
+			read := make(chan virtual.Status, 1)
+			go func() {
+				read <- d.VirtualReadDir(ctx, 0, virtual.AttributesMaskChangeID, reporter)
+			}()
+			<-reading
+
+			newParent, expectedEntries := virtual.Directory(d), []string{"a_file", "c_subdir", "d_moved"}
+			if moveToSubdirectory {
+				newParent, expectedEntries = subdir, []string{"a_file", "c_subdir"}
+			}
+			_, _, s := d.VirtualRename(ctx, path.MustNewComponent("b_moved"), newParent, path.MustNewComponent("d_moved"))
+			require.Equal(t, virtual.StatusOK, s)
+
+			close(finishFetching)
+			<-fetched
+			require.Equal(t, virtual.StatusOK, <-read)
+			require.Equal(t, expectedEntries, reported)
+		})
+	}
+}
+
 func TestInMemoryPrepopulatedDirectoryVirtualRenameSelfDirectory(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(context.Background(), t)
 
@@ -1525,7 +1709,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameSelfDirectory(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Renaming a directory to itself should be permitted, even when
 	// it is not empty.
@@ -1566,7 +1750,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameSelfFile(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	leaf := mock.NewMockLinkableLeaf(ctrl)
 	dHandle.EXPECT().NotifyEntries([]path.Component{path.MustNewComponent("a")})
@@ -1631,7 +1815,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameDirectoryInRemovedDirectory(t
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Create a reference to a removed child directory.
 	childHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
@@ -1668,7 +1852,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameFileInRemovedDirectory(t *tes
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Create a reference to a removed child directory.
 	childHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
@@ -1713,7 +1897,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameDirectoryTwice(t *testing.T) 
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	// Create two empty directories.
 	childAHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
@@ -1776,7 +1960,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameCrossDevice1(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d1 := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d1 := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	d2 := mock.NewMockVirtualDirectory(ctrl)
 
@@ -1796,7 +1980,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameCrossDevice2(t *testing.T) {
 	handleAllocator1 := mock.NewMockStatefulHandleAllocator(ctrl)
 	d1Handle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator1)
 	defaultAttributesSetter1 := mock.NewMockDefaultAttributesSetter(ctrl)
-	d1 := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator1, symlinkFactory1, errorLogger1, handleAllocator1, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter1.Call, virtual.NoNamedAttributesFactory)
+	d1 := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator1, symlinkFactory1, errorLogger1, handleAllocator1, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter1.Call, virtual.NoNamedAttributesFactory)
 
 	fileAllocator2 := mock.NewMockFileAllocator(ctrl)
 	symlinkFactory2 := mock.NewMockSymlinkFactory(ctrl)
@@ -1804,7 +1988,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameCrossDevice2(t *testing.T) {
 	handleAllocator2 := mock.NewMockStatefulHandleAllocator(ctrl)
 	d2Handle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator2)
 	defaultAttributesSetter2 := mock.NewMockDefaultAttributesSetter(ctrl)
-	d2 := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator2, symlinkFactory2, errorLogger2, handleAllocator2, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter2.Call, virtual.NoNamedAttributesFactory)
+	d2 := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator2, symlinkFactory2, errorLogger2, handleAllocator2, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter2.Call, virtual.NoNamedAttributesFactory)
 
 	// It should not be possible to rename directories from one
 	// hierarchy to another, as this completely messes up
@@ -1854,7 +2038,7 @@ func TestInMemoryPrepopulatedDirectoryVirtualRemove(t *testing.T) {
 	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
 	dHandle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
 	defaultAttributesSetter := mock.NewMockDefaultAttributesSetter(ctrl)
-	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
+	d := virtual.NewInMemoryPrepopulatedDirectory(fileAllocator, symlinkFactory, errorLogger, handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, defaultAttributesSetter.Call, virtual.NoNamedAttributesFactory)
 
 	t.Run("NotFound", func(t *testing.T) {
 		// Attempting to remove a file that does not exist.
