@@ -28,6 +28,7 @@ func TestAppleXcodeResolvingRunner(t *testing.T) {
 			"14.2.0.14C18":  "/Applications/Xcode14.app/Contents/Developer",
 		},
 		sdkRootResolver.Call,
+		/* skipIfDeveloperDir = */ false,
 	)
 
 	response := &runner_pb.RunResponse{
@@ -51,8 +52,8 @@ func TestAppleXcodeResolvingRunner(t *testing.T) {
 	})
 
 	t.Run("DeveloperDirAlreadySet", func(t *testing.T) {
-		// If DEVELOPER_DIR is already set, this decorator should have
-		// no effect.
+		// If DEVELOPER_DIR is already set and there is no SDK to
+		// resolve, this decorator should have no effect.
 		request := &runner_pb.RunRequest{
 			Arguments: runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
 			EnvironmentVariables: newPlainEnvironment(map[string]string{
@@ -63,6 +64,57 @@ func TestAppleXcodeResolvingRunner(t *testing.T) {
 		baseRunner.EXPECT().Run(ctx, testutil.EqProto(t, request)).Return(response, nil)
 
 		observedResponse, err := xcodeRunner.Run(ctx, request)
+		require.NoError(t, err)
+		testutil.RequireEqualProto(t, response, observedResponse)
+	})
+
+	t.Run("DeveloperDirAlreadySetWithSDKPlatform", func(t *testing.T) {
+		// If DEVELOPER_DIR is already set, SDKROOT should still
+		// be inferred, using the developer directory provided by
+		// the action. XCODE_VERSION_OVERRIDE should be ignored.
+		sdkRootResolver.EXPECT().Call(ctx, "/some/path", "iphonesimulator").
+			Return("/some/path/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator16.2.sdk", nil)
+		baseRunner.EXPECT().Run(ctx, testutil.EqProto(t, &runner_pb.RunRequest{
+			Arguments: runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{
+				"APPLE_SDK_PLATFORM":     "iPhoneSimulator",
+				"DEVELOPER_DIR":          "/some/path",
+				"SDKROOT":                "/some/path/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator16.2.sdk",
+				"XCODE_VERSION_OVERRIDE": "12.5.1.12E507",
+			}),
+		})).Return(response, nil)
+
+		observedResponse, err := xcodeRunner.Run(ctx, &runner_pb.RunRequest{
+			Arguments: runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{
+				"APPLE_SDK_PLATFORM":     "iPhoneSimulator",
+				"DEVELOPER_DIR":          "/some/path",
+				"XCODE_VERSION_OVERRIDE": "12.5.1.12E507",
+			}),
+		})
+		require.NoError(t, err)
+		testutil.RequireEqualProto(t, response, observedResponse)
+	})
+
+	t.Run("SkipIfDeveloperDir", func(t *testing.T) {
+		// If configured to do so, actions that already have
+		// DEVELOPER_DIR set should be left unmodified.
+		skippingXcodeRunner := runner.NewAppleXcodeResolvingRunner(
+			baseRunner,
+			map[string]string{},
+			sdkRootResolver.Call,
+			/* skipIfDeveloperDir = */ true,
+		)
+		request := &runner_pb.RunRequest{
+			Arguments: runner.NewPlainStringTemplates([]string{"cc", "-o", "hello.o", "hello.c"}),
+			EnvironmentVariables: newPlainEnvironment(map[string]string{
+				"APPLE_SDK_PLATFORM": "MacOSX",
+				"DEVELOPER_DIR":      "/some/path",
+			}),
+		}
+		baseRunner.EXPECT().Run(ctx, testutil.EqProto(t, request)).Return(response, nil)
+
+		observedResponse, err := skippingXcodeRunner.Run(ctx, request)
 		require.NoError(t, err)
 		testutil.RequireEqualProto(t, response, observedResponse)
 	})

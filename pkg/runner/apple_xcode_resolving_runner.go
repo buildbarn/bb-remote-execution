@@ -98,6 +98,7 @@ type appleXcodeResolvingRunner struct {
 	developerDirectories map[string]string
 	supportedVersions    string
 	sdkRootResolver      AppleXcodeSDKRootResolver
+	skipIfDeveloperDir   bool
 }
 
 // NewAppleXcodeResolvingRunner creates a decorator for RunnerServer
@@ -113,7 +114,7 @@ type appleXcodeResolvingRunner struct {
 // This decorator implements the convention that is used by Bazel. For
 // local execution, Bazel implements similar logic as part of class
 // com.google.devtools.build.lib.exec.local.XcodeLocalEnvProvider.
-func NewAppleXcodeResolvingRunner(base runner_pb.RunnerServer, developerDirectories map[string]string, sdkRootResolver AppleXcodeSDKRootResolver) runner_pb.RunnerServer {
+func NewAppleXcodeResolvingRunner(base runner_pb.RunnerServer, developerDirectories map[string]string, sdkRootResolver AppleXcodeSDKRootResolver, skipIfDeveloperDir bool) runner_pb.RunnerServer {
 	// Create a sorted list of all Xcode versions, to display as
 	// part of error messages.
 	supportedVersions := make([]string, 0, len(developerDirectories))
@@ -127,6 +128,7 @@ func NewAppleXcodeResolvingRunner(base runner_pb.RunnerServer, developerDirector
 		developerDirectories: developerDirectories,
 		supportedVersions:    fmt.Sprintf("%v", supportedVersions),
 		sdkRootResolver:      sdkRootResolver,
+		skipIfDeveloperDir:   skipIfDeveloperDir,
 	}
 }
 
@@ -134,26 +136,39 @@ func (r *appleXcodeResolvingRunner) Run(ctx context.Context, oldRequest *runner_
 	// Check whether we need to infer DEVELOPER_DIR from
 	// XCODE_VERSION_OVERRIDE.
 	oldEnvironmentVariables := oldRequest.EnvironmentVariables
-	_, hasDeveloperDir := oldEnvironmentVariables[environmentVariableDeveloperDirectory]
-	xcodeVersionTemplate, hasXcodeVersion := oldEnvironmentVariables[environmentVariableXcodeVersion]
-	if hasDeveloperDir || !hasXcodeVersion {
-		return r.RunnerServer.Run(ctx, oldRequest)
-	}
-	xcodeVersion, ok := GetPlainString(xcodeVersionTemplate)
-	if !ok {
-		return nil, status.Errorf(codes.InvalidArgument, "Environment variable %#v must not contain directives", environmentVariableXcodeVersion)
-	}
-
-	developerDir, ok := r.developerDirectories[xcodeVersion]
-	if !ok {
-		// Bazel 8.3 and later also allow XCODE_VERSION_OVERRIDE
-		// to be set to a DEVELOPER_DIR path. This can be used
-		// to force the use of a specific copy of Xcode.
-		developerDirBuilder, scopeWalker := path.EmptyBuilder.Join(path.NewAbsoluteScopeWalker(path.VoidComponentWalker))
-		if err := path.Resolve(path.UNIXFormat.NewParser(xcodeVersion), scopeWalker); err != nil {
-			return nil, status.Errorf(codes.FailedPrecondition, "Attempted to use Xcode installation with version %#v, while only %s are supported", xcodeVersion, r.supportedVersions)
+	developerDirTemplate, hasDeveloperDir := oldEnvironmentVariables[environmentVariableDeveloperDirectory]
+	var developerDir string
+	if hasDeveloperDir {
+		// The action already provides DEVELOPER_DIR. Use it to
+		// infer SDKROOT, just like Bazel does for local execution.
+		if r.skipIfDeveloperDir {
+			return r.RunnerServer.Run(ctx, oldRequest)
 		}
-		developerDir = developerDirBuilder.GetUNIXString()
+		var ok bool
+		if developerDir, ok = GetPlainString(developerDirTemplate); !ok {
+			return nil, status.Errorf(codes.InvalidArgument, "Environment variable %#v must not contain directives", environmentVariableDeveloperDirectory)
+		}
+	} else {
+		xcodeVersionTemplate, hasXcodeVersion := oldEnvironmentVariables[environmentVariableXcodeVersion]
+		if !hasXcodeVersion {
+			return r.RunnerServer.Run(ctx, oldRequest)
+		}
+		xcodeVersion, ok := GetPlainString(xcodeVersionTemplate)
+		if !ok {
+			return nil, status.Errorf(codes.InvalidArgument, "Environment variable %#v must not contain directives", environmentVariableXcodeVersion)
+		}
+
+		developerDir, ok = r.developerDirectories[xcodeVersion]
+		if !ok {
+			// Bazel 8.3 and later also allow XCODE_VERSION_OVERRIDE
+			// to be set to a DEVELOPER_DIR path. This can be used
+			// to force the use of a specific copy of Xcode.
+			developerDirBuilder, scopeWalker := path.EmptyBuilder.Join(path.NewAbsoluteScopeWalker(path.VoidComponentWalker))
+			if err := path.Resolve(path.UNIXFormat.NewParser(xcodeVersion), scopeWalker); err != nil {
+				return nil, status.Errorf(codes.FailedPrecondition, "Attempted to use Xcode installation with version %#v, while only %s are supported", xcodeVersion, r.supportedVersions)
+			}
+			developerDir = developerDirBuilder.GetUNIXString()
+		}
 	}
 
 	var newRequest runner_pb.RunRequest
