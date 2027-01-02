@@ -13,7 +13,7 @@ require (
 	github.com/bazelbuild/buildtools v0.0.0-20260904073137-eaa4d125b423
 	github.com/bazelbuild/remote-apis v0.0.0-20261207155247-78a9395b6530
 	github.com/bazelbuild/rules_go v0.65.0
-	github.com/buildbarn/bb-storage v0.0.0-20261223140431-9480ab9f7bd1
+	github.com/buildbarn/bb-storage v0.0.0-20261230204741-ec2d2c4e8b68
 	github.com/buildbarn/go-xdr v0.0.0-20261005144839-a2095890273e
 	github.com/golang/protobuf v1.5.4
 	github.com/google/uuid v1.6.0
@@ -86,8 +86,8 @@ require (
 	github.com/google/safeopen v0.0.0-20260327150837-43626d6f4685 // indirect
 	github.com/googleapis/enterprise-certificate-proxy v0.3.26 // indirect
 	github.com/googleapis/gax-go/v2 v2.27.1 // indirect
-	github.com/grpc-ecosystem/go-grpc-middleware v1.4.0 // indirect
-	github.com/grpc-ecosystem/go-grpc-prometheus v1.2.0 // indirect
+	github.com/grpc-ecosystem/go-grpc-middleware/providers/prometheus v1.1.2-0.20261223050629-78406d91ec48 // indirect
+	github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.5-0.20261224022737-423b6cff21b3 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.34.0 // indirect
 	github.com/jhump/protoreflect/v2 v2.0.1 // indirect
 	github.com/jmespath/go-jmespath v0.4.0 // indirect
