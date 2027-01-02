@@ -55,10 +55,12 @@ func NewQuotaEnforcingFilePool(base FilePool, maximumFileCount, maximumTotalSize
 
 func (fp *quotaEnforcingFilePool) NewFile(holeSource HoleSource, size uint64) (filesystem.FileReadWriter, error) {
 	if !fp.filesRemaining.allocate(1) {
+		holeSource.Close()
 		return nil, status.Error(codes.InvalidArgument, "File count quota reached")
 	}
 	if size > 0 && !fp.bytesRemaining.allocate(size) {
 		fp.filesRemaining.release(1)
+		holeSource.Close()
 		return nil, status.Error(codes.InvalidArgument, "File size quota reached")
 	}
 	f, err := fp.base.NewFile(holeSource, size)
