@@ -63,9 +63,7 @@ func createWinFSPWithAttributesForTest(t *testing.T, terminationGroup program.Gr
 			Backend:   &virtual_pb.MountConfiguration_Winfsp{},
 		},
 		"winfsp_integration_test",
-		/* rootDirectory = */ virtual_configuration.LongAttributeCaching,
-		/* childDirectories = */ virtual_configuration.LongAttributeCaching,
-		/* leaves = */ virtual_configuration.NoAttributeCaching,
+		/* leavesAttributeCaching = */ false,
 		caseSensitive,
 	)
 	require.NoError(t, err, "Failed to create WinFSP mount")
