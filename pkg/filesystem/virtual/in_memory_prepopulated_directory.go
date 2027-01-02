@@ -328,8 +328,9 @@ type inMemoryPrepopulatedDirectory struct {
 	// holding the locks of both the old and new parent, while
 	// deleting it requires holding the directory's own lock.
 	parent atomic.Pointer[inMemoryPrepopulatedDirectory]
-	// The entry of this directory in its parent. Embedding it saves
-	// a heap allocation. It is protected by the lock of the parent.
+	// The entry of this directory in its parent. Embedding it allows
+	// the directory to know its own name, and also saves a heap
+	// allocation. It is protected by the lock of the parent.
 	entryInParent inMemoryDirectoryEntry
 
 	lock                   sync.Mutex
