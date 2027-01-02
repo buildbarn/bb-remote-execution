@@ -1741,6 +1741,69 @@ func TestInMemoryPrepopulatedDirectoryVirtualRenameSelfDirectory(t *testing.T) {
 		})
 }
 
+func TestInMemoryPrepopulatedDirectoryVirtualRenameIntoItself(t *testing.T) {
+	ctrl, ctx := gomock.WithContext(context.Background(), t)
+
+	handleAllocator := mock.NewMockStatefulHandleAllocator(ctrl)
+	expectMkdir := func() *mock.MockStatefulDirectoryHandle {
+		handle := inMemoryPrepopulatedDirectoryExpectMkdir(ctrl, handleAllocator)
+		handle.EXPECT().NotifyEntries(gomock.Any()).AnyTimes()
+		return handle
+	}
+	expectMkdir()
+	d := virtual.NewInMemoryPrepopulatedDirectory(mock.NewMockFileAllocator(ctrl), mock.NewMockSymlinkFactory(ctrl), mock.NewMockErrorLogger(ctrl), handleAllocator, sort.Sort, hiddenFilesPatternForTesting.MatchString, clock.SystemClock, virtual.CaseSensitiveComponentNormalizer, virtual.LookupRootDirectoryParent, mock.NewMockDefaultAttributesSetter(ctrl).Call, virtual.NoNamedAttributesFactory)
+
+	// Create directories "a/b/c" and "d".
+	expectMkdir()
+	a, err := d.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("a"))
+	require.NoError(t, err)
+	expectMkdir()
+	b, err := a.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("b"))
+	require.NoError(t, err)
+	cHandle := expectMkdir()
+	_, err = b.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("c"))
+	require.NoError(t, err)
+	expectMkdir()
+	otherDirectory, err := d.CreateAndEnterPrepopulatedDirectory(path.MustNewComponent("d"))
+	require.NoError(t, err)
+
+	requireLocation := func(directory, expectedParent virtual.Directory, expectedName string) {
+		parent, name, s := directory.VirtualLookupParent()
+		require.Equal(t, virtual.StatusOK, s)
+		require.True(t, parent == expectedParent)
+		require.Equal(t, path.MustNewComponent(expectedName), name)
+	}
+
+	// Moving a directory into itself or one of its descendants
+	// would create a cycle, and should thus be rejected. This
+	// should leave the directory in place.
+	_, _, s := d.VirtualRename(ctx, path.MustNewComponent("a"), a, path.MustNewComponent("new"))
+	require.Equal(t, virtual.StatusErrInval, s)
+	_, _, s = d.VirtualRename(ctx, path.MustNewComponent("a"), b, path.MustNewComponent("new"))
+	require.Equal(t, virtual.StatusErrInval, s)
+
+	// The same applies when replacing an existing empty directory.
+	_, _, s = d.VirtualRename(ctx, path.MustNewComponent("a"), b, path.MustNewComponent("c"))
+	require.Equal(t, virtual.StatusErrInval, s)
+	requireLocation(a, d, "a")
+	requireLocation(b, a, "b")
+
+	// Moving it elsewhere should still be permitted, both towards
+	// the root and into an unrelated directory.
+	_, _, s = a.VirtualRename(ctx, path.MustNewComponent("b"), d, path.MustNewComponent("b"))
+	require.Equal(t, virtual.StatusOK, s)
+	requireLocation(b, d, "b")
+	_, _, s = d.VirtualRename(ctx, path.MustNewComponent("a"), otherDirectory, path.MustNewComponent("a"))
+	require.Equal(t, virtual.StatusOK, s)
+	requireLocation(a, otherDirectory, "a")
+
+	// As "b" is no longer inside "a", "a" may now be moved into it.
+	cHandle.EXPECT().Release()
+	_, _, s = otherDirectory.VirtualRename(ctx, path.MustNewComponent("a"), b, path.MustNewComponent("c"))
+	require.Equal(t, virtual.StatusOK, s)
+	requireLocation(a, b, "c")
+}
+
 func TestInMemoryPrepopulatedDirectoryVirtualRenameSelfFile(t *testing.T) {
 	ctrl, ctx := gomock.WithContext(context.Background(), t)
 
