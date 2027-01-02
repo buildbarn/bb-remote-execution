@@ -949,9 +949,9 @@ func (i *inMemoryPrepopulatedDirectory) VirtualLookupParent() (Directory, path.C
 		currentParent := i.parent.Load()
 		if currentParent == parent {
 			if parent == i {
-				lookupParent := i.subtree.filesystem.lookupParent
+				filesystem := i.subtree.filesystem
 				i.lock.Unlock()
-				return lookupParent()
+				return filesystem.lookupParent()
 			}
 			name := i.entryInParent.name
 			parent.lock.Unlock()
