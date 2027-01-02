@@ -148,6 +148,53 @@ func TestSimpleRawFileSystemLookup(t *testing.T) {
 			},
 		}, entryOut)
 	})
+
+	t.Run("TimestampRange", func(t *testing.T) {
+		// Timestamps prior to 1970 must be encoded with a
+		// negative number of seconds, and a non-negative number
+		// of nanoseconds. Timestamps that are too far away from
+		// 1970 to be represented as a 64-bit number of
+		// nanoseconds should also be supported.
+		childFile := mock.NewMockVirtualLeaf(ctrl)
+		for _, expected := range []struct {
+			seconds     int64
+			nanoseconds uint32
+		}{
+			{-2, 500000000},
+			{-1, 0},
+			{0, 999999999},
+			{-62135596800, 1},
+			{32503680000, 123456789},
+		} {
+			rootDirectory.EXPECT().VirtualLookup(gomock.Any(), path.MustNewComponent("file"), fuse.AttributesMaskForFUSEAttr, gomock.Any()).DoAndReturn(
+				func(ctx context.Context, name path.Component, requested virtual.AttributesMask, out *virtual.Attributes) (virtual.DirectoryChild, virtual.Status) {
+					out.SetFileType(filesystem.FileTypeRegularFile)
+					out.SetInodeNumber(789)
+					out.SetLastDataModificationTime(time.Unix(expected.seconds, int64(expected.nanoseconds)))
+					out.SetLinkCount(1)
+					out.SetPermissions(virtual.PermissionsRead)
+					out.SetSizeBytes(1300)
+					return virtual.DirectoryChild{}.FromLeaf(childFile), virtual.StatusOK
+				},
+			)
+
+			var entryOut go_fuse.EntryOut
+			require.Equal(t, go_fuse.OK, rfs.Lookup(nil, &go_fuse.InHeader{
+				NodeId: go_fuse.FUSE_ROOT_ID,
+			}, "file", &entryOut))
+			require.Equal(t, go_fuse.EntryOut{
+				NodeId: 789,
+				Attr: go_fuse.Attr{
+					Mode:      go_fuse.S_IFREG | 0o444,
+					Ino:       789,
+					Mtime:     uint64(expected.seconds),
+					Mtimensec: expected.nanoseconds,
+					Nlink:     1,
+					Size:      1300,
+				},
+			}, entryOut)
+		}
+	})
 }
 
 func TestSimpleRawFileSystemForget(t *testing.T) {

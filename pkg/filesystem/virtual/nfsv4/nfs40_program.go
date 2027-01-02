@@ -1008,14 +1008,14 @@ func (s *compoundState) opClose(args *nfsv4.Close4args) nfsv4.Close4res {
 	if st != nfsv4.NFS4_OK {
 		return &nfsv4.Close4res_default{Status: st}
 	}
-	transaction, lastResponse, st := oos.startTransaction(p, args.Seqid, &ll, unconfirmedOpenOwnerPolicyDeny)
-	if st != nfsv4.NFS4_OK {
+	transaction, lastResponse := oos.startTransaction(p, args.Seqid, &ll, unconfirmedOpenOwnerPolicyDeny)
+	if transaction == nil {
 		if r, ok := lastResponse.(nfsv4.Close4res); ok {
 			if okResponse, ok := lastResponse.(*nfsv4.Close4res_NFS4_OK); !ok || isNextStateID(&okResponse.OpenStateid, &args.OpenStateid) {
 				return r
 			}
 		}
-		return &nfsv4.Close4res_default{Status: st}
+		return &nfsv4.Close4res_default{Status: nfsv4.NFS4ERR_BAD_SEQID}
 	}
 	response, closedFile := s.txClose(openStateID, &ll)
 	transaction.complete(&openOwnerLastResponse{
@@ -1213,12 +1213,12 @@ func (s *compoundState) opLock(args *nfsv4.Lock4args) nfsv4.Lock4res {
 			return &nfsv4.Lock4res_default{Status: st}
 		}
 
-		transaction, lastResponse, st := oos.startTransaction(p, owner.OpenSeqid, &ll, unconfirmedOpenOwnerPolicyDeny)
-		if st != nfsv4.NFS4_OK {
+		transaction, lastResponse := oos.startTransaction(p, owner.OpenSeqid, &ll, unconfirmedOpenOwnerPolicyDeny)
+		if transaction == nil {
 			if r, ok := lastResponse.(nfsv4.Lock4res); ok {
 				return r
 			}
-			return &nfsv4.Lock4res_default{Status: st}
+			return &nfsv4.Lock4res_default{Status: nfsv4.NFS4ERR_BAD_SEQID}
 		}
 		response := s.txLockInitial(args, openStateID, owner)
 		transaction.complete(&openOwnerLastResponse{
@@ -1238,14 +1238,14 @@ func (s *compoundState) opLock(args *nfsv4.Lock4args) nfsv4.Lock4res {
 			return &nfsv4.Lock4res_default{Status: st}
 		}
 
-		transaction, lastResponse, st := los.startTransaction(p, owner.LockSeqid, false)
-		if st != nfsv4.NFS4_OK {
+		transaction, lastResponse := los.startTransaction(p, owner.LockSeqid, false)
+		if transaction == nil {
 			if r, ok := lastResponse.(nfsv4.Lock4res); ok {
 				if okResponse, ok := lastResponse.(*nfsv4.Lock4res_NFS4_OK); !ok || isNextStateID(&okResponse.Resok4.LockStateid, &owner.LockStateid) {
 					return r
 				}
 			}
-			return &nfsv4.Lock4res_default{Status: st}
+			return &nfsv4.Lock4res_default{Status: nfsv4.NFS4ERR_BAD_SEQID}
 		}
 		response := s.txLockSuccessive(args, lockStateID, owner)
 		transaction.complete(response)
@@ -1295,15 +1295,15 @@ func (s *compoundState) txLockInitial(args *nfsv4.Lock4args, openStateID nfs40Re
 
 	// Start a nested transaction on the lock-owner.
 	p := s.program
-	transaction, lastResponse, st := los.startTransaction(p, owner.LockSeqid, initialTransaction)
-	if st != nfsv4.NFS4_OK {
+	transaction, lastResponse := los.startTransaction(p, owner.LockSeqid, initialTransaction)
+	if transaction == nil {
 		if initialTransaction {
 			panic("Failed to start transaction on a new lock-owner, which is impossible. This would cause the lock-owner to leak.")
 		}
 		if r, ok := lastResponse.(nfsv4.Lock4res); ok {
 			return r
 		}
-		return &nfsv4.Lock4res_default{Status: st}
+		return &nfsv4.Lock4res_default{Status: nfsv4.NFS4ERR_BAD_SEQID}
 	}
 
 	// Create a new lock-owner file. Set the sequence ID to zero, as
@@ -1326,7 +1326,7 @@ func (s *compoundState) txLockInitial(args *nfsv4.Lock4args, openStateID nfs40Re
 	// lock-owner file. This may also remove the lock-owner if it
 	// references no other files.
 	if response.GetStatus() != nfsv4.NFS4_OK {
-		if lofs.lockCount > 0 {
+		if lofs.lockCount.count > 0 {
 			panic("Failed to acquire lock on a newly created lock-owner file, yet its lock count is non-zero")
 		}
 		lofs.remove(p, nil)
@@ -1343,13 +1343,8 @@ func (s *compoundState) txLockSuccessive(args *nfsv4.Lock4args, lockStateID nfs4
 }
 
 func (s *compoundState) txLockCommon(args *nfsv4.Lock4args, lofs *nfs40LockOwnerFileState) nfsv4.Lock4res {
-	lockCount, res := lofs.openOwnerFile.openedFile.Lock(&lofs.lockOwner.owner, args.Offset, args.Length, args.Locktype)
-	if res != nil {
+	if res := lofs.openOwnerFile.openedFile.Lock(&lofs.lockOwner.owner, &lofs.lockCount, args.Offset, args.Length, args.Locktype); res != nil {
 		return res
-	}
-	lofs.lockCount += lockCount
-	if lofs.lockCount < 0 {
-		panic("Negative lock count")
 	}
 	lofs.stateID.seqID = nextSeqID(lofs.stateID.seqID)
 	p := s.program
@@ -1409,14 +1404,14 @@ func (s *compoundState) opLocku(args *nfsv4.Locku4args) nfsv4.Locku4res {
 		return &nfsv4.Locku4res_default{Status: st}
 	}
 
-	transaction, lastResponse, st := los.startTransaction(p, args.Seqid, false)
-	if st != nfsv4.NFS4_OK {
+	transaction, lastResponse := los.startTransaction(p, args.Seqid, false)
+	if transaction == nil {
 		if r, ok := lastResponse.(nfsv4.Locku4res); ok {
 			if okResponse, ok := lastResponse.(*nfsv4.Locku4res_NFS4_OK); !ok || isNextStateID(&okResponse.LockStateid, &args.LockStateid) {
 				return r
 			}
 		}
-		return &nfsv4.Locku4res_default{Status: st}
+		return &nfsv4.Locku4res_default{Status: nfsv4.NFS4ERR_BAD_SEQID}
 	}
 	response := s.txLocku(args, lockStateID)
 	transaction.complete(response)
@@ -1428,13 +1423,8 @@ func (s *compoundState) txLocku(args *nfsv4.Locku4args, lockStateID nfs40Regular
 	if st != nfsv4.NFS4_OK {
 		return &nfsv4.Locku4res_default{Status: st}
 	}
-	lockCountDelta, st := lofs.openOwnerFile.openedFile.Unlock(&lofs.lockOwner.owner, args.Offset, args.Length)
-	if st != nfsv4.NFS4_OK {
+	if st := lofs.openOwnerFile.openedFile.Unlock(&lofs.lockOwner.owner, args.Offset, args.Length); st != nfsv4.NFS4_OK {
 		return &nfsv4.Locku4res_default{Status: st}
-	}
-	lofs.lockCount += lockCountDelta
-	if lofs.lockCount < 0 {
-		panic("Negative lock count")
 	}
 	lofs.stateID.seqID = nextSeqID(lofs.stateID.seqID)
 	p := s.program
@@ -1529,13 +1519,33 @@ func (s *compoundState) opOpen(ctx context.Context, args *nfsv4.Open4args) nfsv4
 		}
 	}
 
-	transaction, lastResponse, st := oos.startTransaction(p, args.Seqid, &ll, unconfirmedOpenOwnerPolicyReinitialize)
-	if st != nfsv4.NFS4_OK {
+	transaction, lastResponse := oos.startTransaction(p, args.Seqid, &ll, unconfirmedOpenOwnerPolicyReinitialize)
+	if transaction == nil {
 		if r, ok := lastResponse.(nfsv4.Open4res); ok {
-			// Last call was also an OPEN. Return cached response.
+			// Last call was also an OPEN. Return cached
+			// response. As a successful OPEN also changes
+			// the current file handle, restore it as well.
+			// Otherwise any subsequent operations in the
+			// same COMPOUND would be applied against the
+			// parent directory.
+			//
+			// The state ID in the response is guaranteed to
+			// be resolvable, as closing the file would have
+			// caused the cached response to be discarded.
+			if okResponse, ok := r.(*nfsv4.Open4res_NFS4_OK); ok {
+				openStateID, st := p.internalizeRegularStateID(&okResponse.Resok4.Stateid)
+				if st != nfsv4.NFS4_OK {
+					panic("Cached OPEN response contains an invalid state ID")
+				}
+				openedFile := p.openOwnerFilesByOther[openStateID.other].openedFile
+				s.currentFileHandle = nfs40FileHandle{
+					handle: openedFile.GetHandle(),
+					node:   virtual.DirectoryChild{}.FromLeaf(openedFile.GetLeaf()),
+				}
+			}
 			return r
 		}
-		return &nfsv4.Open4res_default{Status: st}
+		return &nfsv4.Open4res_default{Status: nfsv4.NFS4ERR_BAD_SEQID}
 	}
 	response := s.txOpen(ctx, args, oos, &ll)
 	transaction.complete(&openOwnerLastResponse{
@@ -1792,14 +1802,14 @@ func (s *compoundState) opOpenConfirm(args *nfsv4.OpenConfirm4args) nfsv4.OpenCo
 	if st != nfsv4.NFS4_OK {
 		return &nfsv4.OpenConfirm4res_default{Status: st}
 	}
-	transaction, lastResponse, st := oos.startTransaction(p, args.Seqid, &ll, unconfirmedOpenOwnerPolicyAllow)
-	if st != nfsv4.NFS4_OK {
+	transaction, lastResponse := oos.startTransaction(p, args.Seqid, &ll, unconfirmedOpenOwnerPolicyAllow)
+	if transaction == nil {
 		if r, ok := lastResponse.(nfsv4.OpenConfirm4res); ok {
 			if okResponse, ok := lastResponse.(*nfsv4.OpenConfirm4res_NFS4_OK); !ok || isNextStateID(&okResponse.Resok4.OpenStateid, &args.OpenStateid) {
 				return r
 			}
 		}
-		return &nfsv4.OpenConfirm4res_default{Status: st}
+		return &nfsv4.OpenConfirm4res_default{Status: nfsv4.NFS4ERR_BAD_SEQID}
 	}
 	response := s.txOpenConfirm(openStateID)
 	transaction.complete(&openOwnerLastResponse{
@@ -1841,14 +1851,14 @@ func (s *compoundState) opOpenDowngrade(args *nfsv4.OpenDowngrade4args) nfsv4.Op
 	if st != nfsv4.NFS4_OK {
 		return &nfsv4.OpenDowngrade4res_default{Status: st}
 	}
-	transaction, lastResponse, st := oos.startTransaction(p, args.Seqid, &ll, unconfirmedOpenOwnerPolicyDeny)
-	if st != nfsv4.NFS4_OK {
+	transaction, lastResponse := oos.startTransaction(p, args.Seqid, &ll, unconfirmedOpenOwnerPolicyDeny)
+	if transaction == nil {
 		if r, ok := lastResponse.(nfsv4.OpenDowngrade4res); ok {
 			if okResponse, ok := lastResponse.(*nfsv4.OpenDowngrade4res_NFS4_OK); !ok || isNextStateID(&okResponse.Resok4.OpenStateid, &args.OpenStateid) {
 				return r
 			}
 		}
-		return &nfsv4.OpenDowngrade4res_default{Status: st}
+		return &nfsv4.OpenDowngrade4res_default{Status: nfsv4.NFS4ERR_BAD_SEQID}
 	}
 	response := s.txOpenDowngrade(args, openStateID, &ll)
 	transaction.complete(&openOwnerLastResponse{
@@ -2030,7 +2040,7 @@ func (s *compoundState) opReleaseLockowner(args *nfsv4.ReleaseLockowner4args) nf
 		//
 		// More details: RFC 7530, section 16.37.4, last sentence.
 		for _, lofs := range los.files {
-			if lofs.lockCount > 0 {
+			if lofs.lockCount.count > 0 {
 				return nfsv4.ReleaseLockowner4res{Status: nfsv4.NFS4ERR_LOCKS_HELD}
 			}
 		}
@@ -2795,7 +2805,17 @@ const (
 	unconfirmedOpenOwnerPolicyReinitialize
 )
 
-func (oos *nfs40OpenOwnerState) startTransaction(p *nfs40Program, seqID nfsv4.Seqid4, ll *leavesToClose, policy unconfirmedOpenOwnerPolicy) (*openOwnerTransaction, interface{}, nfsv4.Nfsstat4) {
+// startTransaction attempts to start a new transaction against the
+// open-owner. There are three possible outcomes:
+//
+//   - A new transaction is started. The transaction is non-nil, and must
+//     be completed by the caller.
+//   - The request is a replay of the last one. The transaction is nil,
+//     while the cached response is non-nil. The caller must check that
+//     the cached response is of the right type before returning it.
+//   - The sequence ID is invalid. Both are nil, and the caller must
+//     return NFS4ERR_BAD_SEQID.
+func (oos *nfs40OpenOwnerState) startTransaction(p *nfs40Program, seqID nfsv4.Seqid4, ll *leavesToClose, policy unconfirmedOpenOwnerPolicy) (*openOwnerTransaction, interface{}) {
 	if oos.currentTransactionWait != nil {
 		panic("Attempted to start a new transaction while another one is in progress")
 	}
@@ -2807,23 +2827,23 @@ func (oos *nfs40OpenOwnerState) startTransaction(p *nfs40Program, seqID nfsv4.Se
 		// the caller.
 		//
 		// More details: RFC 7530, section 9.1.9, bullet point 3.
-		return nil, lastResponse.response, nfsv4.NFS4ERR_BAD_SEQID
+		return nil, lastResponse.response
 	}
 
 	if oos.confirmed {
 		// For confirmed open-owners, only permit operations
 		// that start the next transaction.
 		if seqID != nextSeqID(oos.lastSeqID) {
-			return nil, nil, nfsv4.NFS4ERR_BAD_SEQID
+			return nil, nil
 		}
 	} else {
 		switch policy {
 		case unconfirmedOpenOwnerPolicyAllow:
 			if seqID != nextSeqID(oos.lastSeqID) {
-				return nil, nil, nfsv4.NFS4ERR_BAD_SEQID
+				return nil, nil
 			}
 		case unconfirmedOpenOwnerPolicyDeny:
-			return nil, nil, nfsv4.NFS4ERR_BAD_SEQID
+			return nil, nil
 		case unconfirmedOpenOwnerPolicyReinitialize:
 			oos.reinitialize(p, ll)
 		}
@@ -2853,7 +2873,7 @@ func (oos *nfs40OpenOwnerState) startTransaction(p *nfs40Program, seqID nfsv4.Se
 		state:   oos,
 		seqID:   seqID,
 		wait:    wait,
-	}, nil, nfsv4.NFS4_OK
+	}, nil
 }
 
 // openOwnerTransaction is a helper object for completing a transaction
@@ -3006,7 +3026,17 @@ func (los *nfs40LockOwnerState) forgetLastResponse(p *nfs40Program) {
 	los.lastResponse = nil
 }
 
-func (los *nfs40LockOwnerState) startTransaction(p *nfs40Program, seqID nfsv4.Seqid4, initialTransaction bool) (*lockOwnerTransaction, interface{}, nfsv4.Nfsstat4) {
+// startTransaction attempts to start a new transaction against the
+// lock-owner. There are three possible outcomes:
+//
+//   - A new transaction is started. The transaction is non-nil, and must
+//     be completed by the caller.
+//   - The request is a replay of the last one. The transaction is nil,
+//     while the cached response is non-nil. The caller must check that
+//     the cached response is of the right type before returning it.
+//   - The sequence ID is invalid. Both are nil, and the caller must
+//     return NFS4ERR_BAD_SEQID.
+func (los *nfs40LockOwnerState) startTransaction(p *nfs40Program, seqID nfsv4.Seqid4, initialTransaction bool) (*lockOwnerTransaction, interface{}) {
 	if lastResponse := los.lastResponse; lastResponse != nil && seqID == los.lastSeqID {
 		// Replay of the last request, meaning we should return
 		// a cached response. This can only be done when the
@@ -3014,11 +3044,11 @@ func (los *nfs40LockOwnerState) startTransaction(p *nfs40Program, seqID nfsv4.Se
 		// the caller.
 		//
 		// More details: RFC 7530, section 9.1.9, bullet point 3.
-		return nil, lastResponse, nfsv4.NFS4ERR_BAD_SEQID
+		return nil, lastResponse
 	}
 
 	if !initialTransaction && seqID != nextSeqID(los.lastSeqID) {
-		return nil, nil, nfsv4.NFS4ERR_BAD_SEQID
+		return nil, nil
 	}
 
 	// Start a new transaction. Because the client has sent a
@@ -3035,7 +3065,7 @@ func (los *nfs40LockOwnerState) startTransaction(p *nfs40Program, seqID nfsv4.Se
 		program: p,
 		state:   los,
 		seqID:   seqID,
-	}, nil, nfsv4.NFS4_OK
+	}, nil
 }
 
 type lockOwnerTransaction struct {
@@ -3065,16 +3095,16 @@ type nfs40LockOwnerFileState struct {
 	// Variable fields.
 	lockOwnerIndex int
 	stateID        nfs40RegularStateID
-	lockCount      int
+	lockCount      LockCount
 }
 
 func (lofs *nfs40LockOwnerFileState) remove(p *nfs40Program, ll *leavesToClose) {
-	if lofs.lockCount > 0 {
-		// Lock-owner still has one or more locks held on this
-		// file. Issue an unlock operation that spans the full
-		// range of the file to release all locks at once.
-		lofs.lockCount += lofs.openOwnerFile.openedFile.UnlockAll(&lofs.lockOwner.owner)
-		if lofs.lockCount != 0 {
+	if lofs.lockCount.count > 0 {
+		// Lock-owner still has one or more locks held through
+		// this lock-owner file. Release all of them at once.
+		// Locks acquired through other open-owners remain.
+		lofs.openOwnerFile.openedFile.UnlockAll(&lofs.lockCount)
+		if lofs.lockCount.count != 0 {
 			panic("Failed to release locks")
 		}
 	}
@@ -3482,10 +3512,9 @@ func nfsv4NewComponent(name string) (path.Component, nfsv4.Nfsstat4) {
 
 // timeToNfstime4 converts a timestamp to its NFSv4 equivalent.
 func timeToNfstime4(t time.Time) nfsv4.Nfstime4 {
-	nanos := t.UnixNano()
 	return nfsv4.Nfstime4{
-		Seconds:  nanos / 1e9,
-		Nseconds: uint32(nanos % 1e9),
+		Seconds:  t.Unix(),
+		Nseconds: uint32(t.Nanosecond()),
 	}
 }
 

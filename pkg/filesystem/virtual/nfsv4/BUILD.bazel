@@ -32,6 +32,7 @@ go_library(
 go_test(
     name = "nfsv4_test",
     srcs = [
+        "byte_range_locking_test.go",
         "nfs40_program_test.go",
         "nfs41_program_test.go",
         "system_authenticator_test.go",

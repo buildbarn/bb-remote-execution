@@ -1554,20 +1554,20 @@ type nfs41LockOwnerFileState struct {
 	// Fields that are protected by nfs41ProgramState.clientsLock if
 	// clientIncarnationState.holdCount == 0, and
 	// clientIncarnationState.lock otherwise.
-	lockCount int
+	lockCount LockCount
 	stateID   nfs41RegularStateID
 }
 
-// unlockAndRemove releases any locks in the file that are owned by the
-// lock-owner, and subsequently removes the lock-owner file state. This
+// unlockAndRemove releases any locks in the file that were acquired
+// through this lock-owner file, and subsequently removes the lock-owner file state. This
 // is normally performed when closing the file or forcefully removing
 // the client incarnation due to inactivity.
 func (lofs *nfs41LockOwnerFileState) unlockAndRemove(cis *clientIncarnationState, ll *leavesToClose) {
-	if lofs.lockCount > 0 {
-		// Lock-owner still has one or more locks held on this
-		// file. Issue an unlock operation that spans the full
-		// range of the file to release all locks at once.
-		lofs.lockCount += lofs.openOwnerFile.openedFile.UnlockAll(&lofs.lockOwner.owner)
+	if lofs.lockCount.count > 0 {
+		// Lock-owner still has one or more locks held through
+		// this lock-owner file. Release all of them at once.
+		// Locks acquired through other open-owners remain.
+		lofs.openOwnerFile.openedFile.UnlockAll(&lofs.lockCount)
 	}
 	lofs.remove(cis, ll)
 }
@@ -1575,7 +1575,7 @@ func (lofs *nfs41LockOwnerFileState) unlockAndRemove(cis *clientIncarnationState
 // remove the lock-owner file, under the assumption that it currently
 // doesn't hold any locks in the file. This is used by FREE_STATEID.
 func (lofs *nfs41LockOwnerFileState) remove(cis *clientIncarnationState, ll *leavesToClose) {
-	if lofs.lockCount != 0 {
+	if lofs.lockCount.count != 0 {
 		panic("Lock-owner file still holds one or more locks")
 	}
 
@@ -1979,6 +1979,12 @@ func (s *sequenceState) opFreeStateID(args *nfsv4.FreeStateid4args) nfsv4.FreeSt
 	if st := nfs41CompareStateSeqID(stateID.seqID, lofs.stateID.seqID); st != nfsv4.NFS4_OK {
 		return nfsv4.FreeStateid4res{FsrStatus: st}
 	}
+	if lofs.lockCount.count > 0 {
+		// The client should call LOCKU first.
+		//
+		// More details: RFC 8881, section 18.38.3.
+		return nfsv4.FreeStateid4res{FsrStatus: nfsv4.NFS4ERR_LOCKS_HELD}
+	}
 	lofs.remove(cis, &ll)
 	return nfsv4.FreeStateid4res{FsrStatus: nfsv4.NFS4_OK}
 }
@@ -2087,6 +2093,7 @@ func (s *sequenceState) opLock(args *nfsv4.Lock4args) nfsv4.Lock4res {
 				},
 				fileCount: 1,
 			}
+			cis.lockOwnersByOwner[string(lockOwner)] = los
 			defer los.decreaseFileCount()
 		}
 		lofs = oofs.lockOwnerFiles[los]
@@ -2104,27 +2111,27 @@ func (s *sequenceState) opLock(args *nfsv4.Lock4args) nfsv4.Lock4res {
 		return &nfsv4.Lock4res_default{Status: nfsv4.NFS4ERR_BADXDR}
 	}
 
-	lockCountDelta, res := oofs.openedFile.Lock(&los.owner, args.Offset, args.Length, args.Locktype)
-	if res != nil {
-		return res
-	}
-
-	if lofs == nil {
+	isNewLockOwnerFile := lofs == nil
+	if isNewLockOwnerFile {
 		lofs = &nfs41LockOwnerFileState{
 			lockOwner:     los,
 			openOwnerFile: oofs,
-			shareAccess:   oofs.shareCount.clone(oofs.shareAccess),
-			stateID:       cis.newRegularStateID(),
 		}
+	}
+
+	if res := oofs.openedFile.Lock(&los.owner, &lofs.lockCount, args.Offset, args.Length, args.Locktype); res != nil {
+		return res
+	}
+
+	if isNewLockOwnerFile {
+		// Only register the lock-owner file if locking succeeded.
+		lofs.shareAccess = oofs.shareCount.clone(oofs.shareAccess)
+		lofs.stateID = cis.newRegularStateID()
 		oofs.lockOwnerFiles[los] = lofs
 		los.fileCount.increase()
 		cis.lockOwnerFilesByOther[lofs.stateID.other] = lofs
 	}
 
-	lofs.lockCount += lockCountDelta
-	if lofs.lockCount < 0 {
-		panic("Negative lock count")
-	}
 	lofs.stateID.incrementSeqID()
 
 	s.currentFileHandle.stateID = lofs.stateID
@@ -2171,13 +2178,8 @@ func (s *sequenceState) opLockU(args *nfsv4.Locku4args) nfsv4.Locku4res {
 	if st != nfsv4.NFS4_OK {
 		return &nfsv4.Locku4res_default{Status: st}
 	}
-	lockCountDelta, st := lofs.openOwnerFile.openedFile.Unlock(&lofs.lockOwner.owner, args.Offset, args.Length)
-	if st != nfsv4.NFS4_OK {
+	if st := lofs.openOwnerFile.openedFile.Unlock(&lofs.lockOwner.owner, args.Offset, args.Length); st != nfsv4.NFS4_OK {
 		return &nfsv4.Locku4res_default{Status: st}
-	}
-	lofs.lockCount += lockCountDelta
-	if lofs.lockCount < 0 {
-		panic("Negative lock count")
 	}
 	lofs.stateID.incrementSeqID()
 
@@ -2437,7 +2439,7 @@ func (s *sequenceState) opOpenAttr(ctx context.Context, args *nfsv4.Openattr4arg
 }
 
 func (s *sequenceState) opOpenDowngrade(args *nfsv4.OpenDowngrade4args) nfsv4.OpenDowngrade4res {
-	shareAccess, st := nfs40ShareAccessToShareMask(args.ShareAccess)
+	shareAccess, st := nfs41ShareAccessToShareMask(args.ShareAccess)
 	if st != nfsv4.NFS4_OK {
 		return &nfsv4.OpenDowngrade4res_default{Status: st}
 	}

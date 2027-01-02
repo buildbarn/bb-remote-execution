@@ -176,9 +176,8 @@ func populateAttr(attributes *virtual.Attributes, out *fuse.Attr) {
 	out.Mode = toFUSEFileType(attributes.GetFileType())
 
 	if lastDataModificationTime, ok := attributes.GetLastDataModificationTime(); ok {
-		nanos := lastDataModificationTime.UnixNano()
-		out.Mtime = uint64(nanos / 1e9)
-		out.Mtimensec = uint32(nanos % 1e9)
+		out.Mtime = uint64(lastDataModificationTime.Unix())
+		out.Mtimensec = uint32(lastDataModificationTime.Nanosecond())
 	}
 
 	permissions, ok := attributes.GetPermissions()

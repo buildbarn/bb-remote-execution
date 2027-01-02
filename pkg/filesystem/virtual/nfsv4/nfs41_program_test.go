@@ -3850,6 +3850,149 @@ func TestNFS41ProgramCompound_OP_OPEN_DOWNGRADE(t *testing.T) {
 			Status: nfsv4_xdr.NFS4_OK,
 		}, res)
 	})
+
+	t.Run("WantDelegation", func(t *testing.T) {
+		// NFSv4.1 allows share_access to contain flags that
+		// indicate the client's delegation preferences. Just
+		// like for OPEN, these should be ignored.
+		clock.EXPECT().Now().Return(time.Unix(1014, 0)).Times(2)
+		leaf := mock.NewMockVirtualLeaf(ctrl)
+		handleResolverExpectCall(t, handleResolver, []byte{0x3b, 0xd1, 0x68, 0x0c, 0xf5, 0x47, 0x9e, 0x22}, virtual.DirectoryChild{}.FromLeaf(leaf), virtual.StatusOK)
+		leaf.EXPECT().VirtualOpenSelf(ctx, virtual.ShareMaskRead|virtual.ShareMaskWrite, &virtual.OpenExistingOptions{}, virtual.AttributesMask(0), gomock.Any())
+		leaf.EXPECT().VirtualClose(virtual.ShareMaskWrite)
+		leaf.EXPECT().VirtualClose(virtual.ShareMaskRead)
+
+		res, err := program.NfsV4Nfsproc4Compound(ctx, &nfsv4_xdr.Compound4args{
+			Tag:          "all_in_one",
+			Minorversion: 1,
+			Argarray: []nfsv4_xdr.NfsArgop4{
+				&nfsv4_xdr.NfsArgop4_OP_SEQUENCE{
+					Opsequence: nfsv4_xdr.Sequence4args{
+						SaSessionid: [...]byte{
+							0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+							0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
+						},
+						SaSequenceid:    14,
+						SaSlotid:        0,
+						SaHighestSlotid: 0,
+					},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4args{
+						Object: nfsv4_xdr.NfsFh4{0x3b, 0xd1, 0x68, 0x0c, 0xf5, 0x47, 0x9e, 0x22},
+					},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_OPEN{
+					Opopen: nfsv4_xdr.Open4args{
+						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_BOTH,
+						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+						Owner: nfsv4_xdr.OpenOwner4{
+							Owner: []byte{0x8a, 0x40, 0x8f, 0x00, 0x44, 0x1f, 0x6f, 0x9b},
+						},
+						Openhow: &nfsv4_xdr.Openflag4_default{},
+						Claim:   &nfsv4_xdr.OpenClaim4_CLAIM_FH{},
+					},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_OPEN_DOWNGRADE{
+					OpopenDowngrade: nfsv4_xdr.OpenDowngrade4args{
+						OpenStateid: nfsv4_xdr.Stateid4{
+							Seqid: 1,
+							Other: [...]byte{
+								0x00, 0x00, 0x00, 0x00,
+								0x00, 0x00, 0x00, 0x00,
+								0x00, 0x00, 0x00, 0x00,
+							},
+						},
+						ShareAccess: nfsv4_xdr.OPEN4_SHARE_ACCESS_READ | nfsv4_xdr.OPEN4_SHARE_ACCESS_WANT_NO_DELEG,
+						ShareDeny:   nfsv4_xdr.OPEN4_SHARE_DENY_NONE,
+					},
+				},
+				&nfsv4_xdr.NfsArgop4_OP_CLOSE{
+					Opclose: nfsv4_xdr.Close4args{
+						OpenStateid: nfsv4_xdr.Stateid4{
+							Seqid: 1,
+							Other: [...]byte{
+								0x00, 0x00, 0x00, 0x00,
+								0x00, 0x00, 0x00, 0x00,
+								0x00, 0x00, 0x00, 0x00,
+							},
+						},
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, &nfsv4_xdr.Compound4res{
+			Tag: "all_in_one",
+			Resarray: []nfsv4_xdr.NfsResop4{
+				&nfsv4_xdr.NfsResop4_OP_SEQUENCE{
+					Opsequence: &nfsv4_xdr.Sequence4res_NFS4_OK{
+						SrResok4: nfsv4_xdr.Sequence4resok{
+							SrSessionid: [...]byte{
+								0xdb, 0xa7, 0xe2, 0xb6, 0x96, 0x5d, 0x27, 0xcf,
+								0x69, 0xf4, 0x25, 0x1c, 0xb1, 0xd0, 0xa8, 0x9b,
+							},
+							SrSequenceid:          14,
+							SrSlotid:              0,
+							SrHighestSlotid:       99,
+							SrTargetHighestSlotid: 99,
+							SrStatusFlags:         0,
+						},
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_PUTFH{
+					Opputfh: nfsv4_xdr.Putfh4res{
+						Status: nfsv4_xdr.NFS4_OK,
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_OPEN{
+					Opopen: &nfsv4_xdr.Open4res_NFS4_OK{
+						Resok4: nfsv4_xdr.Open4resok{
+							Stateid: nfsv4_xdr.Stateid4{
+								Seqid: 1,
+								Other: [...]byte{
+									0x04, 0x00, 0x00, 0x00,
+									0x00, 0x00, 0x00, 0x00,
+									0x00, 0x00, 0x00, 0x00,
+								},
+							},
+							Cinfo:      nfsv4_xdr.ChangeInfo4{Atomic: true},
+							Rflags:     nfsv4_xdr.OPEN4_RESULT_LOCKTYPE_POSIX | nfsv4_xdr.OPEN4_RESULT_PRESERVE_UNLINKED,
+							Attrset:    nfsv4_xdr.Bitmap4{},
+							Delegation: &nfsv4_xdr.OpenDelegation4_OPEN_DELEGATE_NONE{},
+						},
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_OPEN_DOWNGRADE{
+					OpopenDowngrade: &nfsv4_xdr.OpenDowngrade4res_NFS4_OK{
+						Resok4: nfsv4_xdr.OpenDowngrade4resok{
+							OpenStateid: nfsv4_xdr.Stateid4{
+								Seqid: 2,
+								Other: [...]byte{
+									0x04, 0x00, 0x00, 0x00,
+									0x00, 0x00, 0x00, 0x00,
+									0x00, 0x00, 0x00, 0x00,
+								},
+							},
+						},
+					},
+				},
+				&nfsv4_xdr.NfsResop4_OP_CLOSE{
+					Opclose: &nfsv4_xdr.Close4res_NFS4_OK{
+						OpenStateid: nfsv4_xdr.Stateid4{
+							Seqid: nfsv4_xdr.NFS4_UINT32_MAX,
+							Other: [...]byte{
+								0x00, 0x00, 0x00, 0x00,
+								0x00, 0x00, 0x00, 0x00,
+								0x00, 0x00, 0x00, 0x00,
+							},
+						},
+					},
+				},
+			},
+			Status: nfsv4_xdr.NFS4_OK,
+		}, res)
+	})
 }
 
 func TestNFS41ProgramCompound_OP_SEQUENCE(t *testing.T) {

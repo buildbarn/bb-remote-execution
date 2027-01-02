@@ -83,7 +83,7 @@ func (ofp *OpenedFilesPool) TestLock(handle nfsv4.NfsFh4, lockOwner *nfsv4.LockO
 		return &nfsv4.Lockt4res_NFS4_OK{}
 	}
 
-	lock := virtual.ByteRangeLock[*nfsv4.LockOwner4]{
+	lock := virtual.ByteRangeLock[*nfsv4.LockOwner4, *LockCount]{
 		Owner: lockOwner,
 		Start: start,
 		End:   end,
@@ -124,6 +124,26 @@ func (ofp *OpenedFilesPool) Resolve(handle nfsv4.NfsFh4) (virtual.DirectoryChild
 	return child, nfsv4.NFS4_OK
 }
 
+// LockCount keeps track of the number of byte-range locks that were
+// acquired through a single lock-owner file (i.e., a lock state ID). Its
+// memory address is used to identify the lock-owner file.
+//
+// All locks of a lock-owner belong to the same client. This means that
+// calls to OpenedFile only alter the lock counts of that client, and that
+// the locks used to protect the client's state also protect LockCount.
+type LockCount struct {
+	count int
+}
+
+// AdjustLockCount adjusts the number of byte-range locks held. It is
+// called by ByteRangeLockSet.
+func (lc *LockCount) AdjustLockCount(delta int) {
+	lc.count += delta
+	if lc.count < 0 {
+		panic("Negative lock count")
+	}
+}
+
 // OpenedFile contains the state that needs to be tracked for files that
 // are opened at least once.
 type OpenedFile struct {
@@ -137,7 +157,7 @@ type OpenedFile struct {
 
 	// Fields protected by locksLock.
 	locksLock sync.RWMutex
-	locks     virtual.ByteRangeLockSet[*nfsv4.LockOwner4]
+	locks     virtual.ByteRangeLockSet[*nfsv4.LockOwner4, *LockCount]
 }
 
 // GetHandle returns the file handle that was originally provided when
@@ -155,24 +175,30 @@ func (of *OpenedFile) GetLeaf() virtual.Leaf {
 // Lock a byte range in the file. This method can be used to implement
 // the LOCK operation.
 //
-// Note that the provided lock-owner is stored by reference. Exactly the
-// same memory address must to be provided to TestLock(), Unlock() and
-// UnlockAll() to make these functions work as expected.
-func (of *OpenedFile) Lock(lockOwner *nfsv4.LockOwner4, offset nfsv4.Offset4, length nfsv4.Length4, lockType nfsv4.NfsLockType4) (int, nfsv4.Lock4res) {
+// Any locks in the range that the lock-owner already holds are replaced,
+// even if they were acquired through another lock-owner file. The lock
+// counts of all lock-owner files affected are adjusted.
+//
+// Note that the provided lock-owner and lock count are stored by
+// reference. Exactly the same memory addresses must be provided to
+// TestLock(), Unlock() and UnlockAll() to make these functions work as
+// expected.
+func (of *OpenedFile) Lock(lockOwner *nfsv4.LockOwner4, lockCount *LockCount, offset nfsv4.Offset4, length nfsv4.Length4, lockType nfsv4.NfsLockType4) nfsv4.Lock4res {
 	start, end, st := offsetLengthToStartEnd(offset, length)
 	if st != nfsv4.NFS4_OK {
-		return 0, &nfsv4.Lock4res_default{Status: st}
+		return &nfsv4.Lock4res_default{Status: st}
 	}
 	byteRangeLockType, st := nfsLockType4ToByteRangeLockType(lockType)
 	if st != nfsv4.NFS4_OK {
-		return 0, &nfsv4.Lock4res_default{Status: st}
+		return &nfsv4.Lock4res_default{Status: st}
 	}
 
-	lock := virtual.ByteRangeLock[*nfsv4.LockOwner4]{
-		Owner: lockOwner,
-		Start: start,
-		End:   end,
-		Type:  byteRangeLockType,
+	lock := virtual.ByteRangeLock[*nfsv4.LockOwner4, *LockCount]{
+		Owner:     lockOwner,
+		OwnerFile: lockCount,
+		Start:     start,
+		End:       end,
+		Type:      byteRangeLockType,
 	}
 
 	of.locksLock.Lock()
@@ -180,22 +206,27 @@ func (of *OpenedFile) Lock(lockOwner *nfsv4.LockOwner4, offset nfsv4.Offset4, le
 
 	// Test whether the new lock conflicts with an existing one.
 	if conflictingLock := of.locks.Test(&lock); conflictingLock != nil {
-		return 0, &nfsv4.Lock4res_NFS4ERR_DENIED{
+		return &nfsv4.Lock4res_NFS4ERR_DENIED{
 			Denied: byteRangeLockToLock4Denied(conflictingLock),
 		}
 	}
-	return of.locks.Set(&lock), nil
+	of.locks.Set(&lock)
+	return nil
 }
 
 // Unlock a byte range in the file. This method can be used to implement
 // the LOCKU operation.
-func (of *OpenedFile) Unlock(lockOwner *nfsv4.LockOwner4, offset nfsv4.Offset4, length nfsv4.Length4) (int, nfsv4.Nfsstat4) {
+//
+// All locks in the range held by the lock-owner are released, regardless
+// of the lock-owner file through which they were acquired. The lock
+// counts of all lock-owner files affected are adjusted.
+func (of *OpenedFile) Unlock(lockOwner *nfsv4.LockOwner4, offset nfsv4.Offset4, length nfsv4.Length4) nfsv4.Nfsstat4 {
 	start, end, st := offsetLengthToStartEnd(offset, length)
 	if st != nfsv4.NFS4_OK {
-		return 0, st
+		return st
 	}
 
-	lock := virtual.ByteRangeLock[*nfsv4.LockOwner4]{
+	lock := virtual.ByteRangeLock[*nfsv4.LockOwner4, *LockCount]{
 		Owner: lockOwner,
 		Start: start,
 		End:   end,
@@ -205,25 +236,20 @@ func (of *OpenedFile) Unlock(lockOwner *nfsv4.LockOwner4, offset nfsv4.Offset4, 
 	of.locksLock.Lock()
 	defer of.locksLock.Unlock()
 
-	return of.locks.Set(&lock), nfsv4.NFS4_OK
+	of.locks.Set(&lock)
+	return nfsv4.NFS4_OK
 }
 
-// UnlockAll releases all byte-range locks in the file belonging to a
-// given lock-owner. This method can be used in circumstances where
+// UnlockAll releases all byte-range locks in the file that were acquired
+// through a given lock-owner file. Any locks that the same lock-owner
+// acquired through other lock-owner files are left in place. This method can be used in circumstances where
 // locks need to be forcefully removed, such as the CLOSE operation, or
 // when state of inactive clients is purged.
-func (of *OpenedFile) UnlockAll(lockOwner *nfsv4.LockOwner4) int {
-	lock := virtual.ByteRangeLock[*nfsv4.LockOwner4]{
-		Owner: lockOwner,
-		Start: 0,
-		End:   math.MaxUint64,
-		Type:  virtual.ByteRangeLockTypeUnlocked,
-	}
-
+func (of *OpenedFile) UnlockAll(lockCount *LockCount) {
 	of.locksLock.Lock()
 	defer of.locksLock.Unlock()
 
-	return of.locks.Set(&lock)
+	of.locks.RemoveOwnerFile(lockCount)
 }
 
 // Close a file. If the reference count of the file drops to zero, all
@@ -277,7 +303,7 @@ func nfsLockType4ToByteRangeLockType(in nfsv4.NfsLockType4) (virtual.ByteRangeLo
 
 // byteRangeLockToLock4Denied converts information on a conflicting byte
 // range lock into a LOCK4denied response.
-func byteRangeLockToLock4Denied(lock *virtual.ByteRangeLock[*nfsv4.LockOwner4]) nfsv4.Lock4denied {
+func byteRangeLockToLock4Denied(lock *virtual.ByteRangeLock[*nfsv4.LockOwner4, *LockCount]) nfsv4.Lock4denied {
 	length := uint64(math.MaxUint64)
 	if lock.End != math.MaxUint64 {
 		length = lock.End - lock.Start
