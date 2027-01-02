@@ -82,6 +82,7 @@ go_library(
 go_test(
     name = "builder_test",
     srcs = [
+        "build_client_internal_test.go",
         "build_client_test.go",
         "caching_build_executor_test.go",
         "clean_build_directory_creator_test.go",
@@ -103,8 +104,8 @@ go_test(
         "tracing_build_executor_test.go",
         "virtual_build_directory_test.go",
     ],
+    embed = [":builder"],
     deps = [
-        ":builder",
         "//internal/mock",
         "//pkg/cleaner",
         "//pkg/clock",
