@@ -38,9 +38,9 @@ func LookupRootDirectoryParent() (Directory, path.Component, Status) {
 	return nil, path.Component{}, StatusOK
 }
 
-// LookupUnknownDirectoryParent is an implementation of
+// LookupUnknownParent is an implementation of
 // ParentLookupFunc for directories whose parent is not known.
-func LookupUnknownDirectoryParent() (Directory, path.Component, Status) {
+func LookupUnknownParent() (Directory, path.Component, Status) {
 	return nil, path.Component{}, StatusErrNoEnt
 }
 

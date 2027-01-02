@@ -28,7 +28,7 @@ func NewInMemoryNamedAttributesFactory(fileAllocator FileAllocator, symlinkFacto
 			/* hiddenFilesPattern = */ func(s string) bool { return false },
 			clock,
 			CaseSensitiveComponentNormalizer,
-			LookupUnknownDirectoryParent,
+			LookupUnknownParent,
 			/* defaultAttributesSetter = */ func(requested AttributesMask, attributes *Attributes) {},
 			InNamedAttributeDirectoryNamedAttributesFactory,
 		),

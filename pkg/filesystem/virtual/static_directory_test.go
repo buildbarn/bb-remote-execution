@@ -54,7 +54,7 @@ func TestStaticDirectoryVirtualLookupParent(t *testing.T) {
 	})
 
 	t.Run("UnknownParent", func(t *testing.T) {
-		d := virtual.NewStaticDirectory(virtual.CaseSensitiveComponentNormalizer, virtual.LookupUnknownDirectoryParent, nil)
+		d := virtual.NewStaticDirectory(virtual.CaseSensitiveComponentNormalizer, virtual.LookupUnknownParent, nil)
 		_, _, s := d.VirtualLookupParent()
 		require.Equal(t, virtual.StatusErrNoEnt, s)
 	})

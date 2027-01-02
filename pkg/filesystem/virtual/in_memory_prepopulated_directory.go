@@ -946,7 +946,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualLookupParent() (Directory, path.C
 	for {
 		parent := i.parent.Load()
 		if parent == nil {
-			return LookupUnknownDirectoryParent()
+			return LookupUnknownParent()
 		}
 
 		parent.lock.Lock()
